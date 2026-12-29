@@ -11,7 +11,8 @@ extends RefCounted
 ## shoot (unit just fired a projectile of kind style),
 ## impact (a body cultivator's heavy punch hit unit), pact (the body cultivator takes part of a hit meant for
 ## from), laststand, standup (the body cultivator has fallen but keeps fighting, then manages to stand up),
-## relic (unit's passive treasure just took effect), invoke (the player just activated unit's treasure), lure
+## relic (unit's passive treasure just took effect), invoke (the player just activated unit's treasure), lure,
+## bite (the team's spirit pet bites target), mate (the spirit pet of species id casts its skill on targets)
 signal event(kind: String, info: Dictionary)
 
 const Data := preload("res://scripts/data.gd")
@@ -20,6 +21,7 @@ const Skills := preload("res://scripts/skills.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
+const Companions := preload("res://scripts/companions.gd")
 
 const WIDTH := 720.0
 const WALK_SPEED := 70.0
@@ -87,6 +89,20 @@ const FADE_RATE := 5.0
 ## If nothing is picked in time it picks on its own, so the game keeps running when nobody is watching.
 const DOOR_TIME := 15.0
 const ASK_TIME := 25.0
+
+## Where the team's spirit pet stands: behind everyone, clear of the treasure slots at the left edge.
+const MATE_HOME := 72.0
+## Seconds before its first timed skill of a scene.
+const MATE_FIRST_WAIT := 3.0
+## Flying Bamboo waits until the first enemy is this close to the left edge.
+const BAMBOO_REACH := 440.0
+## Sand Toss: enemies with at least this range count as ranged; the most it can weaken, in %.
+const SAND_RANGED := 130.0
+const SAND_CAP := 80.0
+## Clear Spring heals someone who is not afflicted only below this share of health.
+const WASH_BELOW := 0.8
+## Dragon Breath's damage is split over this many puffs.
+const BREATH_PUFFS := 5
 
 enum Phase { WALK, FIGHT, WIPED, INTRO, BOX, CHOICE, STELE }
 ## State of a hero's treasure right now: not carried, passive, can be pressed now, waiting for enemies, carrier
@@ -323,6 +339,16 @@ var state: State
 var heroes: Array[Unit] = []
 ## Spirit pets currently summoned.
 var pets: Array[Unit] = []
+## The team's spirit pet, null if there is none. Kept out of friends(), so enemies never target it.
+var mate: Unit
+## Souls held by Youming, and the time until each remaining puff of Chiyan's breath.
+var mate_souls := 0
+var mate_breath: Array[float] = []
+var _mate_wait := 0.0
+## This wave: whether Flying Bamboo is still unused, breaths taken, and souls already given by the boss's lost health.
+var _mate_ready := false
+var _mate_fired := 0
+var _mate_lost := 0
 var enemies: Array[Unit] = []
 var shots: Array[Shot] = []
 var zones: Array[Zone] = []
@@ -408,6 +434,7 @@ func _sync_team() -> void:
 			unit.x = -30.0
 			_settle(unit)
 	pets = pets.filter(func(pet: Unit) -> bool: return pet.owner in heroes)
+	_dress_mate()
 
 
 ## Clears all temporary battle states.
@@ -454,6 +481,7 @@ func refresh_stats() -> void:
 		_sync_loadout(unit)
 	for pet in pets:
 		_refresh_pet(pet)
+	_dress_mate()
 	_feel_awe()
 
 
@@ -523,6 +551,7 @@ func restart_stage() -> void:
 func _begin_stage() -> void:
 	if state.is_first_stage() or _stage_key == -1:
 		_sync_relics()
+		_sync_mate()
 	_stage_key = state.place_key()
 	_sync_ults()
 	if state.trial_hero >= 0:
@@ -598,6 +627,8 @@ func step(dt: float) -> void:
 		_tick_status(pet, dt)
 	for unit in enemies:
 		_tick_visual(unit, dt)
+	if mate != null:
+		_tick_visual(mate, dt)
 	match phase:
 		Phase.WALK:
 			_step_walk(dt)
@@ -661,6 +692,8 @@ func _aura(stat: String) -> float:
 
 
 func _step_walk(dt: float) -> void:
+	# Sha'er's passive makes the whole walk run faster, so the healing along the way adds up to the same.
+	dt *= 1.0 + state.mate_aura("cao")
 	scroll += WALK_SPEED * dt
 	for unit in friends():
 		unit.moving = true
@@ -748,6 +781,10 @@ func claim_box() -> void:
 
 
 func _spawn_wave() -> void:
+	if mate == null and state.trial_hero < 0 and state.mate_pick >= 0:
+		# The first pet ever picked does not have to wait for the next scene.
+		_sync_mate()
+	_reset_mate_wave()
 	for unit in heroes:
 		# Ignite Blood: enters every wave with blood already hot.
 		unit.blood = maxf(unit.blood, unit.mod("ember"))
@@ -928,6 +965,7 @@ func _step_fight(dt: float) -> void:
 	for unit: Unit in enemies.duplicate():
 		if not unit.dead:
 			_act(unit, targets, -1.0, dt)
+	_step_mate(dt)
 	_step_shots(dt)
 	_step_zones(dt)
 	_step_ults(dt)
@@ -981,6 +1019,7 @@ func _wave_cleared() -> void:
 		timer = BOX_TIME
 		box_items = state.roll_box(state.night) if state.secret < 0 else state.roll_secret_box(state.secret, state.secret_scene)
 		box_items.append_array(state.relic_loot())
+		box_items.append_array(state.egg_loot())
 		return
 	state.on_stage_cleared()
 	_begin_stage()
@@ -989,7 +1028,8 @@ func _wave_cleared() -> void:
 func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 	unit.moving = false
 	var slow := minf(unit.buff("slow"), 80.0) / 100.0
-	var speed := (Data.ROLL_SPEED if unit.rolling else Data.CHARGE_SPEED if unit.charging else unit.speed) * (1.0 - slow)
+	var quick := 1.0 + (state.mate_aura("cao") if unit.is_hero() else 0.0)
+	var speed := quick * (Data.ROLL_SPEED if unit.rolling else Data.CHARGE_SPEED if unit.charging else unit.speed) * (1.0 - slow)
 	unit.cooldown -= dt * (1.0 + (unit.buff("haste") + unit.mod("zeal") * unit.blood / 100.0) / 100.0) * (1.0 - slow)
 	if unit.stun > 0.0:
 		unit.stun -= dt
@@ -1495,6 +1535,7 @@ func _cast(unit: Unit, foes: Array[Unit], slot := 0) -> void:
 	var id := unit.loadout[slot]
 	unit.waits[slot] = skill_cd(unit, slot)
 	unit.cast_gap = CAST_GAP
+	_pass_leaf(unit)
 	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
 	_cast_hero(unit, id, _within(unit, foes, Skills.node(id).range))
 	_slake(unit)
@@ -3169,6 +3210,9 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		return
 	if crit:
 		damage *= 2.0 + source.mod("crit_dmg") / 100.0
+	damage *= 1.0 - source.buff("sand") / 100.0
+	if target.buff("clean") > 0.0 and tag in ["poison", "burn", "lava", "scorch"]:
+		return
 	if target.awe > 0:
 		damage *= 1.0 - Data.AWE_GUARD / 100.0
 	if source.awe > 0:
@@ -3269,7 +3313,7 @@ func _bonus(source: Unit, target: Unit) -> float:
 	var master := source.owner if source.owner != null else source
 	if mirror > 0.0:
 		result *= 1.0 + Relics.value("nghichlan", "dmg") / 100.0
-	if master.mod("pack") > 0.0:
+	if master.mod("pack") > 0.0 and source != mate:
 		# The giant beast counts as the whole pack.
 		var count := 0
 		for pet in _alive(pets):
@@ -3332,6 +3376,8 @@ func _kill(unit: Unit) -> void:
 	unit.body = 0.0
 	unit.blood *= 0.5
 	event.emit("death", {"unit": unit})
+	if mate != null and not unit.is_ally():
+		_gain_souls(1)
 	if unit.is_hero():
 		unit.revive = REVIVE_TIME
 		unit.channel = 0.0
@@ -3364,3 +3410,249 @@ func _kill(unit: Unit) -> void:
 			event.emit("level", {"unit": ally, "hp": after.hp - before.hp, "atk": after.atk - before.atk})
 	for index in state.bench():
 		state.add_xp(index, Data.enemy_xp(d) * worth * Data.BENCH_XP)
+
+
+# --- Spirit pet of the team ---------------------------------------------------
+
+## The pet the player picked joins at the start of a scene, like a change of treasure.
+func _sync_mate() -> void:
+	var before := state.fielded
+	state.field_mate()
+	mate = null
+	mate_souls = 0
+	mate_breath.clear()
+	if not state.fielded.is_empty():
+		mate = Unit.new()
+		mate.owner = _roster[state.fielded.owner]
+		mate.x = MATE_HOME
+		mate.home = MATE_HOME
+		_mate_wait = MATE_FIRST_WAIT
+		_dress_mate()
+	if before != state.fielded:
+		refresh_stats()
+
+
+## Look and owner of the pet, which may change in the middle of a scene.
+func _dress_mate() -> void:
+	if mate == null or state.fielded.is_empty():
+		# Starting over empties the pen in the middle of a scene.
+		mate = null
+		return
+	mate.owner = _roster[state.fielded.owner]
+	mate.kind = Companions.art(state.fielded.pet)
+	mate.size = Companions.SIZES[state.fielded.pet.form]
+	mate.fly = Companions.SPECIES[state.fielded.pet.kind].get("fly", 0.0)
+
+
+func _reset_mate_wave() -> void:
+	_mate_ready = true
+	_mate_fired = 0
+	_mate_lost = 0
+	mate_breath.clear()
+
+
+func _mate_grade(line: Companions.Line) -> float:
+	return Companions.GRADES[state.fielded.pet.apt[line]]
+
+
+## A number of the pet's species, multiplied by its skill power if it grows.
+func _mate_value(key: String) -> float:
+	var info: Dictionary = Companions.SPECIES[state.fielded.pet.kind]
+	return float(info.v[key]) * (Companions.skill_power(state.fielded.pet) if key in info.grow else 1.0)
+
+
+func _mate_talent(which: int) -> bool:
+	return state.fielded.pet.form == Companions.FORMS.size() - 1 and (state.fielded.talent == which or Companions.is_rare(state.fielded.pet))
+
+
+## power: % of the owner's attack.
+func _mate_hit(foe: Unit, power: float) -> void:
+	_hit(mate, foe, mate.owner.atk * power / 100.0 * _spread(), state.rng.randf() < mate.owner.crit)
+
+
+## Bites, and casts the skill when its moment comes. Rests while its owner is down.
+func _step_mate(dt: float) -> void:
+	if mate == null or mate.owner.dead or state.fielded.is_empty():
+		return
+	var pet: Dictionary = state.fielded.pet
+	var near := _on_screen(enemies)
+	mate.cooldown -= dt * _mate_grade(Companions.Line.SPEED)
+	if mate.cooldown <= 0.0 and not near.is_empty():
+		mate.cooldown = Companions.BITE_TIME
+		var prey := _nearest(heroes[0], near)
+		event.emit("bite", {"unit": mate, "target": prey})
+		_mate_hit(prey, Companions.bite(pet))
+		if pet.blood == Companions.Blood.TWIN and state.rng.randf() * 100.0 < Companions.TWIN_BITE and not prey.dead:
+			_mate_hit(prey, Companions.bite(pet))
+		near = _alive(near)
+	if pet.form == 0:
+		return
+	_mate_wait -= dt * _mate_grade(Companions.Line.SPEED)
+	match str(Companions.SPECIES[pet.kind].id):
+		"gau":
+			_throw_bamboo(near)
+		"meo":
+			_pounce(near)
+		"cao":
+			_toss_sand(near)
+		"ca":
+			_wash()
+		"rong":
+			_breathe_out(near, dt)
+
+
+func _mate_skill(targets: Array) -> void:
+	event.emit("mate", {"unit": mate, "id": Companions.SPECIES[state.fielded.pet.kind].id, "targets": targets})
+
+
+## Yunzhu: once per wave, stuns the first enemy to come close.
+func _throw_bamboo(near: Array[Unit]) -> void:
+	if not _mate_ready or near.is_empty():
+		return
+	var first := _nearest(heroes[0], near)
+	if first.x > BAMBOO_REACH:
+		return
+	_mate_ready = false
+	var targets: Array[Unit] = [first]
+	if _mate_talent(0):
+		near.erase(first)
+		near.sort_custom(func(a: Unit, b: Unit) -> bool: return a.x < b.x)
+		targets.append_array(near.slice(0, 2))
+	_mate_skill(targets)
+	for foe: Unit in targets:
+		var part := 1.0 if foe == first else _mate_value("side") / 100.0
+		_stun(foe, _mate_value("stun") * part)
+		if _mate_talent(1):
+			foe.add_buff("vuln", _mate_value("vuln"), foe.stun)
+		_mate_hit(foe, _mate_value("dmg") * part)
+
+
+## Youming: gathers souls, then pounces on the enemy with the most health left.
+func _pounce(near: Array[Unit]) -> void:
+	var chief := boss()
+	if chief != null:
+		var lost := int((1.0 - chief.hp / chief.max_hp) * 100.0 / _mate_value("loss"))
+		if lost > _mate_lost:
+			_gain_souls(lost - _mate_lost)
+			_mate_lost = lost
+	if mate_souls < int(_mate_value("fast" if _mate_talent(0) else "souls")) or near.is_empty():
+		return
+	mate_souls = 0
+	var prey := near[0]
+	for foe in near:
+		if foe.hp > prey.hp:
+			prey = foe
+	_mate_skill([prey])
+	_mate_hit(prey, _mate_value("dmg") * (_mate_value("light") / 100.0 if _mate_talent(0) else 1.0))
+	if prey.dead and _mate_talent(1):
+		mate_souls = int(_mate_value("keep_rare" if Companions.is_rare(state.fielded.pet) else "keep"))
+
+
+func _gain_souls(count: int) -> void:
+	mate_souls = mini(int(Companions.SPECIES[1].v.souls), mate_souls + count)
+
+
+## Sha'er: sand in the eyes of ranged enemies, or of the first enemy at half effect when there are none.
+func _toss_sand(near: Array[Unit]) -> void:
+	var targets := near.filter(func(foe: Unit) -> bool: return float(foe.info.get("range", 0.0)) >= SAND_RANGED and foe.buff("sand") <= 0.0)
+	var part := 1.0
+	if targets.is_empty() and not near.is_empty():
+		targets = [_nearest(heroes[0], near)]
+		part = 0.5
+	if _mate_wait > 0.0 or targets.is_empty():
+		return
+	_mate_wait = _mate_value("every")
+	if not _mate_talent(0):
+		targets = targets.slice(0, int(_mate_value("count")))
+	_mate_skill(targets)
+	for foe: Unit in targets:
+		foe.add_buff("sand", minf(SAND_CAP, _mate_value("weak") * part * (0.5 if foe.is_boss() else 1.0)), _mate_value("time"))
+		if _mate_talent(1):
+			foe.add_buff("slow", _mate_value("slow"), _mate_value("time"))
+
+
+## Canghai: washes the hero suffering the most, or heals the weakest one if everybody is clean.
+func _wash() -> void:
+	if _mate_wait > 0.0:
+		return
+	var targets := _alive(heroes).filter(func(ally: Unit) -> bool: return _filth(ally) > 0.0)
+	if targets.is_empty():
+		targets = _alive(heroes).filter(func(ally: Unit) -> bool: return ally.hp < ally.max_hp * WASH_BELOW)
+		targets.sort_custom(func(a: Unit, b: Unit) -> bool: return a.hp / a.max_hp < b.hp / b.max_hp)
+		if targets.is_empty():
+			return
+	else:
+		targets.sort_custom(func(a: Unit, b: Unit) -> bool: return _filth(a) > _filth(b))
+	_mate_wait = _mate_value("every")
+	targets = targets.slice(0, 2 if _mate_talent(0) else 1)
+	_mate_skill(targets)
+	for ally: Unit in targets:
+		ally.dots.clear()
+		ally.buffs.erase("weak")
+		ally.buffs.erase("slow")
+		if _mate_talent(1):
+			ally.add_buff("clean", 1.0, _mate_value("safe"))
+		_heal(ally, ally.max_hp * _mate_value("heal") / 100.0)
+
+
+## How much a hero suffers from poison, fire, ink and numbness, in share of max health per second.
+func _filth(ally: Unit) -> float:
+	var total := ally.buff("weak") / 400.0 + ally.buff("slow") / 400.0
+	for dot in ally.dots:
+		total += dot.dps / ally.max_hp
+	return total
+
+
+## Mulin: when the owner casts a skill, a teammate's skills recharge sooner.
+func _pass_leaf(unit: Unit) -> void:
+	if mate == null or unit != mate.owner or state.fielded.is_empty() or state.fielded.pet.form == 0 or Companions.SPECIES[state.fielded.pet.kind].id != "moclinh":
+		return
+	var others := _alive(heroes).filter(func(ally: Unit) -> bool: return ally != unit and ally.waits.max() > 0.0 and ally.loadout.any(func(id: String) -> bool: return id != ""))
+	if others.is_empty():
+		return
+	others.sort_custom(func(a: Unit, b: Unit) -> bool: return a.waits.max() > b.waits.max())
+	var back := _mate_value("back")
+	if _mate_talent(0):
+		back *= _mate_value("both") / 100.0
+	else:
+		others = others.slice(0, 1)
+	_mate_skill(others)
+	for ally: Unit in others:
+		if _mate_talent(1):
+			var slot := ally.waits.find(ally.waits.max())
+			ally.waits[slot] = maxf(0.0, ally.waits[slot] - back * _mate_value("deep"))
+		else:
+			for slot in ally.waits.size():
+				ally.waits[slot] = maxf(0.0, ally.waits[slot] - back)
+
+
+## Chiyan: one great breath when a boss is at half health; in normal waves a small one, when the toughest enemy is.
+func _breathe_out(near: Array[Unit], dt: float) -> void:
+	var chief := boss()
+	if chief != null:
+		var due := 0.5 if _mate_fired == 0 else 0.25
+		if _mate_fired < (2 if _mate_talent(0) else 1) and chief.hp <= chief.max_hp * due and mate_breath.is_empty():
+			_start_breath(near)
+	elif _mate_fired == 0 and not near.is_empty():
+		var tough := near[0]
+		for foe in near:
+			if foe.max_hp > tough.max_hp:
+				tough = foe
+		if tough.hp <= tough.max_hp * 0.5:
+			_start_breath(near)
+	for i in range(mate_breath.size() - 1, -1, -1):
+		mate_breath[i] -= dt
+		if mate_breath[i] > 0.0:
+			continue
+		mate_breath.remove_at(i)
+		for foe in near:
+			_mate_hit(foe, _mate_value("dmg" if chief != null else "wave") / BREATH_PUFFS)
+			if foe.is_boss() and _mate_talent(1) and mate_breath.is_empty():
+				_add_dot(mate.owner, foe, "burn", _mate_value("burn"), _mate_value("time"), 1)
+
+
+func _start_breath(near: Array[Unit]) -> void:
+	_mate_fired += 1
+	_mate_skill(near)
+	for i in BREATH_PUFFS:
+		mate_breath.append(0.25 * (i + 1))

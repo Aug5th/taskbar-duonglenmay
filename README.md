@@ -8,6 +8,7 @@ the scenes on its own while you work; you look in to change gear, train, pick sk
 - 12 gear tiers with refining and merging
 - Secret realms, a herb garden, alchemy and realm breakthroughs
 - Hidden treasures ranked on an ancient stele
+- Spirit pets: 6 species hatched from boss eggs, each with its own skill, talents and team passive; rare bloodlines to hunt
 - Rewards for up to 8 hours away
 - English and Vietnamese
 
@@ -65,7 +66,7 @@ scene 2-1 on a separate save. The full list is at the top of `scripts/main.gd`.
 | `scripts/battle_view.gd` | Draws the battle |
 | `scripts/ui.gd`, `scripts/menu.gd` | Panels and main menu |
 | `scripts/data.gd` | Balance numbers, heroes, enemies, items |
-| `scripts/skills.gd`, `legacy.gd`, `relics.gd`, `alchemy.gd` | Skills, Ultimates, treasures, secret realms and pills |
+| `scripts/skills.gd`, `legacy.gd`, `relics.gd`, `alchemy.gd`, `companions.gd` | Skills, Ultimates, treasures, secret realms and pills, spirit pets |
 | `scripts/*_art.gd`, `scripts/sprites.gd` | Pixel art, stored as code |
 | `localization/localization.xlsx` | All in-game text, one column per language |
 | `audio/` | Music and sound effects |

@@ -305,6 +305,7 @@ func _process(delta: float) -> void:
 	# After the machine sleeps and wakes, one frame can last hours; do not count that time.
 	state.played += minf(delta, 1.0)
 	state.auto_train()
+	state.tend_nest()
 	var speed := 1 if sim.is_cinematic() else int(state.settings.speed)
 	for i in speed:
 		sim.step(dt)

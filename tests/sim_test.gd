@@ -17,6 +17,7 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
+const Companions := preload("res://scripts/companions.gd")
 
 ## The great bosses' own moves, cast once at half HP rather than being in the skill rotation.
 const RAGES := ["saobao", "haikhieu", "ketqua", "longviem"]
@@ -77,6 +78,16 @@ func _initialize() -> void:
 		_test_merge_goods()
 		_test_sell_goods()
 		_test_alchemy_save()
+		_test_egg_drops()
+		_test_hatching()
+		_test_bloods()
+		_test_core_refund()
+		_test_pet_growth()
+		_test_pet_wash()
+		_test_pet_save()
+		_test_mate_pick()
+		_test_mate_auras()
+		_test_mate_skills()
 		_test_localization()
 		_test_desert()
 		_test_desert_traits()
@@ -3224,7 +3235,8 @@ func _test_sounds() -> void:
 			mute.append(hero.id)
 	check(mute.is_empty(), "mọi kỹ năng của đội, của boss và mọi tuyệt kỹ đều có tiếng %s" % [mute])
 	var files := {"crit": 1, "ult": 1, "hero_fall": 1, "boss_fall": 1, "level_up": 1, "blast": 1}
-	for table: Dictionary in [Sounds.ICONS, Sounds.SPECIAL, Sounds.BOSS_SKILLS, Sounds.EVENTS]:
+	check(Sounds.MATE_SKILLS.keys() == Companions.SPECIES.map(func(info: Dictionary) -> String: return info.id), "mọi linh sủng đều có tiếng kỹ năng")
+	for table: Dictionary in [Sounds.ICONS, Sounds.SPECIAL, Sounds.BOSS_SKILLS, Sounds.EVENTS, Sounds.MATE_SKILLS]:
 		for line: Array in table.values():
 			files[line[0]] = 1
 	for pair: Array in Sounds.STYLES.values():
@@ -3240,10 +3252,685 @@ func _test_sounds() -> void:
 	check(same.is_empty(), "tiếng trúng đòn nào cũng có ít nhất bốn bản để không lặp %s" % [same])
 
 
+## The boss of 2-5 gives the first egg, each great boss one of its chapter, other bosses now and then.
+func _test_egg_drops() -> void:
+	check(Companions.SPECIES.size() == Data.LAST_CHAPTER, "mỗi màn một loài linh sủng")
+	for info in Companions.SPECIES:
+		for form in Companions.FORMS.size():
+			var name := "pet_%s_%d" % [info.id, form]
+			check(Sprites.frames(name).size() == 3, "%s dạng %d có đủ hình" % [info.id, form])
+			check(Sprites.frames(name + "@rare").size() == 3 and Sprites.frames(name + "@rare")[0].get_image().get_data() != Sprites.frames(name)[0].get_image().get_data(), "%s dạng %d có màu Dị Chủng" % [info.id, form])
+		check(Sprites.frames("egg_" + info.id).size() == 2 and not Sprites.ART.has("pet_%s_0" % info.id), "trứng %s có hình lành và nứt" % info.id)
+	var s := State.new()
+	s.rng.seed = 5
+	for night: int in [1, 10, 14, 16, 20]:
+		s.night = night
+		check(s.egg_loot().is_empty(), "chưa có quả đầu tiên thì trùm cảnh %d không rơi trứng" % night)
+	s.night = Companions.FIRST_NIGHT
+	check(Data.scene_label(s.night) == "2-5", "quả đầu tiên ở %s" % Data.scene_label(s.night))
+	var first := s.egg_loot()
+	check(first.size() == 1 and first[0].id == 1 and s.egg_loot() == first, "trùm 2-5 chắc chắn rơi trứng U Minh")
+	s.gain_loot(first[0])
+	s.gain_loot(first[0])
+	check(s.eggs.is_empty() and s.nest.kind == 1 and s.egg_gifts == ["first"], "quà chỉ nhận một lần, tự vào ổ")
+	s.best_depth = Data.depth(21, 1)
+	check(s.egg_chapters() == [1, 2], "đại trùm màn 1 và 2 còn giữ trứng: %s" % [s.egg_chapters()])
+	for chapter in range(1, Data.LAST_CHAPTER + 1):
+		s.night = chapter * Data.SCENES_PER_CHAPTER
+		var gift := s.egg_loot()
+		check(gift.size() == 1 and gift[0].id == chapter - 1, "đại trùm màn %d rơi trứng loài màn đó" % chapter)
+		s.gain_loot(gift[0])
+	check(s.eggs == [0, 1, 2, 3, 4, 5] and s.egg_chapters().is_empty(), "trứng hứa trước không mất dù quá ba chỗ: %s" % [s.eggs])
+	for k in 50:
+		check(s.egg_loot().is_empty(), "đủ trứng chờ thì trùm không rơi nữa")
+	check(s.egg_wait == [0, 0], "đủ trứng thì cũng không tính lượt hụt")
+	s.eggs.assign([0])
+	s.ready_eggs.assign([{"kind": 0, "warmth": 0}, {"kind": 0, "warmth": 0}])
+	for k in 50:
+		check(s.egg_loot().is_empty(), "trứng chờ đón cũng chiếm chỗ")
+	s.eggs.clear()
+	s.ready_eggs.clear()
+	# Truncated geometric distribution: mean wait (1 - q^n) / p, that is 12.83 scene bosses and 9.21 great bosses.
+	for case: Array in [[33, 0, 12.83], [40, 1, 9.21]]:
+		s.night = case[0]
+		var drops := 0
+		var dry := 0
+		var longest := 0
+		for k in 9000:
+			var loot := s.egg_loot()
+			dry += 1
+			if not loot.is_empty():
+				check(loot[0].id == 3, "cảnh màn 4 rơi trứng Thương Hải")
+				drops += 1
+				longest = maxi(longest, dry)
+				dry = 0
+		check(longest == Companions.EGG_PITIES[case[1]] and absf(9000.0 / drops - case[2]) < 0.8, "cảnh %d: trung bình %.2f trùm một trứng, chậm nhất %d" % [case[0], 9000.0 / drops, longest])
+	s.enter_secret(0, 1)
+	check(s.secret == 0 and s.egg_loot().is_empty(), "bí cảnh không rơi trứng")
+	# In a real battle: the egg sits in the boss's box and reaches the pen.
+	var play := State.new()
+	play.night = Companions.FIRST_NIGHT
+	play.stage = Data.STAGES_PER_NIGHT
+	play.best_depth = play.current_depth()
+	for hero in play.heroes:
+		hero.level = 200
+		hero.realm = 6
+		hero.train = 200
+	var sim := Sim.new(play)
+	sim.wave = Data.WAVES_PER_STAGE
+	for tick in 30 * 120:
+		sim.step(1.0 / 30.0)
+		if not play.nest.is_empty():
+			break
+	check(play.nest.get("kind", -1) == 1, "hạ trùm 2-5 trong trận thật thì có trứng")
+
+
+func _test_hatching() -> void:
+	var s := State.new()
+	var now := [5e8]
+	s.rng.seed = 9
+	s.clock = func() -> float: return now[0]
+	s.tend_nest()
+	check(s.nest.is_empty() and s.hatch() == -1 and not s.pen_waiting() and s.shown_egg().is_empty(), "chưa có trứng")
+	s._gain_egg(1)
+	check(s.nest.kind == 1 and s.hatch_left() == 600.0 and s.eggs.is_empty() and not s.pen_waiting(), "trứng đầu tiên tự vào ổ, ấp 10 phút")
+	check(not s.warm_egg(), "không có linh thảo thì không ủ được")
+	s.herbs.assign([{"id": 0, "years": 59}, {"id": 2, "years": 100}, {"id": 0, "years": 60}, {"id": 1, "years": 30}, {"id": 0, "years": 500}])
+	check(s.ripe_herbs() == [3, 2, 4, 1], "cây đủ tuổi rẻ nhất trước: %s" % [s.ripe_herbs()])
+	check(s.warm_egg() and s.herbs.size() == 4 and not s.herbs.any(func(h: Dictionary) -> bool: return int(h.id) == 1), "ủ tốn cây rẻ nhất, cây non không bị dùng")
+	for kind: int in [0, 2, 3]:
+		s._gain_egg(kind)
+	check(s.eggs == [0, 2, 3] and s.hurry_egg(2) and s.eggs == [3, 0, 2] and not s.hurry_egg(0) and not s.hurry_egg(7), "xếp quả muốn ấp trước")
+	now[0] += 599.0
+	s.tend_nest()
+	check(s.hatch() == -1 and s.ready_eggs.is_empty(), "chưa tới giờ thì chưa nở")
+	now[0] -= 99999.0
+	check(s.hatch_left() == 600.0, "đồng hồ máy chỉnh lùi thì chờ lại từ đầu, không quá")
+	now[0] += 99999.0 + 1.0
+	s.tend_nest()
+	check(s.can_hatch() and s.pen_waiting() and s.nest.kind == 3 and s.hatch_left() == 3600.0 and s.eggs == [0, 2], "nở xong thì quả kế tiếp tự vào ổ, ấp 1 giờ")
+	check(s.shown_egg().kind == 1 and s.warm_egg() and s.warm_egg() and not s.warm_egg() and s.ready_eggs[0].warmth == 3 and s.nest.warmth == 0, "trứng chờ đón vẫn ủ thêm được, nhiều nhất ba cây")
+	# The game closed for a long time: the line keeps moving without losing a second.
+	now[0] += 3600.0 * 2.5
+	s.tend_nest()
+	check(s.ready_eggs.map(func(egg: Dictionary) -> int: return egg.kind) == [1, 3, 0] and s.nest.kind == 2 and is_equal_approx(s.hatch_left(), 1800.0), "tắt game 2,5 giờ: thêm hai quả nở, quả sau còn %s giây" % s.hatch_left())
+	now[0] += 36000.0
+	s.tend_nest()
+	check(s.ready_eggs.size() == 4 and s.nest.is_empty(), "hết trứng thì ổ trống")
+	check(s.hatch() == 0 and s.companions[0].kind == 1 and s.companions[0].level == 1 and s.companions[0].form == 0 and s.hatched == 1, "đón U Minh cấp 1")
+	while s.companions.size() < Companions.PEN_SIZE:
+		s.companions.append(Companions.newborn(2, [0, 0, 0]))
+	check(not s.can_hatch() and s.hatch() == -1 and s.ready_eggs.size() == 3, "Linh Viên đầy thì trứng chờ, không mất")
+	s.release(3)
+	check(s.hatch() == Companions.PEN_SIZE - 1 and s.companions[-1].kind == 3, "có chỗ thì nở")
+	for warmth in Companions.WARM_MAX + 1:
+		var odds := Companions.odds(warmth)
+		check(is_equal_approx(odds.reduce(func(a: float, b: float) -> float: return a + b, 0.0), 100.0) and odds.min() >= 0.0, "tỉ lệ ủ %d cây cộng lại đủ 100" % warmth)
+		var seen: Array[int] = [0, 0, 0, 0, 0]
+		for k in 20000:
+			seen[Companions.roll_grade(s.rng, warmth)] += 1
+		for grade in 5:
+			check(absf(seen[grade] / 200.0 - odds[grade]) < 1.2, "ủ %d cây, phẩm %d ra %.1f%%, đúng %.1f%%" % [warmth, grade, seen[grade] / 200.0, odds[grade]])
+	check(is_equal_approx(Companions.top_odds(0), 9.0) and is_equal_approx(Companions.top_odds(3), 16.5), "ủ đủ thì Địa, Thiên từ 9% lên 16.5%")
+
+
+## Bloodlines: odds, the promise of a Rare one, and that nothing in a pet's life changes them.
+func _test_bloods() -> void:
+	var s := State.new()
+	s.rng.seed = 21
+	check(is_equal_approx(Companions.BLOOD_ODDS.reduce(func(a: float, b: float) -> float: return a + b, 0.0), 100.0), "tỉ lệ Huyết Mạch cộng đủ 100")
+	var seen: Array[int] = [0, 0, 0]
+	for k in 40000:
+		seen[Companions.roll_blood(s.rng)] += 1
+	for blood in 3:
+		check(absf(seen[blood] / 400.0 - Companions.BLOOD_ODDS[blood]) < 0.8, "Huyết Mạch %d ra %.1f%%" % [blood, seen[blood] / 400.0])
+	var dry := 0
+	var longest := 0
+	var rares := 0
+	for k in 8000:
+		s.ready_eggs.assign([{"kind": 2, "warmth": 0}])
+		var pet: Dictionary = s.companions[s.hatch()]
+		dry += 1
+		if pet.blood == Companions.Blood.RARE:
+			rares += 1
+			longest = maxi(longest, dry)
+			dry = 0
+		check(s.rare_wait[2] == dry and s.rare_wait[1] == 0, "đếm riêng từng loài")
+		s.companions.clear()
+		s.mate_pick = -1
+	# (1 - 0.95^25) / 0.05 = 14.45 eggs on average.
+	check(longest == Companions.RARE_PITY and absf(8000.0 / rares - 14.45) < 1.6, "trung bình %.1f quả một Dị Chủng, chậm nhất %d" % [8000.0 / rares, longest])
+	var plain := Companions.newborn(1, [2, 2, 2])
+	var rare := Companions.newborn(1, [2, 2, 2], Companions.Blood.RARE)
+	var twin := Companions.newborn(1, [2, 2, 2], Companions.Blood.TWIN)
+	for info in Companions.SPECIES:
+		for form in 3:
+			for grade in 5:
+				var auras: Array = range(3).map(func(blood: int) -> float:
+					var pet := Companions.newborn(Companions.find(info.id), [0, grade, 0], blood)
+					pet.form = form
+					return Companions.aura(pet))
+				var base: float = info.aura * Companions.AURA_GROWTH[form] * Companions.GRADES[grade]
+				check(auras[0] == roundf(base) and auras[0] < auras[1] and auras[1] < auras[2] and auras.all(func(value: float) -> bool: return value == roundf(value)), "bị động %s là số nguyên, Huyết Mạch cao hơn thì nhiều hơn: %s" % [info.id, auras])
+				if base >= 10.0:
+					check(auras[1] == roundf(base * 1.15) and auras[2] == roundf(base * 1.25), "bị động %s đúng +15%%, +25%%: %s" % [info.id, auras])
+	check(Companions.blood_text(Companions.Blood.TWIN).contains("15%") and Companions.blood_text(Companions.Blood.RARE).contains("25%"), "chữ Huyết Mạch nói tới bị động")
+	for power: Callable in [Companions.bite, Companions.skill_power]:
+		check(is_equal_approx(power.call(rare), power.call(plain) * 1.4) and is_equal_approx(power.call(twin), power.call(plain)), "Dị Chủng mạnh ×1.4, Song Nha chỉ cắn thêm")
+	check(Companions.art(rare) == "pet_meo_0@rare" and Companions.art(twin) == "pet_meo_0", "chỉ Dị Chủng đổi màu")
+	check(Companions.talent_text(rare, 1).contains("2 hồn") and Companions.talent_text(plain, 1).contains("3 hồn"), "U Minh Dị Chủng giữ ít hồn hơn")
+	rare.merge({"form": 2, "level": 41}, true)
+	s.companions.assign([rare])
+	s.marrow = 9000
+	for k in 200:
+		s.wash(0, k % 3)
+	check(rare.blood == Companions.Blood.RARE and not s.set_talent(0, 1), "tẩy tủy không đổi Huyết Mạch, Dị Chủng không cần chọn thiên phú")
+	# In battle.
+	for blood: int in [0, 1, 2]:
+		var sim := _mated("ca", 2, 0)
+		sim.state.companions[0].blood = blood
+		var foe := _foe(sim, "soi", 300.0)
+		foe.bark = 0.0
+		sim._mate_wait = 1e12
+		sim.mate.cooldown = 0.0
+		var count := [0]
+		sim.event.connect(func(kind: String, _info: Dictionary) -> void: count[0] += int(kind == "bite"))
+		for k in 30000:
+			sim._step_mate(0.1)
+		var each: float = (foe.max_hp - foe.hp) / count[0] / (sim.mate.owner.atk * 1.8 * sim._bonus(sim.mate, foe) * foe.taken)
+		check(absf(each - [1.0, 1.5, 1.4][blood]) < 0.05, "Huyết Mạch %d: mỗi lượt cắn ×%.2f" % [blood, each])
+	var sim := _mated("gau", 2, -1)
+	sim.state.companions[0].blood = Companions.Blood.RARE
+	var line: Array = [_foe(sim, "soi", 300.0), _foe(sim, "soi", 330.0)]
+	sim._step_mate(0.05)
+	check(line[1].stun > 0.0 and line[0].buff("vuln") == 20.0, "Dị Chủng dùng cả hai thiên phú")
+	sim = _mated("meo", 2, -1)
+	sim.state.companions[0].blood = Companions.Blood.RARE
+	for k in 12:
+		var weak := _foe(sim, "soi", 300.0 + k * 20.0)
+		weak.hp = 1.0
+	sim.mate_souls = 3
+	for k in 12:
+		sim._step_mate(0.05)
+		sim.enemies = sim.enemies.filter(func(foe: Sim.Unit) -> bool: return not foe.dead)
+	check(sim.enemies.size() == 11 and sim.mate_souls == 2, "U Minh Dị Chủng không vồ liên hoàn: còn %d con" % sim.enemies.size())
+
+
+## Setting a pet free gives back 80% of its demon cores, highest tiers first, and never more than it ate.
+func _test_core_refund() -> void:
+	var s := State.new()
+	s.companions.assign([Companions.newborn(0, [0, 0, 0]), Companions.newborn(1, [0, 0, 0])])
+	check(s.refund(0).is_empty(), "chưa ăn gì thì không hoàn gì")
+	s.cores.assign([10, 9, 8, 0, 0, 0, 0, 0])
+	for k in 19:
+		s.feed(0)
+	s.best_depth = Data.depth(21, 1)
+	s.herbs.assign([{"id": 0, "years": 60}, {"id": 0, "years": 60}])
+	check(s.evolve(0) and s.core_count() == 0 and s.companions[0].eaten == [10, 9, 8, 0, 0, 0, 0, 0], "nhớ đúng yêu đan đã ăn")
+	check(s.refund(0) == [4, 9, 8, 0, 0, 0, 0, 0], "27 viên hoàn 21, giữ lại viên bậc thấp: %s" % [s.refund(0)])
+	s.release(0)
+	check(s.cores == [4, 9, 8, 0, 0, 0, 0, 0] and s.companions.size() == 1, "thả xong yêu đan về kho")
+
+
+func _test_pet_growth() -> void:
+	var s := State.new()
+	s.companions.append(Companions.newborn(4, [0, 0, 0]))
+	var pet := s.companions[0]
+	check(not s.feed(0), "không có yêu đan thì không ăn")
+	s.cores.assign([0, 2, 40, 0, 0, 0, 0, 0])
+	check(s.food_core() == 1 and s.feed(0) and s.feed(0) and s.feed(0) and s.cores[1] == 0 and s.cores[2] == 39 and pet.level == 4, "ăn bậc thấp trước, mỗi viên một cấp")
+	for k in 30:
+		s.feed(0)
+	check(pet.level == 20 and s.cores[2] == 23 and not s.feed(0), "đầy cấp thì không ăn thêm, không phí yêu đan")
+	s.herbs.assign([{"id": 0, "years": 60}, {"id": 0, "years": 60}, {"id": 0, "years": 5}])
+	check(not s.can_evolve(0) and not s.evolve(0), "chưa tới màn 3 thì chưa tiến hóa")
+	s.best_depth = Data.depth(21, 1) - 1
+	check(not s.form_open(0), "vừa đánh trùm 2-10 vẫn chưa mở")
+	s.best_depth += 1
+	s.cores[2] = 7
+	check(not s.evolve(0), "thiếu yêu đan")
+	s.cores[2] = 5
+	s.cores[0] = 4
+	check(s.evolve(0) and pet.form == 1 and pet.level == 21 and s.core_count() == 1 and s.herbs == [{"id": 0, "years": 5}], "tiến hóa trừ đúng 8 yêu đan và 2 linh thảo đủ tuổi")
+	check(not s.set_talent(0, 0), "chưa Thánh thể thì chưa có thiên phú")
+	s.cores[0] = 99
+	for k in 40:
+		s.feed(0)
+	s.herbs.assign([{"id": 0, "years": 60}, {"id": 1, "years": 30}])
+	check(pet.level == 40 and not s.evolve(0), "chưa tới màn 5 thì chưa lên Thánh thể")
+	s.best_depth = Data.depth(41, 1)
+	check(s.evolve(0) and pet.form == 2 and pet.level == 41, "Thánh thể từ màn 5")
+	check(s.set_talent(0, 1) and s.set_talent(0, 0) and pet.talent == 0 and not s.set_talent(0, 2), "chọn và đổi thiên phú")
+	for k in 40:
+		s.feed(0)
+	check(pet.level == 60 and not s.form_open(0) and not s.can_evolve(0) and not s.feed(0), "cấp 60 là cao nhất")
+	# Same numbers as the measured set.
+	check(is_equal_approx(Companions.bite(pet), 180.0) and is_equal_approx(Companions.bite(Companions.newborn(0, [4, 0, 0])), 105.0), "cú cắn 70% tới 180% Công")
+	check(is_equal_approx(Companions.skill_power(pet), 1.6) and is_equal_approx(Companions.aura(pet), 15.0), "Thánh thể: kỹ năng ×1.6, bị động đủ mức")
+	check(is_equal_approx(Companions.aura(Companions.newborn(2, [0, 4, 0])), 18.0), "Ấu thể được 40% bị động, tư chất Thiên ×1.5")
+	check(Companions.skill_text(pet).contains("1.3 giây") and Companions.aura_text(pet).contains("15%"), "chữ kỹ năng theo sức hiện tại: %s" % Companions.skill_text(pet))
+	for kind in Companions.SPECIES.size():
+		for form in 3:
+			var one := Companions.newborn(kind, [1, 1, 1])
+			one.form = form
+			for text: String in [Companions.skill_text(one), Companions.aura_text(one), Companions.talent_text(one, 0), Companions.talent_text(one, 1)]:
+				check(not text.contains("{") and not text.begins_with("MATE_"), "chữ đủ số: %s" % text)
+
+
+## Washing never makes a pet worse, and improves it within WASH_PITY tries.
+func _test_pet_wash() -> void:
+	var s := State.new()
+	s.rng.seed = 11
+	s.companions.append(Companions.newborn(0, [0, 3, 4]))
+	var pet := s.companions[0]
+	check(s.wash(0, 0) == -1, "không có Linh Tủy thì không tẩy được")
+	s.marrow = 1000000
+	check(s.wash(0, 2) == -1 and s.marrow == 1000000, "đã Thiên thì không tẩy, không tốn")
+	var slowest := 0
+	for k in 3000:
+		pet.apt.assign([k % 4, 0, 0])
+		pet.miss.assign([0, 0, 0])
+		var tries := 0
+		while pet.apt[0] == k % 4 and tries < 50:
+			tries += 1
+			var before := s.marrow
+			var rolled := s.wash(0, 0)
+			check(s.marrow == before - Companions.WASH_COST and pet.apt[0] == maxi(rolled, k % 4), "chỉ nhận phẩm cao hơn")
+		check(pet.miss[0] == 0 and pet.miss[1] == 0, "lên phẩm thì đếm lại từ đầu")
+		slowest = maxi(slowest, tries)
+	check(slowest == Companions.WASH_PITY, "chậm nhất %d lần là lên phẩm" % slowest)
+	s.marrow = 0
+	s.companions.assign([Companions.newborn(5, [1, 2, 3]), Companions.newborn(3, [0, 0, 0])])
+	s.companions[0].form = 1
+	check(s.release(0) == 12 and s.marrow == 12 and s.companions.size() == 1 and s.companions[0].kind == 3, "thả về rừng đúng con, để lại Linh Tủy")
+	check(s.release(5) == 0 and s.companions.size() == 1, "thả con không có thì không sao")
+
+
+func _test_pet_save() -> void:
+	var s := State.new()
+	s.save_path = "user://save_pettest.json"
+	s.eggs.assign([5, 0])
+	s.nest = {"kind": 3, "at": 1234, "warmth": 2, "time": 3600}
+	s.clock = func() -> float: return 2000.0
+	s.companions.assign([Companions.newborn(1, [0, 2, 4]), Companions.newborn(4, [1, 1, 1])])
+	s.companions[1].merge({"form": 2, "level": 52, "talent": 1, "miss": [3, 0, 9] as Array[int]}, true)
+	s.marrow = 17
+	s.egg_wait.assign([6, 3])
+	s.rare_wait.assign([0, 24, 0, 1, 0, 0])
+	s.ready_eggs.assign([{"kind": 2, "warmth": 3}])
+	s.companions[0].blood = Companions.Blood.RARE
+	s.companions[1].eaten.assign([1, 2, 0, 0, 0, 0, 0, 5])
+	s.companions[0].eaten.assign([0, 0, 0, 0, 0, 0, 0, 0])
+	s.hatched = 4
+	s.egg_gifts.assign(["first", "2"])
+	s.set_mate(1, 2)
+	s.save()
+	var back := State.new()
+	back.clock = s.clock
+	back.save_path = s.save_path
+	back.load_game()
+	for key: String in ["eggs", "nest", "ready_eggs", "companions", "marrow", "egg_wait", "rare_wait", "hatched", "egg_gifts", "mate_pick", "mate_owner"]:
+		check(back.get(key) == s.get(key), "lưu và nạp %s: %s" % [key, back.get(key)])
+	check(back.companions[1].apt is Array[int] and back.companions[1].miss is Array[int], "nạp xong vẫn đúng kiểu")
+	check(str(s.to_dict().eggs) == str(["rong", "gau"]) and s.eggs == [5, 0], "lưu theo tên loài, không đụng tới trạng thái đang chơi")
+	check(back.fielded.pet.kind == 4 and back.fielded.owner == 2, "mở lại game thì linh sủng vẫn ra trận")
+	# Closed for an hour and a half more.
+	back = State.new()
+	back.clock = func() -> float: return 1234.0 + 5400.0
+	back.save_path = s.save_path
+	back.load_game()
+	check(back.ready_eggs == [{"kind": 2, "warmth": 3}, {"kind": 3, "warmth": 2}] and back.nest.kind == 5 and back.eggs == [0] and is_equal_approx(back.hatch_left(), 1800.0), "mở lại game thì trứng đã nở thêm: %s" % [back.ready_eggs])
+	# Broken entries are dropped or pulled back into range.
+	var data := s.to_dict().duplicate(true)
+	data.ready_eggs = [3, {"kind": "lạ"}, {"kind": "ca", "warmth": 99}]
+	data.companions[0].erase("blood")
+	data.egg_wait = 7
+	data.mate = {"pet": 77, "owner": "lạ"}
+	data.eggs = ["gau", "lạ", 5]
+	data.nest = {"kind": "lạ"}
+	data.companions = [7, {"kind": "lạ"}, {"kind": "rong", "level": 99, "form": 1, "apt": [9, "x"], "talent": 1}, {"kind": "ca", "level": 3, "form": 2, "blood": 9}]
+	data.marrow = -4
+	_write(s.save_path, data)
+	back.load_game()
+	check(back.eggs.is_empty() and back.nest.kind == 0 and back.ready_eggs == [{"kind": 3, "warmth": 3}] and back.egg_wait == [0, 0] and back.marrow == 0 and back.companions.size() == 2, "bản lưu hỏng một phần vẫn nạp được")
+	check(back.companions[0].level == 40 and back.companions[0].apt == [4, 0, 0] and back.companions[0].talent == -1 and back.companions[1].level == 41, "cấp và tư chất về đúng khoảng: %s" % [back.companions])
+	check(back.companions[1].blood == Companions.Blood.RARE and back.companions[0].blood in [0, 1, 2] and back.companions[0].eaten[0] == 46, "pet cũ được quay Huyết Mạch và tính lại yêu đan đã ăn: %s" % [back.companions[0].eaten])
+	check(back.mate_pick == 1 and back.mate_owner in back.team, "chủ nhân lạ thì theo người trong đội")
+	# Saves from before pets get the eggs promised along the road they have travelled, exactly once.
+	for key: String in ["eggs", "nest", "ready_eggs", "companions", "marrow", "egg_wait", "rare_wait", "hatched", "egg_gifts"]:
+		data.erase(key)
+	for case: Array in [[Data.depth(15, 5), []], [Data.depth(16, 1), [0]], [Data.depth(35, 2), [0, 1, 2]], [Data.depth(Data.LAST_NIGHT + 1, 1), [0, 1, 2, 3, 4, 5]]]:
+		data.best_depth = case[0]
+		data.night = 1
+		_write(s.save_path, data)
+		back = State.new()
+		back.save_path = s.save_path
+		back.load_game()
+		check(back.eggs == case[1] and back.nest.get("kind", -1) == (-1 if case[1].is_empty() else 1), "bản lưu cũ ở độ sâu %d được bù %s" % [case[0], back.eggs])
+		back.save()
+		back.load_game()
+		check(back.eggs == case[1], "nạp lại không bù thêm lần nữa")
+	back.reset()
+	check(back.eggs.is_empty() and back.companions.is_empty() and back.nest.is_empty() and back.egg_gifts.is_empty(), "chơi lại từ đầu thì Linh Viên trống")
+	DirAccess.remove_absolute(s.save_path)
+
+
+## A team of heroes at this scene with one pet of common aptitude, in the middle of an empty fight.
+func _mated(species: String, form: int, talent := -1, owner := 1, line: Array[int] = [0, 1, 2]) -> Sim:
+	var s := State.new()
+	s.rng.seed = 5
+	s.settings.auto_equip = false
+	s.team.assign(line)
+	for hero in s.heroes:
+		hero.level = 100
+		hero.realm = 3
+	for i in s.heroes.size():
+		_spend(s, i, 0)
+	s.night = 28
+	s.best_depth = Data.depth(28, 1)
+	var pet := Companions.newborn(Companions.find(species), [0, 0, 0])
+	pet.merge({"form": form, "level": [20, 40, 60][form], "talent": talent}, true)
+	s.companions.append(pet)
+	s.set_mate(0, owner)
+	var sim := Sim.new(s)
+	sim.phase = Sim.Phase.FIGHT
+	sim.enemies.clear()
+	for unit in sim.heroes:
+		unit.crit = 0.0
+	sim.mate.cooldown = 1e9
+	sim._reset_mate_wave()
+	return sim
+
+
+func _foe(sim: Sim, kind: String, x: float, rank := 0) -> Sim.Unit:
+	var foe := sim._enemy({"kind": kind, "rank": rank}, 100)
+	foe.x = x
+	foe.max_hp = 1e12
+	foe.hp = 1e12
+	foe.buried = false
+	sim.enemies.append(foe)
+	return foe
+
+
+## Who the pet follows, when changes take effect, and what happens when its owner leaves.
+func _test_mate_pick() -> void:
+	var s := State.new()
+	s.rng.seed = 3
+	s.companions.assign([Companions.newborn(0, [0, 0, 0]), Companions.newborn(5, [0, 0, 0]), Companions.newborn(4, [0, 0, 0])])
+	check(s.pen_waiting() and not s.set_mate(0, 5) and not s.set_mate(9, 0) and s.mate_pick == -1, "chỉ theo người trong đội")
+	var sim := Sim.new(s)
+	check(sim.mate == null and s.fielded.is_empty(), "chưa chọn thì không có linh sủng ra trận")
+	check(s.set_mate(0, 1) and not s.pen_waiting() and sim.mate == null, "vừa chọn thì chưa vào ngay")
+	sim._spawn_wave()
+	check(sim.mate != null and sim.mate.owner.hero == 1 and sim.mate.kind == "pet_gau_0", "linh sủng đầu tiên vào từ đợt kế tiếp")
+	check(not sim.mate in sim.friends() and not sim.mate in sim.heroes and sim.mate.is_ally(), "quái không nhắm được vào linh sủng")
+	s.set_mate(1, 2)
+	sim._spawn_wave()
+	check(sim.mate.kind == "pet_gau_0" and s.fielded.owner == 1, "đổi con khác giữa cảnh thì chưa đổi ngay")
+	check(s.release(1) == 0 and s.companions.size() == 3, "con đang theo đội thì không thả được")
+	s.release(0)
+	check(s.mate_pick == 0 and s.companions[0].kind == 5, "thả con khác thì vẫn giữ đúng con đang theo")
+	s.stage = 1
+	sim.restart_stage()
+	check(sim.mate.kind == "pet_rong_0" and sim.mate.owner.hero == 2, "đầu cảnh sau thì đổi")
+	s.companions[0].form = 1
+	s.changed.emit()
+	sim.refresh_stats()
+	check(sim.mate.kind == "pet_rong_1", "tiến hóa giữa trận thì đổi hình ngay")
+	s.put_in_team(s.team.find(2), 3)
+	check(s.mate_owner in s.team and s.fielded.owner == s.mate_owner, "chủ nhân rời đội thì theo người khác ngay")
+	sim.step(0.05)
+	check(sim.mate.owner in sim.heroes, "trong trận cũng đổi chủ")
+	s.rest_mate()
+	sim.restart_stage()
+	check(sim.mate == null and s.fielded.is_empty() and s.mate_aura("rong") == 0.0, "cho nghỉ thì cảnh sau vắng mặt, hết bị động")
+	s.set_mate(0, s.team[0])
+	sim.restart_stage()
+	s.changed.connect(sim.refresh_stats)
+	var pets := s.companions.duplicate()
+	s.reset()
+	check(sim.mate == null, "chơi lại từ đầu giữa cảnh thì linh sủng biến mất")
+	sim.step(0.05)
+	s.changed.disconnect(sim.refresh_stats)
+	s.companions.assign(pets)
+	# Mulin does not pick Tie Gu by itself.
+	s.team.assign([5, 2])
+	s.heroes[5].train = 100
+	s.set_mate(1, 2)
+	check(s.companions[1].kind == 4 and s._best_owner() == 2, "Mộc Linh không tự theo Thiết Cốt")
+	s.set_mate(0, 2)
+	check(s._best_owner() == 5, "con khác thì theo người Công cao nhất")
+	# The Grounds of Inheritance are entered alone.
+	s.field_mate()
+	s.trial_hero = 5
+	s.field_mate()
+	check(s.fielded.is_empty() and s.mate_pick == 0, "vào Truyền Thừa thì linh sủng ở ngoài")
+	# The first pet hatched follows someone by itself, unless automatic gear is off.
+	for auto: bool in [true, false]:
+		var t := State.new()
+		t.settings.auto_equip = auto
+		t.ready_eggs.assign([{"kind": 1, "warmth": 0}])
+		t.hatch()
+		check((t.mate_pick == 0 and t.mate_owner in t.team) == auto, "con đầu tiên nở ra, tự mang đồ %s" % auto)
+
+
+## Each passive changes its own stat by the exact amount, and nothing else.
+func _test_mate_auras() -> void:
+	for info in Companions.SPECIES:
+		var s := State.new()
+		s.heroes[0].train = 100
+		s.companions.append(Companions.newborn(Companions.find(info.id), [0, 1, 0]))
+		s.companions[0].form = 1
+		var plain := s.hero_stats(0)
+		s.set_mate(0, 0)
+		check(s.hero_stats(0) == plain, "%s mới chọn, chưa ra trận thì chưa có bị động" % info.id)
+		s.field_mate()
+		var now := s.hero_stats(0)
+		var share: float = roundf(info.aura * 0.7 * 1.1) / 100.0
+		for key: String in plain:
+			var want: float = plain[key]
+			if key == {"gau": "hp", "rong": "atk"}.get(info.id, ""):
+				want *= 1.0 + share
+			elif key == "crit" and info.id == "meo":
+				want += share
+			check(is_equal_approx(now[key], want), "bị động %s: %s = %s, đúng %s" % [info.id, key, now[key], want])
+		var gained := s.add_gold(100.0)
+		check(is_equal_approx(gained, 100.0 * (1.0 + (share if info.id == "ca" else 0.0))), "bị động %s: linh thạch %s" % [info.id, gained])
+		s.add_xp(0, 1.0)
+		check(is_equal_approx(s.heroes[0].xp, 1.0 + (share if info.id == "moclinh" else 0.0)), "bị động %s: kinh nghiệm %s" % [info.id, s.heroes[0].xp])
+		var sim := Sim.new(s)
+		sim.timer = 10.0
+		sim._step_walk(1.0)
+		check(is_equal_approx(sim.timer, 9.0 - (share if info.id == "cao" else 0.0)), "bị động %s: đi đường %s" % [info.id, sim.timer])
+
+
+## Every skill and talent, against the numbers written in Companions.
+func _test_mate_skills() -> void:
+	var seen := []
+	var watch := func(sim: Sim) -> void:
+		seen.clear()
+		sim.event.connect(func(kind: String, info: Dictionary) -> void:
+			if kind in ["bite", "mate"]:
+				seen.append(kind))
+	# Bite: every 1.4 seconds at the first enemy, none while the owner is down.
+	var sim := _mated("gau", 0)
+	watch.call(sim)
+	var near := _foe(sim, "soi", 300.0)
+	var far := _foe(sim, "soi", 500.0)
+	near.bark = 0.0
+	sim.mate.cooldown = 0.0
+	var atk := sim._roster[1].atk
+	for i in 100:
+		sim._step_mate(0.1)
+	var bites := seen.count("bite")
+	check(bites in [7, 8] and far.hp == far.max_hp, "10 giây cắn %d lần, chỉ con đứng đầu" % bites)
+	var each := (near.max_hp - near.hp) / bites / (atk * Companions.bite(sim.state.companions[0]) / 100.0 * sim._bonus(sim.mate, near) * near.taken)
+	check(absf(each - 1.0) < 0.1, "mỗi cú đúng sát thương: %.2f" % each)
+	check(seen.count("mate") == 0, "Ấu thể chưa có kỹ năng")
+	sim._roster[1].dead = true
+	seen.clear()
+	for i in 50:
+		sim._step_mate(0.1)
+	check(seen.is_empty(), "chủ nhân gục thì linh sủng đứng yên")
+	# Yunzhu.
+	for talent: int in [-1, 0, 1]:
+		sim = _mated("gau", 1 if talent < 0 else 2, talent)
+		watch.call(sim)
+		var power := 1.0 if talent < 0 else 1.6
+		var line: Array = [_foe(sim, "soi", 500.0), _foe(sim, "soi", 520.0), _foe(sim, "soi", 540.0), _foe(sim, "soi", 560.0)]
+		sim._step_mate(0.05)
+		check(seen.is_empty(), "Phi Trúc chờ quái tới gần")
+		line[0].x = 430.0
+		for i in 40:
+			sim._step_mate(0.05)
+		check(seen.count("mate") == 1 and is_equal_approx(line[0].stun, 2.0 * power), "Phi Trúc mỗi đợt một lần, choáng %.2f giây" % line[0].stun)
+		check(line.slice(1).map(func(foe: Sim.Unit) -> bool: return is_equal_approx(foe.stun, 0.8 * power)) == [talent == 0, talent == 0, false], "Trúc Lâm nảy sang hai con sau")
+		check(line[0].buff("vuln") == (20.0 if talent == 1 else 0.0), "Thiết Trúc")
+		sim._reset_mate_wave()
+		sim._step_mate(0.05)
+		check(seen.count("mate") == 2, "đợt sau ném tiếp")
+	var boss := _foe(_mated("gau", 1), "langvuong", 400.0, 2)
+	check(boss.is_boss(), "có trùm để thử")
+	# Youming.
+	for talent: int in [-1, 0, 1]:
+		sim = _mated("meo", 1 if talent < 0 else 2, talent)
+		watch.call(sim)
+		var weak := _foe(sim, "soi", 300.0)
+		var strong := _foe(sim, "soi", 500.0)
+		weak.hp = 1e9
+		var need := 3 if talent == 0 else 5
+		sim.mate_souls = need - 1
+		sim._step_mate(0.05)
+		check(seen.is_empty(), "chưa đủ hồn thì chưa vồ")
+		var victim := _foe(sim, "soi", 600.0)
+		if talent == 1:
+			strong.hp = 5e8
+			strong.max_hp = 5e8
+			weak.hp = 1.0
+			strong.hp = 2.0
+		sim._kill(victim)
+		sim.enemies.erase(victim)
+		sim._step_mate(0.05)
+		check(seen == ["mate"] and strong.hp < (2.0 if talent == 1 else strong.max_hp) and weak.hp in [1.0, 1e9], "đủ %d hồn thì vồ con nhiều máu nhất" % need)
+		if talent == 1:
+			check(strong.dead and sim.mate_souls >= 3, "Đoạt Mệnh giữ lại hồn khi vồ chết")
+		else:
+			check(sim.mate_souls == 0, "vồ xong thì hết hồn")
+	sim = _mated("meo", 1)
+	boss = _foe(sim, "langvuong", 500.0, 2)
+	boss.hp = boss.max_hp * 0.83
+	sim._step_mate(0.05)
+	check(sim.mate_souls == 2, "trùm mất 17%% máu cho %d hồn" % sim.mate_souls)
+	sim._step_mate(0.05)
+	check(sim.mate_souls == 2, "không tính lại phần máu cũ")
+	# Sha'er.
+	for talent: int in [-1, 0, 1]:
+		sim = _mated("cao", 1 if talent < 0 else 2, talent)
+		watch.call(sim)
+		var weaken := 22.0 if talent < 0 else 35.2
+		var front := _foe(sim, "soi", 200.0)
+		var shooters: Array = [_foe(sim, "saho", 450.0), _foe(sim, "saho", 480.0), _foe(sim, "saho", 510.0)]
+		for i in 58:
+			sim._step_mate(0.05)
+		check(seen.is_empty(), "Dương Sa chưa tới 3 giây đầu")
+		for i in 6:
+			sim._step_mate(0.05)
+		var hit := shooters.filter(func(foe: Sim.Unit) -> bool: return is_equal_approx(foe.buff("sand"), weaken)).size()
+		check(seen == ["mate"] and hit == (3 if talent == 0 else 2) and front.buff("sand") == 0.0, "hất trúng %d con đánh xa, giảm %.1f%%" % [hit, shooters[0].buff("sand")])
+		check(shooters[0].buff("slow") == (25.0 if talent == 1 else 0.0), "Lưu Sa")
+		var hero := sim._roster[0]
+		hero.mods = {}
+		hero.hp = hero.max_hp
+		var clean := _foe(sim, "saho", 550.0)
+		sim._hit(clean, hero, hero.max_hp * 0.1, false)
+		var full := hero.max_hp - hero.hp
+		hero.hp = hero.max_hp
+		sim._hit(shooters[0], hero, hero.max_hp * 0.1, false)
+		check(absf((hero.max_hp - hero.hp) / full - (1.0 - weaken / 100.0)) < 0.01, "quái dính cát đánh yếu đi")
+	sim = _mated("cao", 1)
+	boss = _foe(sim, "langvuong", 400.0, 2)
+	sim._mate_wait = 0.0
+	sim._step_mate(0.05)
+	var ranged := float(boss.info.range) >= Sim.SAND_RANGED
+	check(is_equal_approx(boss.buff("sand"), 11.0 if ranged else 5.5), "trùm chỉ chịu một nửa, không có quái đánh xa thì thêm một nửa: %.1f" % boss.buff("sand"))
+	# Canghai.
+	for talent: int in [-1, 0, 1]:
+		sim = _mated("ca", 1 if talent < 0 else 2, talent)
+		watch.call(sim)
+		var foe := _foe(sim, "soi", 500.0)
+		foe.atk = 100.0
+		for i in 2:
+			sim._add_dot(foe, sim._roster[i], "burn", 100.0 * (2 - i), 9.0, 1)
+			sim._roster[i].add_buff("weak", 30.0, 9.0)
+			sim._roster[i].hp = sim._roster[i].max_hp * 0.5
+		sim._mate_wait = 0.0
+		sim._step_mate(0.05)
+		var washed := range(3).filter(func(i: int) -> bool: return sim._roster[i].dots.is_empty() and sim._roster[i].buff("weak") == 0.0 and sim._roster[i].hp > sim._roster[i].max_hp * 0.5 and sim._roster[i].hp < sim._roster[i].max_hp)
+		check(seen == ["mate"] and washed == ([0, 1] if talent == 0 else washed.slice(0, 1)) and washed.size() == (2 if talent == 0 else 1), "rửa và hồi máu cho %s" % [washed])
+		var one := sim._roster[washed[0]]
+		check(is_equal_approx(one.hp / one.max_hp, 0.5 + (0.05 if talent < 0 else 0.08)), "hồi đúng %.3f" % (one.hp / one.max_hp - 0.5))
+		var before := one.hp
+		sim._hit(foe, one, 1000.0, false, "burn")
+		check((one.hp == before) == (talent == 1), "Thủy Y miễn lửa")
+	sim = _mated("ca", 1)
+	watch.call(sim)
+	sim._mate_wait = 0.0
+	sim._step_mate(0.05)
+	check(seen.is_empty(), "cả đội khỏe và sạch thì để dành")
+	sim._roster[2].hp = sim._roster[2].max_hp * 0.7
+	sim._roster[0].hp = sim._roster[0].max_hp * 0.6
+	sim._step_mate(0.05)
+	check(seen == ["mate"] and sim._roster[0].hp > sim._roster[0].max_hp * 0.64 and is_equal_approx(sim._roster[2].hp, sim._roster[2].max_hp * 0.7), "không ai dính thì hồi người yếu nhất")
+	# Mulin.
+	for talent: int in [-1, 0, 1]:
+		sim = _mated("moclinh", 1 if talent < 0 else 2, talent)
+		for i in 3:
+			sim._roster[i].loadout.assign(["a", "b"])
+			sim._roster[i].waits = [9.0 - i, 4.0]
+		sim._pass_leaf(sim._roster[0])
+		check(sim._roster[2].waits == [7.0, 4.0], "người không phải chủ nhân tung chiêu thì thôi")
+		sim._pass_leaf(sim._roster[1])
+		var got: Array = [0, 1, 2].map(func(i: int) -> Array: return [snappedf(9.0 - i - sim._roster[i].waits[0], 0.001), snappedf(4.0 - sim._roster[i].waits[1], 0.001)])
+		var wanted: Array = {-1: [[0.8, 0.8], [0.0, 0.0], [0.0, 0.0]], 0: [[0.896, 0.896], [0.0, 0.0], [0.896, 0.896]], 1: [[3.84, 0.0], [0.0, 0.0], [0.0, 0.0]]}[talent]
+		check(got == wanted, "Truyền Diệp thiên phú %d: %s" % [talent, got])
+	# Chiyan.
+	for talent: int in [-1, 0, 1]:
+		sim = _mated("rong", 1 if talent < 0 else 2, talent)
+		watch.call(sim)
+		boss = _foe(sim, "langvuong", 500.0, 2)
+		boss.hp = boss.max_hp * 0.51
+		sim._step_mate(0.05)
+		check(seen.is_empty(), "trùm còn quá nửa máu thì chưa phun")
+		boss.hp = boss.max_hp * 0.5
+		var start := boss.hp
+		for i in 40:
+			sim._step_mate(0.05)
+		var dealt := (start - boss.hp) / (sim.mate.owner.atk * 30.0 * (1.0 if talent < 0 else 1.6) * sim._bonus(sim.mate, boss) * boss.taken)
+		check(seen == ["mate"] and absf(dealt - 1.0) < 0.08, "Long Tức một lần, sát thương %.2f" % dealt)
+		check(boss.dotted("burn") == (talent == 1), "Phần Cốt")
+		boss.hp = boss.max_hp * 0.25
+		for i in 40:
+			sim._step_mate(0.05)
+		check(seen.count("mate") == (2 if talent == 0 else 1), "Tái Viêm phun thêm lần nữa")
+	sim = _mated("rong", 1)
+	watch.call(sim)
+	var small := _foe(sim, "soi", 400.0)
+	var tough := _foe(sim, "soi", 500.0)
+	tough.max_hp = 2e12
+	tough.hp = 1.1e12
+	small.hp = 1.0e11
+	sim._step_mate(0.05)
+	check(seen.is_empty(), "đợt thường chờ con trâu nhất còn nửa máu")
+	tough.hp = 1e12
+	for i in 60:
+		sim._step_mate(0.05)
+	check(seen == ["mate"] and small.hp < 1.0e11, "đợt thường phun nhỏ một lần")
+
+
 func _test_localization() -> void:
 	var tables := Loc.parse(Loc.PATH)
 	check(tables.keys().slice(0, 2) == ["EN", "VI"] and tables.VI.size() > 600, "đọc được file Excel: %s, %d dòng" % [tables.keys(), tables.get("VI", {}).size()])
-	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|ENEMY|SLOT|RARITY|AFFIX|ITEM|SECRET|PILL|CORE|HERB|SKILL|RELIC)_[A-Z0-9_]+)\"")
+	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|ENEMY|SLOT|RARITY|AFFIX|ITEM|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
 	var used := {"LANGUAGE_NAME": true}
 	for file in DirAccess.get_files_at("res://scripts"):
 		if file.ends_with(".gd"):

@@ -10,6 +10,7 @@ const GoodsArt := preload("res://scripts/goods_art.gd")
 const VolcanoArt := preload("res://scripts/volcano_art.gd")
 const BossArt := preload("res://scripts/boss_art.gd")
 const FistArt := preload("res://scripts/fist_art.gd")
+const CompanionArt := preload("res://scripts/companion_art.gd")
 const OUTLINE := Color("1a1f2b")
 
 const ART: Dictionary = {
@@ -1244,11 +1245,11 @@ static var _cache: Dictionary = {}
 
 ## Whether a sprite with this name exists.
 static func has(id: String) -> bool:
-	return ART.has(id) or VolcanoArt.ART.has(id) or BossArt.ART.has(id) or FistArt.ART.has(id)
+	return ART.has(id) or VolcanoArt.ART.has(id) or BossArt.ART.has(id) or FistArt.ART.has(id) or CompanionArt.ART.has(id)
 
 
 static func _art(id: String) -> Dictionary:
-	for book: Dictionary in [ART, BossArt.ART, VolcanoArt.ART]:
+	for book: Dictionary in [ART, BossArt.ART, VolcanoArt.ART, CompanionArt.ART]:
 		if book.has(id):
 			return book[id]
 	return FistArt.ART[id]
@@ -1259,12 +1260,13 @@ static func frames(id: String, white := false) -> Array[Texture2D]:
 	var key := id + ("#w" if white else "")
 	if _cache.has(key):
 		return _cache[key]
-	# "quyen@2": the body cultivator's sprite with the tattoos of Blood Fury level 2.
+	# "quyen@2": the body cultivator's sprite with the tattoos of Blood Fury level 2. "pet_gau_0@rare": a Rare pet.
 	var name := id.get_slice("@", 0)
 	var art := _art(name)
 	var palette: Dictionary = art.pal
 	if name != id:
-		palette = palette.merged(FistArt.TATTOO[int(id.get_slice("@", 1))], true)
+		var look := id.get_slice("@", 1)
+		palette = palette.merged(art.rare if look == "rare" else FistArt.TATTOO[int(look)], true)
 	if art.has("base"):
 		# Same shape as another character, only recolored.
 		art = _art(art.base)
@@ -1316,6 +1318,8 @@ static func ult_icon(icon: String, color: Color) -> Texture2D:
 
 ## Material and pill icons. tint: main color, as a hex code.
 static func goods_icon(icon: String, tint: String) -> Texture2D:
+	if CompanionArt.ART.has(icon):
+		return frames(icon)[0]
 	var key := "goods/%s/%s" % [icon, tint]
 	if not _cache.has(key):
 		var color := Color(tint)

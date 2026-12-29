@@ -12,6 +12,7 @@ const Skills := preload("res://scripts/skills.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
+const Companions := preload("res://scripts/companions.gd")
 const SAVE_VERSION := 2
 ## Save version 1 used 10 stages per night.
 const V1_STAGES_PER_NIGHT := 10
@@ -73,6 +74,29 @@ var stele := false
 var relics: Dictionary = {}
 ## Changes on the Stele the player has not opened it to see: {id: previous level}. "" is the Stele itself just having appeared.
 var stele_news: Dictionary = {}
+## Eggs waiting for the nest, next one first, as indices into Companions.SPECIES. Promised eggs may exceed EGG_SLOTS.
+var eggs: Array[int] = []
+## The egg in the nest: {} is empty, {kind, at (unix time it was laid down), time (seconds to hatch), warmth (herbs added)}.
+var nest: Dictionary = {}
+## Eggs that have finished in the nest and wait for the player to welcome them, oldest first: {kind, warmth}.
+var ready_eggs: Array[Dictionary] = []
+## Spirit pets, see Companions.newborn.
+var companions: Array[Dictionary] = []
+## The pet picked to go with the team (index in companions, -1 is none) and the hero it follows (index in heroes).
+## Its bites and skill use that hero's attack.
+var mate_pick := -1
+var mate_owner := -1
+## The pet fighting right now: {} or {pet, owner, talent}. Set by field_mate at the start of a scene, not saved.
+var fielded: Dictionary = {}
+## Used to re-roll aptitudes.
+var marrow := 0
+## Scene bosses and great bosses in a row without an egg, eggs hatched so far, and for each species the eggs hatched
+## since its last Rare pet.
+var egg_wait: Array[int] = []
+var rare_wait: Array[int] = []
+var hatched := 0
+## Promised eggs already received: "first", and the number of each chapter whose great boss gave its egg.
+var egg_gifts: Array[String] = []
 ## Whether the breakthrough guide has been seen.
 var guide_seen := false
 ## Tests can replace this function to fast-forward time.
@@ -124,6 +148,18 @@ func reset() -> void:
 	stele = false
 	relics = {}
 	stele_news = {}
+	eggs.clear()
+	nest = {}
+	ready_eggs.clear()
+	companions.clear()
+	mate_pick = -1
+	mate_owner = -1
+	fielded = {}
+	marrow = 0
+	egg_wait = _numbers(null, Companions.EGG_RATES.size())
+	rare_wait = _numbers(null, Companions.SPECIES.size())
+	hatched = 0
+	egg_gifts.clear()
 	guide_seen = false
 	if settings.is_empty():
 		settings = default_settings()
@@ -169,9 +205,9 @@ func hero_stats(index: int) -> Dictionary:
 			bonus[affix.stat] += float(affix.value)
 	hp *= 1.0 + bonus.hp_pct / 100.0
 	return {
-		"hp": hp,
-		"atk": atk * (1.0 + bonus.atk_pct / 100.0) + hp * float(mods.get("hp_atk", 0.0)) / 100.0,
-		"crit": minf(bonus.crit / 100.0, 0.75),
+		"hp": hp * (1.0 + mate_aura("gau")),
+		"atk": (atk * (1.0 + bonus.atk_pct / 100.0) + hp * float(mods.get("hp_atk", 0.0)) / 100.0) * (1.0 + mate_aura("rong")),
+		"crit": minf(bonus.crit / 100.0 + mate_aura("meo"), 0.75),
 		"crit_dmg": float(mods.get("crit_dmg", 0.0)) / 100.0,
 		"interval": float(base.interval) / (1.0 + bonus.haste / 100.0),
 		"leech": bonus.leech / 100.0,
@@ -219,7 +255,7 @@ func has_finished() -> bool:
 ## Returns the spirit stones actually received, after dropping what the purse cannot hold.
 func add_gold(amount: float) -> float:
 	var room := purse() - gold
-	var gained := amount * (1.0 + gold_bonus())
+	var gained := amount * (1.0 + gold_bonus() + mate_aura("ca"))
 	if gained < room:
 		gold += gained
 		return gained
@@ -234,7 +270,7 @@ func add_gold(amount: float) -> float:
 func add_xp(index: int, amount: float) -> bool:
 	var hero: Dictionary = heroes[index]
 	var leveled := false
-	hero.xp += amount
+	hero.xp += amount * (1.0 + mate_aura("moclinh"))
 	while not at_cap(index) and hero.xp >= Data.xp_need(int(hero.level)):
 		hero.xp -= Data.xp_need(int(hero.level))
 		hero.level += 1
@@ -430,6 +466,8 @@ func gain_loot(loot: Dictionary) -> void:
 			add_gold(float(loot.count))
 		"relic":
 			find_relic(str(loot.relic))
+		"egg":
+			_gain_egg(id, str(loot.get("gift", "")))
 	changed.emit()
 
 
@@ -1125,6 +1163,7 @@ func put_in_team(slot: int, index: int) -> bool:
 		team[slot] = index
 	else:
 		team.append(index)
+	_keep_owner()
 	_check_secret()
 	changed.emit()
 	return true
@@ -1135,8 +1174,427 @@ func drop_from_team(slot: int) -> bool:
 	if slot < 0 or slot >= team.size() or team.size() <= 1:
 		return false
 	team.remove_at(slot)
+	_keep_owner()
 	changed.emit()
 	return true
+
+
+# --- Spirit pets ------------------------------------------------------------
+
+## The egg held by the boss just killed, to add to the Treasure Box.
+func egg_loot() -> Array[Dictionary]:
+	if secret >= 0 or trial_hero >= 0:
+		return []
+	if not "first" in egg_gifts:
+		if night == Companions.FIRST_NIGHT:
+			return [{"kind": "egg", "id": Companions.FIRST_KIND, "gift": "first"}]
+		return []
+	var chapter := Data.chapter(night)
+	if chapter > Companions.SPECIES.size():
+		return []
+	var great := int(night % Data.SCENES_PER_CHAPTER == 0)
+	if great == 1 and not str(chapter) in egg_gifts:
+		return [{"kind": "egg", "id": chapter - 1, "gift": str(chapter)}]
+	if eggs.size() + ready_eggs.size() >= Companions.EGG_SLOTS:
+		return []
+	egg_wait[great] += 1
+	if rng.randf() * 100.0 >= Companions.EGG_RATES[great] and egg_wait[great] < Companions.EGG_PITIES[great]:
+		return []
+	egg_wait[great] = 0
+	return [{"kind": "egg", "id": chapter - 1}]
+
+
+func _gain_egg(kind: int, gift := "") -> void:
+	if gift != "":
+		if gift in egg_gifts:
+			return
+		egg_gifts.append(gift)
+	eggs.append(kind)
+	tend_nest()
+	notice.emit(Loc.t("NOTICE_EGG") % Loc.t(Companions.SPECIES[kind].name))
+
+
+## Unlocked chapters whose great boss still holds its promised egg.
+func egg_chapters() -> Array[int]:
+	var result: Array[int] = []
+	if "first" in egg_gifts:
+		for chapter in range(1, Companions.SPECIES.size() + 1):
+			if is_open(chapter * Data.SCENES_PER_CHAPTER) and not str(chapter) in egg_gifts:
+				result.append(chapter)
+	return result
+
+
+## Moves finished eggs out of the nest and lays the next ones, also for the time the game was closed.
+func tend_nest() -> void:
+	var from := float(clock.call())
+	var moved := false
+	while true:
+		if nest.is_empty():
+			if eggs.is_empty():
+				break
+			var first := hatched == 0 and ready_eggs.is_empty()
+			nest = {"kind": eggs.pop_front(), "at": int(from), "warmth": 0, "time": Companions.FIRST_HATCH_TIME if first else Companions.HATCH_TIME}
+			moved = true
+		if hatch_left() > 0.0:
+			break
+		from = float(nest.at) + float(nest.time)
+		ready_eggs.append({"kind": nest.kind, "warmth": nest.warmth})
+		nest = {}
+		moved = true
+	if moved:
+		changed.emit()
+
+
+## Choose which waiting egg goes into the nest next.
+func hurry_egg(slot: int) -> bool:
+	if slot <= 0 or slot >= eggs.size():
+		return false
+	eggs.push_front(eggs.pop_at(slot))
+	changed.emit()
+	return true
+
+
+## The egg the player is looking at: one waiting to be welcomed, else the one in the nest, {} if there is none.
+func shown_egg() -> Dictionary:
+	return nest if ready_eggs.is_empty() else ready_eggs[0]
+
+
+## Seconds until the egg in the nest hatches.
+func hatch_left() -> float:
+	if nest.is_empty():
+		return 0.0
+	return clampf(float(nest.time) - (float(clock.call()) - float(nest.at)), 0.0, float(nest.time))
+
+
+func can_hatch() -> bool:
+	return not ready_eggs.is_empty() and companions.size() < Companions.PEN_SIZE
+
+
+## Whether the pen has something to do right now: a pet wants to come out, or every pet is resting.
+func pen_waiting() -> bool:
+	return can_hatch() or (mate_pick < 0 and not companions.is_empty())
+
+
+## Herbs in the bag mature enough for alchemy, as indices into herbs, the cheapest first.
+func ripe_herbs() -> Array[int]:
+	var ripe: Array[int] = []
+	for i in herbs.size():
+		if int(herbs[i].years) >= Alchemy.herb_need(int(herbs[i].id)):
+			ripe.append(i)
+	var price := func(i: int) -> int: return Alchemy.sell_price({"kind": "herb", "id": herbs[i].id, "years": herbs[i].years})
+	ripe.sort_custom(func(a: int, b: int) -> bool: return price.call(a) < price.call(b))
+	return ripe
+
+
+## The herbs a pet or an egg would use up: the cheapest mature ones, [] if there are not enough.
+func spare_herbs(count: int) -> Array[int]:
+	var ripe := ripe_herbs()
+	if ripe.size() < count:
+		ripe.clear()
+	return ripe.slice(0, count)
+
+
+func _use_herbs(picks: Array[int]) -> void:
+	picks.sort()
+	picks.reverse()
+	for i in picks:
+		herbs.remove_at(i)
+
+
+func can_warm() -> bool:
+	var egg := shown_egg()
+	return not egg.is_empty() and int(egg.warmth) < Companions.WARM_MAX and not spare_herbs(1).is_empty()
+
+
+## Add a mature herb to the shown egg for better aptitudes, any time before the pet comes out.
+func warm_egg() -> bool:
+	if not can_warm():
+		return false
+	_use_herbs(spare_herbs(1))
+	shown_egg().warmth += 1
+	changed.emit()
+	return true
+
+
+## Welcome the pet out of the oldest finished egg. Returns its index in companions, -1 if there is none or no room.
+func hatch() -> int:
+	if not can_hatch():
+		return -1
+	var egg: Dictionary = ready_eggs.pop_front()
+	var apt: Array[int] = []
+	for line in Companions.LINES.size():
+		apt.append(Companions.roll_grade(rng, int(egg.warmth)))
+	companions.append(Companions.newborn(int(egg.kind), apt, _roll_blood(int(egg.kind))))
+	hatched += 1
+	if mate_pick < 0 and settings.auto_equip:
+		# Like a found treasure, the first pet goes along right away.
+		mate_pick = companions.size() - 1
+		mate_owner = _best_owner()
+	var blood: Companions.Blood = companions[-1].blood
+	var title := Loc.t(Companions.SPECIES[companions[-1].kind].name)
+	notice.emit(Loc.t("NOTICE_HATCH") % title if blood == Companions.Blood.NONE else Loc.t("NOTICE_HATCH_BLOOD") % [title, Loc.t(Companions.BLOODS[blood])])
+	changed.emit()
+	return companions.size() - 1
+
+
+func _roll_blood(kind: int) -> Companions.Blood:
+	var blood := Companions.roll_blood(rng, rare_wait[kind])
+	rare_wait[kind] = 0 if blood == Companions.Blood.RARE else rare_wait[kind] + 1
+	return blood
+
+
+## Tier of the demon core a pet eats next: always the lowest one owned, -1 if there is none.
+func food_core() -> int:
+	return cores.find_custom(func(count: int) -> bool: return count > 0)
+
+
+func at_form_cap(index: int) -> bool:
+	return int(companions[index].level) >= Companions.CAPS[companions[index].form]
+
+
+## Feed one demon core for one level.
+func feed(index: int) -> bool:
+	if food_core() < 0 or at_form_cap(index):
+		return false
+	_eat(companions[index])
+	companions[index].level += 1
+	changed.emit()
+	return true
+
+
+## Spends one demon core of the lowest tier on a pet and remembers it for the refund.
+func _eat(pet: Dictionary) -> void:
+	var core := food_core()
+	cores[core] -= 1
+	if pet.eaten.size() < cores.size():
+		pet.eaten.resize(cores.size())
+	pet.eaten[core] += 1
+
+
+func core_count() -> int:
+	return cores.reduce(func(sum: int, count: int) -> int: return sum + count, 0)
+
+
+## Whether the road has gone far enough for this pet's next form.
+func form_open(index: int) -> bool:
+	var next := int(companions[index].form) + 1
+	return next < Companions.FORMS.size() and best_depth >= Data.depth(Companions.form_night(next), 1)
+
+
+func can_evolve(index: int) -> bool:
+	return at_form_cap(index) and form_open(index) and core_count() >= Companions.EVOLVE_CORES and not spare_herbs(Companions.EVOLVE_HERBS).is_empty()
+
+
+## Take the next form. It never fails.
+func evolve(index: int) -> bool:
+	if not can_evolve(index):
+		return false
+	_use_herbs(spare_herbs(Companions.EVOLVE_HERBS))
+	var pet := companions[index]
+	for i in Companions.EVOLVE_CORES:
+		_eat(pet)
+	pet.form += 1
+	pet.level += 1
+	notice.emit(Loc.t("NOTICE_EVOLVE") % [Loc.t(Companions.SPECIES[pet.kind].name), Loc.t(Companions.FORMS[pet.form])])
+	changed.emit()
+	return true
+
+
+## Pick one of the two talents of the last form; a Rare pet has both. The first choice works at once, a change from the next scene.
+func set_talent(index: int, which: int) -> bool:
+	var pet := companions[index]
+	if int(pet.form) < Companions.FORMS.size() - 1 or which < 0 or which > 1 or Companions.is_rare(pet):
+		return false
+	pet.talent = which
+	if not fielded.is_empty() and is_same(fielded.pet, pet) and fielded.talent < 0:
+		fielded.talent = which
+	changed.emit()
+	return true
+
+
+func can_wash(index: int, line: int) -> bool:
+	return marrow >= Companions.WASH_COST and int(companions[index].apt[line]) < Companions.GRADES.size() - 1
+
+
+## Re-roll one aptitude. Only a better grade replaces the old one, so a wash never makes a pet worse.
+## Returns the grade rolled, -1 if it cannot be washed.
+func wash(index: int, line: int) -> int:
+	if not can_wash(index, line):
+		return -1
+	marrow -= Companions.WASH_COST
+	var pet := companions[index]
+	var old := int(pet.apt[line])
+	var grade := Companions.roll_grade(rng)
+	pet.miss[line] += 1
+	if grade <= old and int(pet.miss[line]) >= Companions.WASH_PITY:
+		grade = old + 1
+	if grade > old:
+		pet.apt[line] = grade
+		pet.miss[line] = 0
+	changed.emit()
+	return grade
+
+
+## Send a pet along with a hero of the team, from the next scene. The team brings only one pet.
+func set_mate(index: int, owner: int) -> bool:
+	if index < 0 or index >= companions.size() or not owner in team:
+		return false
+	mate_pick = index
+	mate_owner = owner
+	changed.emit()
+	return true
+
+
+## Leave every pet at home, from the next scene.
+func rest_mate() -> void:
+	mate_pick = -1
+	mate_owner = -1
+	changed.emit()
+
+
+## The strongest member of the team. Passing Leaf is wasted on Tie Gu, who has no cooldowns, so Mulin avoids them.
+func _best_owner() -> int:
+	var mulin: bool = Companions.SPECIES[companions[mate_pick].kind].id == "moclinh"
+	var able := team.filter(func(i: int) -> bool: return not mulin or Data.HEROES[i].id != "quyen")
+	var best: int = team[0] if able.is_empty() else able[0]
+	for i in able:
+		if hero_stats(i).atk > hero_stats(best).atk:
+			best = i
+	return best
+
+
+## The owner left the team: the pet follows someone who is still there, right away.
+func _keep_owner() -> void:
+	if mate_pick >= 0 and not mate_owner in team:
+		mate_owner = _best_owner()
+	if not fielded.is_empty() and not fielded.owner in team:
+		fielded.owner = mate_owner if mate_pick >= 0 else team[0]
+
+
+## Put the picked pet in battle. Nobody else may enter the Grounds of Inheritance, pets included.
+func field_mate() -> void:
+	fielded = {}
+	_keep_owner()
+	if mate_pick >= 0 and trial_hero < 0:
+		fielded = {"pet": companions[mate_pick], "owner": mate_owner, "talent": companions[mate_pick].talent}
+
+
+## Passive of the pet in battle as a fraction, 0 if it is not of this species.
+func mate_aura(species: String) -> float:
+	if fielded.is_empty() or Companions.SPECIES[fielded.pet.kind].id != species:
+		return 0.0
+	return Companions.aura(fielded.pet) / 100.0
+
+
+## Demon cores a pet leaves behind when set free, by tier. What is kept back is taken from the lowest tiers.
+func refund(index: int) -> Array[int]:
+	var back: Array[int] = companions[index].eaten.duplicate()
+	var total: int = back.reduce(func(sum: int, count: int) -> int: return sum + count, 0)
+	var lost := total - int(total * Companions.CORE_REFUND)
+	for i in back.size():
+		var part := mini(lost, back[i])
+		back[i] -= part
+		lost -= part
+	return back
+
+
+## Return a pet to the wild for good. Returns the marrow it leaves behind. The pet going with the team cannot leave.
+func release(index: int) -> int:
+	if index < 0 or index >= companions.size() or index == mate_pick:
+		return 0
+	var pet := companions[index]
+	var gain := Companions.worth(pet)
+	var back := refund(index)
+	for i in back.size():
+		cores[i] += back[i]
+	companions.remove_at(index)
+	if mate_pick > index:
+		mate_pick -= 1
+	marrow += gain
+	notice.emit(Loc.t("NOTICE_RELEASE") % [Loc.t(Companions.SPECIES[pet.kind].name), gain, back.reduce(func(sum: int, count: int) -> int: return sum + count, 0)])
+	changed.emit()
+	return gain
+
+
+func _load_companions(data: Dictionary) -> void:
+	eggs.clear()
+	nest = {}
+	ready_eggs.clear()
+	companions.clear()
+	mate_pick = -1
+	mate_owner = -1
+	fielded = {}
+	egg_gifts.clear()
+	marrow = _numbers([data.get("marrow")], 1)[0]
+	egg_wait = _numbers(data.get("egg_wait"), Companions.EGG_RATES.size())
+	rare_wait = _numbers(data.get("rare_wait"), Companions.SPECIES.size())
+	hatched = _numbers([data.get("hatched")], 1)[0]
+	if not data.has("egg_gifts"):
+		# A save from before pets: hand over the eggs promised along the road already travelled.
+		if best_depth >= Data.depth(Companions.FIRST_NIGHT + 1, 1):
+			egg_gifts.append("first")
+			eggs.append(Companions.FIRST_KIND)
+			for chapter in range(1, Companions.SPECIES.size() + 1):
+				if best_depth >= Data.depth(chapter * Data.SCENES_PER_CHAPTER + 1, 1):
+					egg_gifts.append(str(chapter))
+					eggs.append(chapter - 1)
+		tend_nest()
+		return
+	for raw: Variant in _list(data.egg_gifts):
+		if not str(raw) in egg_gifts:
+			egg_gifts.append(str(raw))
+	for raw: Variant in _list(data.get("eggs")):
+		if Companions.find(str(raw)) >= 0:
+			eggs.append(Companions.find(str(raw)))
+	var saved_nest: Variant = data.get("nest")
+	if saved_nest is Dictionary and Companions.find(str(saved_nest.get("kind", ""))) >= 0:
+		nest = {
+			"kind": Companions.find(str(saved_nest.kind)), "at": int(saved_nest.get("at", 0)),
+			"warmth": clampi(int(saved_nest.get("warmth", 0)), 0, Companions.WARM_MAX),
+			"time": clampi(int(saved_nest.get("time", 0)), 0, Companions.HATCH_TIME),
+		}
+	for raw: Variant in _list(data.get("ready_eggs")):
+		if raw is Dictionary and Companions.find(str(raw.get("kind", ""))) >= 0:
+			ready_eggs.append({"kind": Companions.find(str(raw.kind)), "warmth": clampi(int(raw.get("warmth", 0)), 0, Companions.WARM_MAX)})
+	for raw: Variant in _list(data.get("companions")):
+		if not raw is Dictionary or Companions.find(str(raw.get("kind", ""))) < 0 or companions.size() >= Companions.PEN_SIZE:
+			continue
+		var pet := Companions.newborn(Companions.find(str(raw.kind)), _numbers(raw.get("apt"), Companions.LINES.size()))
+		for line in pet.apt.size():
+			pet.apt[line] = mini(pet.apt[line], Companions.GRADES.size() - 1)
+		pet.miss = _numbers(raw.get("miss"), Companions.LINES.size())
+		pet.form = clampi(int(raw.get("form", 0)), 0, Companions.FORMS.size() - 1)
+		pet.level = clampi(int(raw.get("level", 1)), 1 if pet.form == 0 else Companions.CAPS[pet.form - 1] + 1, Companions.CAPS[pet.form])
+		pet.talent = clampi(int(raw.get("talent", -1)), -1, 1) if pet.form == Companions.FORMS.size() - 1 else -1
+		# Pets hatched before bloodlines and refunds existed: roll theirs now, and work out what they ate.
+		pet.blood = clampi(int(raw.blood), 0, Companions.BLOODS.size() - 1) if raw.has("blood") else _roll_blood(pet.kind)
+		pet.eaten = _numbers(raw.get("eaten"), cores.size())
+		if not raw.has("eaten"):
+			pet.eaten[0] = pet.level - 1 + pet.form * (Companions.EVOLVE_CORES - 1)
+		companions.append(pet)
+	var saved_mate: Variant = data.get("mate")
+	if saved_mate is Dictionary:
+		mate_pick = clampi(int(saved_mate.get("pet", -1)), -1, companions.size() - 1)
+		mate_owner = Data.HEROES.find_custom(func(hero: Dictionary) -> bool: return hero.id == str(saved_mate.get("owner", "")))
+	# The time away earns the passive too.
+	field_mate()
+	tend_nest()
+
+
+static func _list(saved: Variant) -> Array:
+	return saved if saved is Array else []
+
+
+## Species are saved by name, so the list in Companions can change order.
+func _companion_dict() -> Dictionary:
+	var name_of := func(kind: int) -> String: return Companions.SPECIES[kind].id
+	return {
+		"eggs": eggs.map(name_of), "marrow": marrow, "egg_wait": egg_wait, "rare_wait": rare_wait, "hatched": hatched, "egg_gifts": egg_gifts,
+		"nest": {} if nest.is_empty() else nest.merged({"kind": name_of.call(nest.kind)}, true),
+		"ready_eggs": ready_eggs.map(func(egg: Dictionary) -> Dictionary: return egg.merged({"kind": name_of.call(egg.kind)}, true)),
+		"mate": {"pet": mate_pick, "owner": Data.HEROES[mate_owner].id if mate_owner >= 0 else ""},
+		"companions": companions.map(func(pet: Dictionary) -> Dictionary: return pet.merged({"kind": name_of.call(pet.kind)}, true)),
+	}
 
 
 # --- Gear -------------------------------------------------------------------
@@ -1806,7 +2264,7 @@ func climb() -> bool:
 # --- Save / load ------------------------------------------------------------
 
 func to_dict() -> Dictionary:
-	return {
+	var result := {
 		"version": SAVE_VERSION, "gold": gold, "heroes": heroes, "bag": bag,
 		"team": team.map(func(i: int) -> String: return Data.HEROES[i].id),
 		"night": night, "stage": stage, "best_depth": best_depth, "kills": kills, "played": played,
@@ -1816,6 +2274,8 @@ func to_dict() -> Dictionary:
 		"stele": stele, "relics": relics, "stele_news": stele_news,
 		"settings": settings, "time": Time.get_unix_time_from_system(),
 	}
+	result.merge(_companion_dict())
+	return result
 
 
 func save() -> void:
@@ -1895,6 +2355,7 @@ func load_game() -> Dictionary:
 	_load_team(data.get("team"))
 	_load_alchemy(data)
 	_load_relics(data)
+	_load_companions(data)
 	# How much the purse holds depends on training rank, so load spirit stones after everyone exists.
 	gold = float(data.get("gold", 0.0))
 	bag.clear()

@@ -86,6 +86,11 @@ const BOSS_SKILLS := {
 	"chienthe": ["fury", 0.0, 0.7], "toaihu": ["fury", 0.0, 0.95],
 	"hopthe": ["roar_beast", 0.0, 0.9], "mongdiep": ["moon", 0.0, 0.85],
 }
+## Skills of the team's spirit pet, by species.
+const MATE_SKILLS := {
+	"gau": ["hit_wood", -1.0, 0.75], "meo": ["shadow", -2.0, 1.15], "cao": ["wind", -5.0, 1.35], "ca": ["wave_crash", -8.0, 1.5],
+	"moclinh": ["growth", -10.0, 1.3], "rong": ["fire", -1.0, 1.05],
+}
 ## Events that only need one fixed sound.
 const EVENTS := {
 	# Ultimate finishers.
@@ -113,9 +118,9 @@ const EVENTS := {
 	"learned": ["realm_up", -2.0, 1.0, Rank.BOSS], "inherit": ["rebirth", -1.0, 0.85, Rank.BOSS],
 }
 ## Events whose attached info must be checked to choose a sound; see _on_event.
-const CHOSEN: Array[String] = ["hit", "shoot", "skill", "death", "boss_intro", "taunt", "smash", "impact", "blast", "level"]
+const CHOSEN: Array[String] = ["hit", "shoot", "skill", "death", "boss_intro", "taunt", "smash", "impact", "blast", "level", "mate"]
 ## Deliberately silent: another sound already plays at the same time, or it is not about fighting.
-const SILENT: Array[String] = ["stage_start", "clear", "coin", "box_open", "stele", "choice", "chosen", "charge", "ashes"]
+const SILENT: Array[String] = ["stage_start", "clear", "coin", "box_open", "stele", "choice", "chosen", "charge", "ashes", "bite"]
 
 ## {sound name: its takes}. Attack sounds have a few slightly different takes (name_1, name_2...).
 static var _files: Dictionary = {}
@@ -282,6 +287,9 @@ func _on_event(kind: String, info: Dictionary) -> void:
 				play("ult", -2.0, 1.0, Rank.BOSS)
 			elif unit.is_boss():
 				_cry(unit, -7.0, 1.1)
+		"mate":
+			var line: Array = MATE_SKILLS[info.id]
+			play(line[0], line[1], line[2], Rank.MINOR if info.id == "moclinh" else Rank.SKILL)
 		"boss_intro":
 			_cry(unit, 1.0)
 		"taunt":

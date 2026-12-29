@@ -5,6 +5,7 @@ extends RefCounted
 
 const Data := preload("res://scripts/data.gd")
 const Loc := preload("res://scripts/loc.gd")
+const Companions := preload("res://scripts/companions.gd")
 ## Color of Refined Iron.
 const IRON := Color("4fb8c4")
 const SCENES := 5
@@ -231,6 +232,9 @@ static func describe(loot: Dictionary) -> Dictionary:
 			return {"name": Loc.t("LOOT_IRON"), "foot": "+%d · %s" % [int(loot.count), Loc.t("UI_TIER") % (id + 1)], "color": IRON, "icon": "iron", "tint": IRON.to_html(false)}
 		"herb":
 			return {"name": Loc.t(HERBS[id].name), "foot": Loc.t("UI_YEARS") % int(loot.years), "color": Color(HERBS[id].color), "icon": HERBS[id].icon, "tint": HERBS[id].color}
+		"egg":
+			var pet := Companions.SPECIES[id]
+			return {"name": Loc.t("LOOT_EGG") % Loc.t(pet.name), "foot": Loc.t("UI_PEN"), "color": Color(pet.color), "icon": "egg_" + pet.id, "tint": pet.color}
 		"pill":
 			return {"name": Loc.t(PILLS[id].name), "foot": Loc.t("UI_POCKET_PILLS"), "color": Color(PILLS[id].color), "icon": "pill", "tint": PILLS[id].color}
 	return {"name": Loc.t("UI_STAT_GOLD"), "foot": "", "color": Color("6fe0e0"), "icon": "coin", "tint": "6fe0e0"}

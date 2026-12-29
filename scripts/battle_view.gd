@@ -10,6 +10,7 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
+const Companions := preload("res://scripts/companions.gd")
 
 const HEIGHT := 128.0
 const TEXT_DARK := Color("141824")
@@ -43,6 +44,10 @@ const NOTE_GAP := 10.0
 const WAVE_TIME := 1.1
 ## The qilin gallops across the whole team and returns to its place in this many seconds.
 const GALLOP_TIME := 1.0
+
+## The team's pet sets off this many seconds before its bite lands; what it throws flies this long.
+const MATE_LEAD := 0.28
+const MATE_TOSS := 0.32
 
 ## Desert light by time of day (Data.sun_time). top, low: sky color overhead and at the horizon.
 ## ground: sunlight color multiplied onto mountains, sand and scenery; heroes and enemies keep their own colors
@@ -163,6 +168,12 @@ var _titan_x := 0.0
 var _titan_kind := "thuan"
 ## Those who just had a hit taken for them, and how much longer their blood thread shows.
 var _bonds: Dictionary = {}
+## The team's pet: seconds since its last bite, where that took it, time left holding its attack pose, and how far
+## Chiyan has risen to breathe fire (0 to 1).
+var _mate_since := 9.0
+var _mate_goal := 0.0
+var _mate_pose := 0.0
+var _mate_rise := 0.0
 var _bloom := 0.0
 var _bloom_x := 440.0
 var _dusk := 0.0
@@ -398,6 +409,7 @@ func advance(dt: float, real_dt: float) -> void:
 	for flare in _flares:
 		flare.t += dt
 	_flares = _flares.filter(func(f: Dictionary) -> bool: return f.t < f.life)
+	_step_mate(dt)
 	_spray(dt)
 	queue_redraw()
 
@@ -432,6 +444,10 @@ func _spray(dt: float) -> void:
 		if not unit.is_ally() and unit.buffs.has("haste"):
 			# The fish school has gone into a frenzy.
 			color = Color("ff5a4a")
+		if unit.buffs.has("sand"):
+			color = Color("ffe2a0")
+		if unit.buffs.has("clean"):
+			color = WATER
 		if unit.is_ally() and unit.charm > 0.0:
 			# Currently charmed.
 			color = Color("ff9ac8")
@@ -695,6 +711,11 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			# Announce the name of the treasure that just took effect, so the player knows what it is helping with.
 			_popup(head + Vector2(0, -4), Relics.title(info.index), RelicArt.RUNE, 11, 1.1)
 			_ring(unit.x, RelicArt.RUNE, 32.0, 0.6)
+		"bite":
+			_mate_since = 0.0
+			_mate_goal = maxf(unit.x, info.target.x - 30.0)
+		"mate":
+			_play_mate(unit, info.id, info.targets)
 		"invoke":
 			_play_relic(unit, head, info.index)
 		"lure":
@@ -1013,6 +1034,9 @@ func _draw_notes() -> void:
 
 func _draw_units() -> void:
 	_draw_pact()
+	var ahead := sim.mate != null and (_mate_reach() > 0.05 or _mate_rise > 0.05)
+	if not ahead:
+		_draw_mate()
 	for unit in sim.enemies:
 		_draw_unit(unit)
 	for i in range(sim.heroes.size() - 1, -1, -1):
@@ -1020,6 +1044,9 @@ func _draw_units() -> void:
 			_draw_unit(sim.heroes[i])
 	for pet in sim.pets:
 		_draw_unit(pet)
+	if ahead:
+		# Out biting: in front of everyone.
+		_draw_mate()
 
 
 ## Blood Pact: whenever someone has a hit taken for them, a thread of blood links them to the body cultivator.
@@ -1406,10 +1433,12 @@ func _draw_cards(t: float) -> void:
 		return
 	var fade := 1.0 - smoothstep(Sim.BOX_TIME - 0.35, Sim.BOX_TIME, t)
 	var card := Vector2(128, 62)
+	# A treasure and an egg together make five cards: shift the row left so it stays on the strip.
+	var center := minf(BOX_X, Sim.WIDTH - sim.box_items.size() * 68.0)
 	for i in sim.box_items.size():
 		var item: Dictionary = sim.box_items[i]
 		var rise := 1.0 - pow(1.0 - clampf((since - i * 0.08) / 0.4, 0.0, 1.0), 3.0)
-		var middle := Vector2(BOX_X, -30).lerp(Vector2(BOX_X + (i - (sim.box_items.size() - 1) * 0.5) * 136.0, -HEIGHT + card.y * 0.5 + 3.0), rise)
+		var middle := Vector2(BOX_X, -30).lerp(Vector2(center + (i - (sim.box_items.size() - 1) * 0.5) * 136.0, -HEIGHT + card.y * 0.5 + 3.0), rise)
 		var stop := 0.9 + i * 0.6
 		var settled := since >= stop
 		var loot := item.has("kind")
@@ -1429,7 +1458,9 @@ func _draw_cards(t: float) -> void:
 			rare = true
 		elif loot:
 			var shown := item
-			if not settled and item.kind != "iron":
+			if not settled and item.kind == "egg":
+				shown = {"kind": "egg", "id": int(since * 16.0) % Companions.SPECIES.size()}
+			elif not settled and item.kind != "iron":
 				var roll := int(since * 16.0) + i * 2
 				shown = {"kind": ["core", "seed", "recipe", "gold"][roll % 4], "id": sim.state.secret * (2 if roll % 4 == 1 else 1)}
 			var info := Alchemy.describe(shown)
@@ -1437,7 +1468,7 @@ func _draw_cards(t: float) -> void:
 			icon = Sprites.goods_icon(info.icon, info.tint)
 			title = info.name
 			foot = "+" + Data.fmt(float(item.count)) if item.kind == "gold" else info.foot
-			rare = item.kind == "recipe"
+			rare = item.kind in ["recipe", "egg"]
 		else:
 			var rarity := int(item.rarity)
 			var slot: String = item.slot
@@ -1462,7 +1493,9 @@ func _draw_cards(t: float) -> void:
 		draw_rect(rect.grow(-2.0), Color(color.darkened(0.76), fade))
 		if rise < 0.98:
 			continue
-		draw_texture_rect(icon, Rect2((middle + Vector2(-16, -30)).round(), Vector2(32, 32)), false, Color(1, 1, 1, fade))
+		# Eggs are taller than wide.
+		var shape := icon.get_size() * 32.0 / maxf(icon.get_width(), icon.get_height())
+		draw_texture_rect(icon, Rect2((middle + Vector2(-shape.x * 0.5, 2.0 - shape.y)).round(), shape), false, Color(1, 1, 1, fade))
 		if settled:
 			var title_size := 12
 			while title_size > 8 and _font.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x > card.x - 10.0:
@@ -2574,6 +2607,147 @@ func _draw_breath() -> void:
 	draw_rect(Rect2(0, -HEIGHT, Sim.WIDTH, HEIGHT), Color("ff6a1a", 0.12 * _breath))
 
 
+# --- Spirit pet of the team ---------------------------------------------------
+
+## How far (0 to 1) the pet is on its way to its prey: it sets off a moment before the bite and trots back after.
+func _mate_reach() -> float:
+	var back := 1.0 - clampf((_mate_since - 0.12) / 0.38, 0.0, 1.0)
+	var out := 0.0
+	if sim.phase == Sim.Phase.FIGHT and not sim.mate.owner.dead and sim.mate.cooldown < MATE_LEAD and _mate_since > 0.4:
+		out = 1.0 - maxf(0.0, sim.mate.cooldown) / MATE_LEAD
+	var reach := maxf(back, out)
+	return reach * reach * (3.0 - 2.0 * reach)
+
+
+func _step_mate(dt: float) -> void:
+	_mate_since += dt
+	_mate_pose = maxf(0.0, _mate_pose - dt)
+	if sim.mate == null:
+		return
+	if sim.mate.kind.ends_with("@rare") and randf() < dt * 5.0:
+		# A Rare pet glitters.
+		_sparks.append({"pos": _mate_spot() + Vector2(randf_range(-20, 20), randf_range(-44, -6)), "vel": Vector2(0, -12), "color": [Color("ff9ae0"), GOLD, Color.WHITE][randi() % 3], "t": 0.0, "life": 0.7, "gravity": 0.0})
+	_mate_rise = move_toward(_mate_rise, 0.0 if sim.mate_breath.is_empty() else 1.0, dt * 4.0)
+	if _mate_since > 0.5:
+		# Aim at the first enemy in line, the one it is about to bite.
+		var near := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return not foe.dead and not foe.buried and foe.x < Sim.WIDTH - 12.0)
+		if near.is_empty():
+			_mate_goal = sim.mate.x
+		else:
+			_mate_goal = maxf(sim.mate.x, near.map(func(foe: Sim.Unit) -> float: return foe.x).min() - 30.0)
+	if _mate_rise > 0.6:
+		var mouth := _mate_spot() + Vector2(26, -24)
+		for i in 3:
+			_sparks.append({"pos": mouth + Vector2(0, randf_range(-3, 3)), "vel": Vector2(randf_range(280, 560), randf_range(-40, 90)), "color": [Color("fff3b0"), Color("ffc84a"), FIRE, Color("e8483a")][randi() % 4], "t": 0.0, "life": randf_range(0.4, 0.8), "gravity": 30.0})
+
+
+## Where the pet's feet are right now.
+func _mate_spot() -> Vector2:
+	var reach := _mate_reach()
+	var lift := sin(reach * PI) * 14.0
+	if sim.mate.fly > 0.0:
+		lift = sim.mate.fly * (1.0 - reach * 0.5) + sin(sim.mate.age * 2.6) * 4.0
+	# Chiyan rises over the team to breathe fire.
+	return Vector2(lerpf(lerpf(sim.mate.x, _mate_goal, reach), 150.0, _mate_rise), -lift - _mate_rise * 50.0)
+
+
+func _draw_mate() -> void:
+	var mate := sim.mate
+	if mate == null:
+		return
+	var reach := _mate_reach()
+	var foot := _mate_spot()
+	var walking := sim.phase == Sim.Phase.WALK or (reach > 0.02 and reach < 0.98)
+	var frame := int(mate.age * (12.0 if reach > 0.0 else 6.0)) % 2 if walking or mate.fly > 0.0 or _mate_rise > 0.1 else 0
+	if _mate_pose > 0.0 or reach > 0.75 or not sim.mate_breath.is_empty():
+		frame = 2
+	if sim.phase == Sim.Phase.WALK and mate.fly <= 0.0:
+		foot.y -= absf(sin(mate.age * 9.0)) * 2.0
+	var art := Sprites.frames(mate.kind)[frame]
+	var breathe := sin(mate.age * 3.0) * 0.02
+	var size := art.get_size() * mate.size * Vector2(1.0 - breathe, 1.0 + breathe)
+	draw_texture_rect(art, Rect2((foot - Vector2(size.x * 0.5, size.y - mate.size)).round(), size), false, Color(0.6, 0.6, 0.68) if mate.owner.dead else Color.WHITE)
+	if _mate_rise > 0.6:
+		# A jet of flame over the team's heads, widening toward the enemies.
+		var mouth := foot + Vector2(26, -22)
+		for i in 64:
+			var t := fposmod(_time * 1.6 + i / 64.0, 1.0)
+			var at := mouth + Vector2(t * 430.0, t * t * 52.0 + sin(i * 2.7) * 18.0 * t)
+			draw_circle(at, 5.0 + 12.0 * t, Color([Color("fff3b0"), Color("ffc84a"), FIRE, Color("e8483a")][mini(3, int(t * 3.0) + i % 2)], (1.0 - t * 0.75) * 0.75 * _mate_rise))
+	for i in sim.mate_souls if mate.kind.begins_with("pet_meo") else 0:
+		# Souls waiting for the pounce.
+		var at := foot + Vector2(-20.0 + i * 10.0, -size.y - 8.0 + sin(_time * 4.0 + i) * 2.0)
+		draw_circle(at, 5.0, Color("5a96ff", 0.45))
+		draw_rect(Rect2((at - Vector2(2, 3)).round(), Vector2(4, 6)), Color("8ff8ff"))
+
+
+## The pet casts: announce the move, and show what it does to each target.
+func _play_mate(unit: Sim.Unit, id: String, targets: Array) -> void:
+	var from := _mate_spot() + Vector2(12, -26)
+	var info: Dictionary = Companions.SPECIES[Companions.find(id)]
+	var color := Color(info.color)
+	_mate_pose = 0.45
+	if id != "moclinh":
+		# The leaf flies so often that shouting its name each time would drown everyone else.
+		_shout(from + Vector2(0, -34), Loc.t(info.skill) + "!")
+	match id:
+		"meo":
+			var prey: Sim.Unit = targets[0]
+			_mate_goal = maxf(unit.x, prey.x - 24.0)
+			_mate_since = -0.15
+			_streaks.append({"from": unit.x, "to": prey.x, "t": 0.0, "color": color})
+			_flares.append({"kind": "claw", "x": prey.x, "y": -prey.fly - 26.0, "t": 0.0, "life": 0.4, "seed": 0})
+			_burst(Vector2(prey.x, -prey.fly - 24.0), Color("8ff8ff"), 26, 210.0)
+			_shake = maxf(_shake, 0.4)
+		"rong":
+			_ring(unit.x, FIRE, 70.0, 0.6)
+			_shake = maxf(_shake, 0.4)
+		_:
+			for target: Sim.Unit in targets:
+				_flares.append({"kind": "toss", "style": id, "x": from.x, "y": from.y, "to": target, "t": 0.0, "life": MATE_TOSS, "seed": 0})
+	for target: Sim.Unit in targets:
+		match id:
+			"gau":
+				_ring(target.x, color, 40.0, 0.6)
+				_burst(Vector2(target.x, -target.fly - 26.0), color, 12, 140.0)
+			"cao":
+				_burst(Vector2(target.x, -target.fly - 26.0), SAND, 16, 90.0)
+			"ca":
+				_ring(target.x, WATER, 40.0, 0.7)
+				_burst(Vector2(target.x, -30.0), WATER, 18, 120.0)
+			"moclinh":
+				_ring(target.x, LEAF, 30.0, 0.6)
+
+
+## Something thrown by the pet, on its way to target: bamboo, sand, water or leaves.
+func _draw_toss(flare: Dictionary) -> void:
+	var target: Sim.Unit = flare.to
+	var goal := Vector2(target.x, -target.fly - 24.0)
+	for i in 1 if flare.style == "gau" else 6:
+		var k := clampf(flare.t / flare.life * 1.3 - i * 0.05, 0.0, 1.0)
+		if k <= 0.0 or k >= 1.0:
+			continue
+		var at := Vector2(flare.x, flare.y).lerp(goal, k) + Vector2(0, -sin(k * PI) * 30.0)
+		match str(flare.style):
+			"gau":
+				draw_set_transform(at, k * 9.0)
+				draw_rect(Rect2(-15, -4, 30, 8), INK)
+				draw_rect(Rect2(-13, -2, 26, 4), Color("5fae4a"))
+				for joint: float in [-6.0, 4.0]:
+					draw_rect(Rect2(joint, -2, 2, 4), Color("c8f08a"))
+			"moclinh":
+				draw_set_transform(at, k * 8.0 + i)
+				var long := 8.0 if i == 0 else 4.0
+				draw_rect(Rect2(-long - 1, -long * 0.5 - 1, long * 2 + 2, long + 2), INK)
+				draw_rect(Rect2(-long, -long * 0.5, long * 2, long), [LEAF, Color("e6f7a0"), Color("5fb84a")][i % 3])
+			"ca":
+				draw_circle(at, 5.0 - i * 0.6, Color("4fb8e8") if i % 2 == 0 else WATER)
+			_:
+				at += Vector2(sin(i * 2.4), cos(i * 1.7)) * 7.0
+				draw_rect(Rect2(at.round(), Vector2(4, 4)), Color("ffe2a0") if i % 2 == 0 else SAND)
+		draw_set_transform(Vector2.ZERO)
+
+
 # --- Heroes -------------------------------------------------------------------
 
 ## Cultivator sprites are drawn facing right; beasts and enemies face left.
@@ -2933,6 +3107,18 @@ func _draw_zone(zone: Sim.Zone) -> void:
 
 func _draw_flare(flare: Dictionary) -> void:
 	var fade: float = 1.0 - flare.t / flare.life
+	if flare.kind == "toss":
+		_draw_toss(flare)
+		return
+	if flare.kind == "claw":
+		# Three claw marks torn from the top right to the bottom left.
+		var torn := minf(1.0, flare.t / flare.life * 3.0)
+		for i in 3:
+			var top := Vector2(flare.x + 22.0 - i * 13.0, flare.y - 30.0 + i * 4.0)
+			var end := top.lerp(top + Vector2(-24, 54), torn)
+			draw_line(top, end, Color("5a96ff", fade * 0.7), 8.0 * fade)
+			draw_line(top, end, Color("e8ffff", fade), 3.0 * fade)
+		return
 	if flare.kind == "bolt":
 		var rng := RandomNumberGenerator.new()
 		rng.seed = flare.seed

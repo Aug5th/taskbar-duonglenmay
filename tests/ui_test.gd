@@ -198,6 +198,7 @@ func _run() -> void:
 	await _test_innate(state)
 	await _test_team(state)
 	await _test_breakthrough(state)
+	await _test_pen(state)
 	await _click("Túi đồ")
 	await _test_auto_merge(state)
 	await _test_bulk_sell(state)
@@ -422,13 +423,13 @@ func _test_language(state: RefCounted) -> void:
 		main.ui._set_selling(false)
 		main.ui.open_tab(2)
 		for page: bool in [false, true]:
-			main.ui._alchemy = page
+			main.ui._cave = main.ui.Cave.ALCHEMY if page else main.ui.Cave.GARDEN
 			for pill in main.ui.Alchemy.PILLS.size() if page else 1:
 				main.ui._pill = pill
 				main.ui._dirty = true
 				await _frames(2)
 				_check_page(code, "Luyện Đan %d" % pill if page else "Dược Viên")
-		main.ui._alchemy = false
+		main.ui._cave = main.ui.Cave.GARDEN
 		for level in range(1, main.ui.Alchemy.FIELD_MAX + 1):
 			state.field_level = level
 			main.ui._dirty = true
@@ -436,7 +437,8 @@ func _test_language(state: RefCounted) -> void:
 			_check_page(code, "Linh Điền cấp %d" % level)
 		state.field_level = 1
 		main.ui._pill = 0
-		main.ui._alchemy = false
+		await _check_pen_words(code, state)
+		main.ui._cave = main.ui.Cave.GARDEN
 		main.ui.open_tab(3)
 		for chapter in 5:
 			main.ui._view_chapter = chapter + 1
@@ -1187,6 +1189,192 @@ func _test_breakthrough(state: RefCounted) -> void:
 	main.ui.open_tab(4)
 	state.changed.emit()
 	await _frames(3)
+
+
+## Clicks through a pet's whole life: laying the egg, warming, hatching, feeding, washing, evolving, talents, release.
+func _test_pen(state: RefCounted) -> void:
+	var kept: Dictionary = {"clock": state.clock, "cores": state.cores.duplicate(), "herbs": state.herbs.duplicate(true), "depth": state.best_depth, "auto": state.settings.auto_equip}
+	state.settings.auto_equip = true
+	var now := [2000000.0]
+	state.clock = func() -> float: return now[0]
+	state.cores.fill(0)
+	state.herbs.clear()
+	state.best_depth = 0
+	state.changed.emit()
+	main.ui.open_tab(2)
+	await _frames(3)
+	await _press(_named("cave_pen"))
+	check(_has_text("Trùm cảnh 2-5 giữ quả trứng đầu tiên") and _has_text("Chưa có linh sủng nào") and _named("egg_0").disabled and _fits(), "Linh Viên trống chỉ chỗ lấy trứng")
+	state.gain_loot({"kind": "egg", "id": 1, "gift": "first"})
+	state.herbs.assign([{"id": 0, "years": 60}, {"id": 0, "years": 60}, {"id": 0, "years": 60}])
+	await _frames(3)
+	check(state.nest.kind == 1 and _named("hatch") == null and _has_text("còn 10 phút") and _named("egg_0").disabled and _fits(), "trứng tự vào ổ")
+	await _point(_named("warm"))
+	check(_has_text("Sẽ dùng: Thanh Vân Thảo 60 năm") and _has_text("9% → 11.5%") and _has_text("Phàm 45%"), "rê vào nút ủ thấy cây nào bị dùng")
+	await _press(_named("warm"))
+	check(state.nest.warmth == 1 and state.herbs.size() == 2 and _has_button("Ủ linh thảo 1/3"), "ủ một cây")
+	await _point(main.ui._content.find_child("warm", true, false).get_parent().get_child(1))
+	check(_has_text("Dị Chủng 5%") and _has_text("Chậm nhất quả thứ 25"), "rê vào ổ thấy tỉ lệ Huyết Mạch")
+	for kind: int in [2, 3]:
+		state.gain_loot({"kind": "egg", "id": kind})
+	await _frames(3)
+	await _point(_named("egg_1"))
+	check(_has_text("Trứng Thương Hải") and _has_text("Bấm để ấp quả này kế tiếp"), "rê vào trứng thấy loài")
+	await _press(_named("egg_1"))
+	check(state.eggs == [3, 2], "bấm thì quả đó ấp trước")
+	now[0] += 601.0
+	await _frames(4)
+	check(_named("hatch") != null and state.companions.is_empty() and state.nest.kind == 3 and _has_text("quả sau còn 1 giờ") and _fits(), "nở rồi chờ người chơi đón, quả sau đã vào ổ")
+	state.eggs.clear()
+	state.nest = {}
+	state.companions.clear()
+	await _press(_named("hatch"))
+	state.companions[0].blood = 0
+	state.changed.emit()
+	await _frames(3)
+	check(state.companions.size() == 1 and _has_text("U Minh") and _has_text("Ấu thể · cấp 1/20") and _named("grow").disabled and _fits(), "nở ra U Minh")
+	state.cores[0] = 30
+	state.changed.emit()
+	await _frames(3)
+	await _point(_named("grow"))
+	check(_has_text("Ăn tiếp: Yêu Đan nhất giai (đang có 30)"), "rê vào nút cho ăn thấy sẽ tốn viên nào")
+	await _press(_named("grow"))
+	check(state.companions[0].level == 2 and state.cores[0] == 29, "cho ăn một viên lên một cấp")
+	state.companions[0].level = 20
+	state.changed.emit()
+	await _frames(3)
+	check(_named("grow").disabled and _has_button("Tới màn 3 mới tiến hóa được"), "chưa tới màn 3 thì báo lý do")
+	state.best_depth = main.ui.Data.depth(41, 1)
+	state.changed.emit()
+	await _frames(3)
+	await _press(_named("grow"))
+	check(state.companions[0].form == 1 and state.cores[0] == 21 and state.herbs.is_empty() and _has_text("Trưởng thành · cấp 21/40") and _fits(), "tiến hóa")
+	state.companions[0].apt.assign([0, 4, 3])
+	state.changed.emit()
+	await _frames(3)
+	check(_named("wash_0").disabled and _named("wash_1").text == "cao nhất", "thiếu Linh Tủy thì không tẩy được")
+	state.marrow = 30
+	state.companions[0].miss[0] = 9
+	state.changed.emit()
+	await _frames(3)
+	await _press(_named("wash_0"))
+	check(state.companions[0].apt[0] > 0 and state.marrow == 27 and _has_text("Lên ") and _fits(), "tẩy lần thứ 10 chắc chắn lên phẩm")
+	await _press(_named("wash_2"))
+	check(state.companions[0].apt[2] >= 3 and (_has_text("giữ dòng cũ") or state.companions[0].apt[2] == 4), "tẩy không khá hơn thì giữ dòng cũ")
+	state.companions[0].merge({"form": 2, "level": 41}, true)
+	state.changed.emit()
+	await _frames(3)
+	await _press(_named("talent_1"))
+	check(state.companions[0].talent == 1 and _has_text("giữ lại 3 hồn") and _fits(), "chọn thiên phú")
+	check(state.mate_pick == 0 and _named("release").disabled, "con đầu tiên tự theo đội, đang theo thì không thả được")
+	await _point(_named("owner_%d" % state.mate_owner))
+	check(_has_text("Bấm để cho nghỉ") and _has_text("Cắn và kỹ năng tính theo Công"), "rê vào chủ nhân có giải thích")
+	await _press(_named("owner_%d" % state.mate_owner))
+	check(state.mate_pick == -1 and state.pen_waiting() and not _named("release").disabled, "bấm lại chủ nhân thì cho nghỉ")
+	await _press(_named("owner_%d" % state.team[1]))
+	check(state.mate_pick == 0 and state.mate_owner == state.team[1] and _fits(), "chọn chủ nhân khác")
+	main.sim._spawn_wave()
+	main.sim.enemies.clear()
+	await _frames(2)
+	check(main.sim.mate != null and _has_text("đang ra trận"), "linh sủng ra trận")
+	await _click("Đội")
+	check(_named("mate_of_%d" % state.team[1]) != null and _fits(), "thẻ nhân vật có ô linh sủng, vừa khung %s" % main.ui._panel.get_combined_minimum_size())
+	await _point(_named("mate_of_%d" % state.team[1]))
+	check(_has_text("U Minh cấp 41") and _has_text("Bị động: cả đội"), "rê vào ô thấy linh sủng nào")
+	await _press(_named("mate_of_%d" % state.team[0]))
+	check(main.ui.tab == 2 and _named("talent_1") != null, "bấm ô thì mở Linh Viên")
+	await _press(_named("owner_%d" % state.team[1]))
+	await _press(_named("release"))
+	check(state.companions.size() == 1 and _has_button("Bấm lần nữa: +"), "thả về rừng phải bấm hai lần")
+	await _press(_named("talent_0"))
+	check(state.companions[0].talent == 0 and _has_button("Thả về rừng"), "bấm chỗ khác thì thôi hỏi")
+	await _press(_named("release"))
+	await _press(_named("release"))
+	check(state.companions.is_empty() and state.marrow > 27 - 3 and _fits(), "thả xong còn Linh Tủy")
+	for i in 12:
+		state.companions.append(main.ui.Companions.newborn(i % 6, [i % 5, 1, 2] as Array[int]))
+	state.ready_eggs.assign([{"kind": 0, "warmth": 0}, {"kind": 5, "warmth": 3}])
+	state.nest = {"kind": 1, "at": int(now[0]), "warmth": 0, "time": 3600}
+	state.eggs.assign([0, 1, 2, 3, 4])
+	state.fielded = {}
+	state.changed.emit()
+	await _frames(3)
+	check(_named("hatch").disabled and _has_button("Linh Viên đã đầy") and _has_text("+2") and _fits(), "đầy chuồng thì trứng chờ")
+	check(_named("pet_11").global_position.y < _named("pet_10").global_position.y, "con mới nở ở đầu danh sách")
+	await _press(_named("pet_10"))
+	check(main.ui._pet_pick == 10 and _has_text("Bị động: cả đội +7% kinh nghiệm"), "bấm vào con nào thì xem con đó")
+	state.companions.clear()
+	state.eggs.clear()
+	state.nest = {}
+	state.ready_eggs.clear()
+	state.egg_gifts.clear()
+	state.marrow = 0
+	state.hatched = 0
+	state.clock = kept.clock
+	state.cores.assign(kept.cores)
+	state.herbs.assign(kept.herbs)
+	state.best_depth = kept.depth
+	state.settings.auto_equip = kept.auto
+	state.mate_pick = -1
+	main.ui._cave = main.ui.Cave.GARDEN
+	main.ui.open_tab(2)
+	state.changed.emit()
+	await _frames(3)
+
+
+## Every pet, form and nest state in this language fits the panel, skill text included.
+func _check_pen_words(code: String, state: RefCounted) -> void:
+	var depth: int = state.best_depth
+	main.ui._cave = main.ui.Cave.PEN
+	main.ui._dirty = true
+	await _frames(2)
+	_check_page(code, "Linh Viên trống")
+	state.egg_gifts.assign(["first"])
+	state.best_depth = main.ui.Data.depth(60, 1)
+	main.ui._dirty = true
+	await _frames(2)
+	_check_page(code, "Linh Viên, sáu đại trùm còn giữ trứng")
+	state.nest = {"kind": 4, "at": int(state.clock.call()), "warmth": 1, "time": 3600}
+	state.eggs.assign([0, 1, 2, 3])
+	state.marrow = 999
+	var cases := 0
+	for kind in main.ui.Companions.SPECIES.size():
+		for form in 3:
+			for talent: int in [-1, 0, 1] if form == 2 else [-1]:
+				for grade: int in [0, 4]:
+					for full: bool in [false, true]:
+						var pet: Dictionary = main.ui.Companions.newborn(kind, [grade, grade, grade] as Array[int])
+						pet.merge({"form": form, "level": [20, 40, 60][form] if full else [1, 21, 41][form], "talent": talent}, true)
+						pet.blood = [0, 1, 2][cases % 3]
+						state.ready_eggs.assign([{"kind": kind, "warmth": 1}, {"kind": 0, "warmth": 1}] if full else [])
+						state.companions.assign([pet])
+						state.mate_pick = 0 if grade == 0 else -1
+						state.mate_owner = state.team[0]
+						state.fielded = {"pet": pet, "owner": state.team[-1], "talent": -1} if full else {}
+						main.ui._wash_note = {"line": 0, "grade": 3, "up": true} if grade == 0 else {}
+						main.ui._dirty = true
+						await _frames(2)
+						_check_page(code, "linh sủng %d dạng %d" % [kind, form], false)
+						_check_wrapped(code, kind, form)
+						cases += 1
+	state.mate_pick = -1
+	state.fielded = {}
+	check(cases == 120, "%s: đã xem %d kiểu linh sủng" % [code, cases])
+	state.companions.clear()
+	state.eggs.clear()
+	state.nest = {}
+	state.ready_eggs.clear()
+	state.egg_gifts.clear()
+	state.marrow = 0
+	state.best_depth = depth
+	main.ui._wash_note = {}
+
+
+## Wrapped text must have room for all its lines.
+func _check_wrapped(code: String, kind: int, form: int) -> void:
+	for label: Label in main.ui._panel.find_children("*", "Label", true, false):
+		if label.is_visible_in_tree() and label.autowrap_mode != TextServer.AUTOWRAP_OFF and label.get_minimum_size().y > label.size.y + 1.0:
+			check(false, "%s: linh sủng %d dạng %d thiếu chỗ cho chữ: %s" % [code, kind, form, label.text])
 
 
 func _fits() -> bool:

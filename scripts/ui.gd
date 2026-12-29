@@ -22,6 +22,7 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
+const Companions := preload("res://scripts/companions.gd")
 
 const TaskbarWindow := preload("res://scripts/taskbar_window.gd")
 const BAR_HEIGHT := TaskbarWindow.BAR_HEIGHT
@@ -37,6 +38,8 @@ const GOOD := Color("8fe07a")
 const BAD := Color("f08a7a")
 const TABS: Array[String] = ["UI_TAB_TEAM", "UI_TAB_BAG", "UI_TAB_CAVE", "UI_TAB_MAP", "UI_TAB_SETTINGS"]
 enum Tab { TEAM, BAG, CAVE, MAP, SETTINGS }
+## The pages of the Cave Abode.
+enum Cave { GARDEN, ALCHEMY, PEN }
 ## The bag's three compartments.
 enum Pocket { GEAR, GOODS, PILLS }
 ## Width of the text area to the right of the stele, and how long a treasure takes to become clear (seconds).
@@ -57,6 +60,12 @@ const GUIDE: Array[Array] = [
 	["UI_SECRET", "core", "8fe0c0", "GUIDE_SECRET_TEXT"],
 	["UI_GARDEN", "seed", "6fd88a", "GUIDE_GARDEN_TEXT"],
 	["UI_ALCHEMY", "furnace", "ffb06a", "GUIDE_ALCHEMY_TEXT"],
+]
+
+## Behind a pet in the Spirit Pen: top and bottom of the sky, and the ground, by species.
+const PEN_LANDS: Array[Array] = [
+	["6fa8b8", "bfe0d0", "5f9f6a"], ["1c2347", "3a4a7a", "3a5a62"], ["e8b878", "f8e4b8", "c89a5a"],
+	["1f5f88", "5fb4d0", "4a7f8a"], ["2f5a48", "8fbf7a", "4f7a3f"], ["4a2030", "c8603a", "5a3034"],
 ]
 
 static var _shared_theme: Theme
@@ -113,9 +122,16 @@ var _goods_pick: Dictionary = {}
 var _goods_shown: Dictionary = {}
 ## Sell button waiting for a second click to confirm: "pill" or "kind", "" if none.
 var _goods_confirm := ""
-## Cave Abode is showing Alchemy (true) or the Herb Garden (false), and the pill type being viewed.
-var _alchemy := false
+## Page of the Cave Abode being shown, and the pill type being viewed.
+var _cave := Cave.GARDEN
 var _pill := 0
+## Pet being viewed in the Spirit Pen, and the one waiting for a second click to be released (-1 is none).
+var _pet_pick := 0
+var _pen_sure := -1
+## When a pet last hatched or evolved (milliseconds), so it flashes.
+var _pen_shine := -10000
+## Result of the latest aptitude re-roll: {line, grade, up}.
+var _wash_note: Dictionary = {}
 ## Pill type in the furnace (-1 is an empty furnace), time spent brewing, and the last result.
 var _brewing := -1
 var _brew_time := 0.0
@@ -228,6 +244,8 @@ func open_tab(index: int) -> void:
 	_goods_pick = {}
 	_goods_shown = {}
 	_brew_result = ""
+	_pen_sure = -1
+	_wash_note = {}
 	_view_chapter = Data.chapter(state.night)
 	_map_stele = false
 	_map_secret = state.secret >= 0
@@ -268,6 +286,7 @@ func _process(delta: float) -> void:
 		_gold_label.add_theme_color_override("font_color", BAD if brim else GOLD)
 	_dots.queue_redraw()
 	_tab_buttons[Tab.TEAM].queue_redraw()
+	_tab_buttons[Tab.CAVE].queue_redraw()
 	_tab_buttons[Tab.MAP].queue_redraw()
 	# Don't rebuild the panel while the mouse is held down, or the click would be lost.
 	if _dirty and _panel.visible and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -406,6 +425,8 @@ func _build_bar() -> void:
 			button.draw.connect(_draw_point_mark.bind(button))
 		elif i == Tab.MAP:
 			button.draw.connect(_draw_stele_mark.bind(button))
+		elif i == Tab.CAVE:
+			button.draw.connect(_draw_pen_mark.bind(button))
 		row.add_child(button)
 	_collapse = _small_button("", "")
 	_collapse.pressed.connect(func() -> void:
@@ -426,6 +447,13 @@ func _draw_point_mark(button: Button) -> void:
 ## Yellow dot on the Map button when the Stele has something new not yet seen.
 func _draw_stele_mark(button: Button) -> void:
 	if not state.stele_news.is_empty():
+		button.draw_circle(Vector2(button.size.x - 4, 5), 3.5, Color("1b1a14"))
+		button.draw_circle(Vector2(button.size.x - 4, 5), 2.5, GOLD)
+
+
+## Yellow dot on the Cave and Spirit Pen buttons when State.pen_waiting.
+func _draw_pen_mark(button: Button) -> void:
+	if state.pen_waiting():
 		button.draw_circle(Vector2(button.size.x - 4, 5), 3.5, Color("1b1a14"))
 		button.draw_circle(Vector2(button.size.x - 4, 5), 2.5, GOLD)
 
@@ -944,6 +972,8 @@ func _hero_card(index: int, slot: int) -> Control:
 		gear.add_child(button)
 	if state.stele:
 		gear.add_child(_relic_button(index))
+	if slot >= 0 and not state.companions.is_empty():
+		gear.add_child(_mate_slot(index))
 	box.add_child(gear)
 
 	if slot < 0:
@@ -2331,11 +2361,11 @@ func _fill_goods_side() -> void:
 			var field := state.field_cost()
 			if not field.is_empty() and int(field.core) == id:
 				_side.add_child(_label(Loc.t("UI_CORE_FIELD") % [field.cores, state.field_level + 1], 11, GOLD))
-			_side.add_child(_go_button(Loc.t("UI_GO_ALCHEMY"), _open_cave.bind(true, id)))
+			_side.add_child(_go_button(Loc.t("UI_GO_ALCHEMY"), _open_cave.bind(Cave.ALCHEMY, id)))
 			_fill_merge(loot)
 		"seed":
 			_side.add_child(_paragraph(Loc.t("UI_SEED_ABOUT") % _years_per_minute()))
-			_side.add_child(_go_button(Loc.t("UI_GO_GARDEN"), _open_cave.bind(false, 0)))
+			_side.add_child(_go_button(Loc.t("UI_GO_GARDEN"), _open_cave.bind(Cave.GARDEN, 0)))
 			_fill_merge(loot)
 		"herb":
 			var pill := Alchemy.herb_pill(id)
@@ -2343,7 +2373,7 @@ func _fill_goods_side() -> void:
 			if state.recipes[pill]:
 				use = Loc.t("UI_HERB_USE") % [Loc.t(Alchemy.PILLS[pill].name), Alchemy.herb_need(id), Loc.t("UI_HERB_READY") if int(loot.years) >= Alchemy.herb_need(id) else Loc.t("UI_HERB_YOUNG")]
 			_side.add_child(_paragraph(use))
-			_side.add_child(_go_button(Loc.t("UI_GO_ALCHEMY"), _open_cave.bind(true, pill)))
+			_side.add_child(_go_button(Loc.t("UI_GO_ALCHEMY"), _open_cave.bind(Cave.ALCHEMY, pill)))
 			_side.add_child(_label(Loc.t("UI_HERB_PRICE"), 11, DIM))
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
@@ -2444,10 +2474,10 @@ func _use_pill(index: int) -> void:
 
 # --- Cave Abode: Herb Garden and Alchemy ----------------------------------------
 
-func _open_cave(alchemy: bool, pill: int) -> void:
+func _open_cave(page: Cave, pill: int) -> void:
 	if tab != Tab.CAVE:
 		open_tab(Tab.CAVE)
-	_alchemy = alchemy
+	_cave = page
 	_pill = pill
 	_dirty = true
 
@@ -2456,29 +2486,43 @@ func _build_cave() -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	_content.add_child(row)
-	for page: bool in [false, true]:
-		var button := _small_button(Loc.t("UI_ALCHEMY") if page else Loc.t("UI_GARDEN"), "")
-		button.name = "cave_brew" if page else "cave_garden"
+	for page: Cave in [Cave.GARDEN, Cave.ALCHEMY, Cave.PEN]:
+		var button := _small_button(Loc.t(["UI_GARDEN", "UI_ALCHEMY", "UI_PEN"][page]), "")
+		button.name = ["cave_garden", "cave_brew", "cave_pen"][page]
 		button.toggle_mode = true
-		button.button_pressed = _alchemy == page
-		button.custom_minimum_size = Vector2(80, 24)
+		button.button_pressed = _cave == page
+		button.custom_minimum_size = Vector2(72, 24)
 		button.pressed.connect(func() -> void:
-			_alchemy = page
+			_cave = page
 			_brew_result = ""
+			_pen_sure = -1
+			_wash_note = {}
 			_dirty = true)
+		if page == Cave.PEN:
+			button.draw.connect(_draw_pen_mark.bind(button))
+			_live.append(button.queue_redraw)
 		row.add_child(button)
-	var note := _label("  " + Loc.t("UI_ALCHEMY_HINT") if _alchemy else "  " + Loc.t("UI_GARDEN_HINT") % _years_per_minute(), 11, DIM)
-	row.add_child(note)
-	if not _alchemy:
+	var hint := Loc.t("UI_GARDEN_HINT") % _years_per_minute()
+	if _cave == Cave.ALCHEMY:
+		hint = Loc.t("UI_ALCHEMY_HINT")
+	elif _cave == Cave.PEN:
+		hint = Loc.t("UI_PEN_COUNT") % [state.companions.size(), Companions.PEN_SIZE]
+	row.add_child(_label("  " + hint, 11, DIM))
+	if _cave == Cave.GARDEN:
 		_field_bar(row)
+	elif _cave == Cave.PEN:
+		_pen_stock(row)
 	var columns := HBoxContainer.new()
 	columns.add_theme_constant_override("separation", 10)
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_content.add_child(columns)
-	if _alchemy:
-		_build_alchemy(columns)
-	else:
-		_build_garden(columns)
+	match _cave:
+		Cave.GARDEN:
+			_build_garden(columns)
+		Cave.ALCHEMY:
+			_build_alchemy(columns)
+		Cave.PEN:
+			_build_pen(columns)
 
 
 ## The plants' current growth speed, without decimals if round: "6", "7.2".
@@ -2802,6 +2846,562 @@ func _draw_furnace(field: Control) -> void:
 		field.draw_string(font, Vector2(middle.x - size.x * 0.5, 172), _brew_result, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
 
 
+# --- Cave Abode: Spirit Pen -----------------------------------------------------
+
+## Demon cores, mature herbs and marrow, on the right of the Spirit Pen's first row.
+func _pen_stock(row: HBoxContainer) -> void:
+	var gap := Control.new()
+	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(gap)
+	for entry: Array in [
+		["core", "8fe0c0", state.core_count(), "UI_PEN_CORES", "UI_PEN_CORES_TIP"],
+		["grass", "6fd88a", state.ripe_herbs().size(), "UI_PEN_HERBS", "UI_PEN_HERBS_TIP"],
+		["marrow", "5fc8f0", state.marrow, "UI_PEN_MARROW", "UI_PEN_MARROW_TIP"],
+	]:
+		var part := HBoxContainer.new()
+		part.add_theme_constant_override("separation", 2)
+		part.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		part.add_child(_texture_icon(Sprites.goods_icon(entry[0], entry[1]), 18))
+		part.add_child(_label(str(entry[2]), 11, INK))
+		row.add_child(part)
+		_hover.append({"node": part, "index": -1, "tip": [[Loc.t(entry[3]), Color.WHITE], [Loc.t(entry[4]), DIM]]})
+
+
+func _build_pen(columns: HBoxContainer) -> void:
+	columns.add_theme_constant_override("separation", 8)
+	_pet_pick = clampi(_pet_pick, 0, maxi(0, state.companions.size() - 1))
+	_build_nest(_pen_card(columns, 158.0))
+	var scroll := _scroll_list("pets")
+	scroll.custom_minimum_size.x = 170.0
+	columns.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 4)
+	scroll.add_child(list)
+	# Newest first, so a pet that just hatched is in sight.
+	for i in range(state.companions.size() - 1, -1, -1):
+		list.add_child(_pet_button(i))
+	var side := _pen_card(columns, 0.0)
+	if state.companions.is_empty():
+		var empty := _paragraph(Loc.t("UI_PEN_EMPTY"))
+		empty.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		empty.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		side.add_child(empty)
+	else:
+		_fill_pet(side, _pet_pick)
+
+
+## width 0 takes the rest of the row.
+func _pen_card(columns: HBoxContainer, width: float) -> VBoxContainer:
+	var card := PanelContainer.new()
+	card.custom_minimum_size.x = width
+	if width <= 0.0:
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.add_theme_stylebox_override("panel", _box(Color("272433"), Color("4a4258"), 6, 8.0))
+	columns.add_child(card)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	card.add_child(box)
+	return box
+
+
+## Runs an action of the Spirit Pen, then saves.
+func _pen_do(action: Callable) -> void:
+	_pen_sure = -1
+	_wash_note = {}
+	action.call()
+	state.save()
+	_dirty = true
+
+
+func _build_nest(box: VBoxContainer) -> void:
+	var egg := state.shown_egg()
+	var title := _label(Loc.t("UI_NEST_EMPTY") if egg.is_empty() else Loc.t("LOOT_EGG") % Loc.t(Companions.SPECIES[egg.kind].name), 12, INK)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var field := Control.new()
+	field.custom_minimum_size.y = 74
+	field.draw.connect(_draw_nest.bind(field))
+	_live.append(field.queue_redraw)
+	box.add_child(field)
+	if egg.is_empty():
+		var text := Loc.t("UI_EGG_FIRST") % Data.scene_label(Companions.FIRST_NIGHT)
+		if "first" in state.egg_gifts:
+			var held := state.egg_chapters().map(func(chapter: int) -> String: return Data.scene_label(chapter * Data.SCENES_PER_CHAPTER))
+			text = Loc.t("UI_EGG_FROM") % [Companions.EGG_RATES[0], Companions.EGG_RATES[1]] if held.is_empty() else Loc.t("UI_EGG_HELD") % ", ".join(held)
+		var note := _paragraph(text, 10)
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(note)
+	else:
+		_hover.append({"node": field, "index": -1, "tip": _blood_odds(int(egg.kind))})
+		_fill_nest(box, egg)
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(gap)
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 5)
+	box.add_child(row)
+	for i in Companions.EGG_SLOTS:
+		row.add_child(_egg_button(i))
+	if state.eggs.size() > Companions.EGG_SLOTS:
+		row.add_theme_constant_override("separation", 2)
+		row.add_child(_label("+%d" % (state.eggs.size() - Companions.EGG_SLOTS), 10, GOLD))
+
+
+## What an egg of this species may hatch into, for its hover box.
+func _blood_odds(kind: int) -> Array[Array]:
+	var tip: Array[Array] = [[Loc.t("UI_BLOOD_TITLE"), Color.WHITE]]
+	for blood: int in [Companions.Blood.RARE, Companions.Blood.TWIN]:
+		tip.append(["%s %s%%" % [Loc.t(Companions.BLOODS[blood]), _trim("%.1f" % Companions.BLOOD_ODDS[blood])], Color(Companions.BLOOD_COLORS[blood])])
+	tip.append([Loc.t("UI_BLOOD_PITY") % [Companions.RARE_PITY, state.rare_wait[kind]], DIM])
+	return tip
+
+
+## Button to welcome the pet, or the time left; chances, and the button to add a herb.
+func _fill_nest(box: VBoxContainer, egg: Dictionary) -> void:
+	var left := _label("", 10, INK)
+	left.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var ready := not state.ready_eggs.is_empty()
+	if ready:
+		var full := state.companions.size() >= Companions.PEN_SIZE
+		var count := state.ready_eggs.size()
+		var open := _small_button(Loc.t("UI_PEN_FULL") if full else Loc.t("UI_NEST_HATCH") if count == 1 else Loc.t("UI_NEST_HATCH_MORE") % count, "")
+		open.name = "hatch"
+		open.custom_minimum_size.y = 24
+		open.disabled = full
+		open.pressed.connect(func() -> void:
+			_pen_do(func() -> void:
+				var index := state.hatch()
+				if index >= 0:
+					_pet_pick = index
+					_pen_shine = Time.get_ticks_msec()))
+		if not full:
+			open.add_theme_color_override("font_color", GOLD)
+			_glow(open)
+		box.add_child(open)
+	if not ready or not state.nest.is_empty():
+		box.add_child(left)
+		var words := "UI_NEST_NEXT" if ready else "UI_NEST_LEFT"
+		_live.append(func() -> void: left.text = Loc.t(words) % _wait_text(state.hatch_left()))
+	var warmth := int(egg.warmth)
+	var warm := _small_button(Loc.t("UI_NEST_WARM") % [warmth, Companions.WARM_MAX], "")
+	warm.name = "warm"
+	warm.custom_minimum_size.y = 22
+	warm.disabled = not state.can_warm()
+	warm.pressed.connect(func() -> void: _pen_do(state.warm_egg))
+	box.add_child(warm)
+	var tip: Array[Array] = [[Loc.t("UI_NEST_WARM_TIP"), Color.WHITE]]
+	if warmth < Companions.WARM_MAX:
+		tip.append([Loc.t("UI_NEST_WARM_GAIN") % [_trim("%.1f" % Companions.top_odds(warmth)), _trim("%.1f" % Companions.top_odds(warmth + 1))], GOOD])
+		tip.append(_herb_cost(1))
+	var odds := Companions.odds(warmth)
+	tip.append([" · ".join(range(odds.size()).map(func(grade: int) -> String: return "%s %s%%" % [Loc.t(Data.RARITY_NAMES[grade]), _trim("%.1f" % odds[grade])])), DIM])
+	_hover.append({"node": warm, "index": -1, "tip": tip})
+
+
+## Which herbs an action would use up, for its hover box.
+func _herb_cost(count: int) -> Array:
+	var picks := state.spare_herbs(count)
+	if picks.is_empty():
+		return [Loc.t("UI_PEN_NO_HERB") % count, BAD]
+	var names := picks.map(func(i: int) -> String: return "%s %s" % [Loc.t(Alchemy.HERBS[int(state.herbs[i].id)].name), Loc.t("UI_YEARS") % int(state.herbs[i].years)])
+	return [Loc.t("UI_PEN_USES") % ", ".join(names), INK]
+
+
+static func _wait_text(seconds: float) -> String:
+	var minutes := ceili(seconds / 60.0)
+	@warning_ignore("integer_division")
+	return Loc.t("UI_WAIT_HOURS") % [minutes / 60, minutes % 60] if minutes >= 60 else Loc.t("UI_WAIT_MINUTES") % minutes
+
+
+func _egg_button(slot: int) -> Button:
+	var button := _small_button("", "")
+	button.name = "egg_%d" % slot
+	button.custom_minimum_size = Vector2(38, 40)
+	button.disabled = slot == 0 or slot >= state.eggs.size()
+	if slot >= state.eggs.size():
+		return button
+	var kind := state.eggs[slot]
+	var icon := _goods_picture({"kind": "egg", "id": kind}, 34)
+	icon.position = Vector2(2, 3)
+	icon.size = Vector2(34, 34)
+	button.add_child(icon)
+	button.pressed.connect(func() -> void: _pen_do(state.hurry_egg.bind(slot)))
+	_hover.append({"node": button, "index": -1, "tip": [
+		[Loc.t("LOOT_EGG") % Loc.t(Companions.SPECIES[kind].name), Color(Companions.SPECIES[kind].color)],
+		[Loc.t("UI_EGG_NEXT") if slot == 0 else Loc.t("UI_EGG_HURRY"), INK],
+		[Loc.t("UI_EGG_QUEUE") % _wait_text(Companions.HATCH_TIME), DIM]]})
+	return button
+
+
+## The egg in its nest: rocks now and then while warm, cracks when it is about to hatch.
+func _draw_nest(field: Control) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var middle := Vector2(roundf(field.size.x * 0.5), field.size.y)
+	field.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var egg := state.shown_egg()
+	var ready := not state.ready_eggs.is_empty()
+	if not egg.is_empty():
+		if ready:
+			field.draw_circle(middle - Vector2(0, 34), 34.0, Color(GOLD, 0.14 + 0.08 * sin(now * 5.0)))
+		var frames := Sprites.frames("egg_" + Companions.SPECIES[egg.kind].id)
+		var art := frames[1 if ready or state.hatch_left() < float(state.nest.time) * 0.12 else 0]
+		var size := art.get_size() * 2.8
+		var rock := sin(now * 14.0) * 0.1 if ready or fposmod(now, 2.4) < 0.45 else 0.0
+		field.draw_set_transform(middle - Vector2(0, 15), rock)
+		field.draw_texture_rect(art, Rect2(-size.x * 0.5, -size.y, size.x, size.y), false)
+		field.draw_set_transform(Vector2.ZERO)
+	var nest := Sprites.frames("nest")[0]
+	var base := nest.get_size() * 3.0
+	field.draw_texture_rect(nest, Rect2(middle.x - base.x * 0.5, field.size.y - base.y + 3.0, base.x, base.y), false)
+	if not state.nest.is_empty():
+		var width := field.size.x - 8.0
+		field.draw_rect(Rect2(4, field.size.y - 3.0, width, 4), Color("0f161d"))
+		field.draw_rect(Rect2(4, field.size.y - 3.0, width * (1.0 - state.hatch_left() / float(state.nest.time)), 4), GOLD)
+
+
+func _pet_button(index: int) -> Button:
+	var pet := state.companions[index]
+	var chosen := index == _pet_pick
+	var button := _small_button("", "")
+	button.name = "pet_%d" % index
+	button.custom_minimum_size = Vector2(158, 42)
+	for style: String in ["normal", "hover", "pressed"]:
+		button.add_theme_stylebox_override(style, _box(Color("3a3020") if chosen else Color("272433"), GOLD if chosen else Color("c9a25a") if style == "hover" else Color("4a4258")))
+	button.pressed.connect(func() -> void:
+		_pet_pick = index
+		_pen_sure = -1
+		_wash_note = {}
+		_dirty = true)
+	var icon := _texture_icon(Sprites.frames(Companions.art(pet))[0], 36)
+	icon.position = Vector2(5, 3)
+	icon.size = Vector2(38, 36)
+	button.add_child(icon)
+	var title := _label("%s %s" % [Loc.t(Companions.SPECIES[pet.kind].name), Loc.t("UI_LEVEL") % int(pet.level)], 11, INK)
+	title.position = Vector2(49, 5)
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(title)
+	var gems := Control.new()
+	gems.position = Vector2(49, 25)
+	gems.size = Vector2(60, 12)
+	gems.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gems.draw.connect(func() -> void:
+		for line in pet.apt.size():
+			var at := Vector2(6 + line * 14, 5)
+			gems.draw_colored_polygon([at + Vector2(0, -5), at + Vector2(5, 0), at + Vector2(0, 5), at + Vector2(-5, 0)], Data.RARITY_COLORS[pet.apt[line]]))
+	button.add_child(gems)
+	if pet.blood != Companions.Blood.NONE:
+		# A star after the aptitudes tells a bloodline apart at a glance.
+		var star := Control.new()
+		star.position = Vector2(100, 30)
+		star.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		star.draw.connect(func() -> void:
+			var points := PackedVector2Array()
+			for i in 8:
+				points.append(Vector2.from_angle(i * TAU / 8.0) * (6.0 if i % 2 == 0 else 2.4))
+			star.draw_colored_polygon(points, Color(Companions.BLOOD_COLORS[pet.blood])))
+		button.add_child(star)
+	if state.mate_pick == index:
+		var owner := _icon(Data.HEROES[state.mate_owner].id, 22)
+		owner.position = Vector2(132, 17)
+		owner.size = Vector2(22, 22)
+		button.add_child(owner)
+	return button
+
+
+## Everything about one pet: growth, aptitudes, skill, talents.
+func _fill_pet(side: VBoxContainer, index: int) -> void:
+	var pet := state.companions[index]
+	var info := Companions.SPECIES[pet.kind]
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	side.add_child(top)
+	var yard := Control.new()
+	yard.custom_minimum_size = Vector2(96, 72)
+	yard.clip_contents = true
+	yard.draw.connect(_draw_yard.bind(yard, pet))
+	_live.append(yard.queue_redraw)
+	top.add_child(yard)
+	var blood: int = pet.blood
+	var tint := Color(Companions.BLOOD_COLORS[blood])
+	if blood != Companions.Blood.NONE:
+		var badge := _label(Loc.t(Companions.BLOODS[blood]), 10, tint)
+		badge.name = "blood"
+		badge.position = Vector2(5, 2)
+		badge.add_theme_color_override("font_outline_color", Color("100f18"))
+		badge.add_theme_constant_override("outline_size", 5)
+		yard.add_child(badge)
+	_hover.append({"node": yard, "index": -1, "tip": [
+		[Loc.t(Companions.BLOODS[blood]) if blood != Companions.Blood.NONE else Loc.t("UI_BLOOD_NONE"), tint],
+		[Companions.blood_text(blood), INK], [Loc.t("UI_BLOOD_FIXED"), DIM]]})
+	var about := VBoxContainer.new()
+	about.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	about.add_theme_constant_override("separation", 1)
+	top.add_child(about)
+	var title := HBoxContainer.new()
+	title.add_child(_label(Loc.t(info.name), 14, Color(info.color)))
+	title.add_child(_label("%s · %s" % [Loc.t(Companions.FORMS[pet.form]), Loc.t("UI_PET_LEVEL") % [pet.level, Companions.CAPS[pet.form]]], 11, GOLD))
+	about.add_child(title)
+	about.add_child(_label(Loc.t("UI_PET_AURA") % Companions.aura_text(pet), 10, Color("8fe8ff")))
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	about.add_child(gap)
+	about.add_child(_growth_button(index))
+
+	var apts := VBoxContainer.new()
+	apts.add_theme_constant_override("separation", 1)
+	side.add_child(apts)
+	for line in Companions.LINES.size():
+		apts.add_child(_apt_row(index, line))
+
+	var skill: String = Companions.skill_text(pet)
+	if pet.form == 0:
+		skill = Loc.t("UI_PET_SKILL_LATER") % [Loc.t(info.skill), skill]
+	elif pet.talent >= 0:
+		skill = "%s. %s %s" % [Loc.t(info.skill), skill, Companions.talent_text(pet, pet.talent)]
+	else:
+		skill = "%s. %s" % [Loc.t(info.skill), skill]
+	var words := _paragraph(skill, 10, INK if pet.form > 0 else DIM)
+	words.add_theme_constant_override("line_spacing", -1)
+	words.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_child(words)
+	if pet.form == Companions.FORMS.size() - 1:
+		side.add_child(_talent_row(index))
+	side.add_child(_owner_row(index))
+
+
+## One button per hero of the team: the pet follows the one picked, clicking them again lets it rest.
+func _owner_row(index: int) -> HBoxContainer:
+	var pet := state.companions[index]
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	row.add_child(_label(Loc.t("UI_PET_OWNER"), 10, DIM))
+	var picked := state.mate_pick == index
+	for who in state.team:
+		var chosen := picked and state.mate_owner == who
+		var button := _small_button("", "")
+		button.name = "owner_%d" % who
+		button.custom_minimum_size = Vector2(28, 24)
+		if chosen:
+			button.add_theme_stylebox_override("normal", _box(Color("3a3020"), GOLD))
+		var icon := _icon(Data.HEROES[who].id, 22)
+		icon.position = Vector2(3, 1)
+		icon.size = Vector2(22, 22)
+		button.add_child(icon)
+		button.pressed.connect(func() -> void: _pen_do(state.rest_mate if chosen else state.set_mate.bind(index, who)))
+		if state.mate_pick < 0:
+			_glow(button)
+		var hero: String = Loc.t(Data.HEROES[who].name)
+		var tip: Array[Array] = [[Loc.t("UI_PET_REST_TIP") if chosen else Loc.t("UI_PET_FOLLOW_TIP") % hero, Color.WHITE],
+			[Loc.t("UI_PET_OWNER_TIP") % Data.fmt(state.hero_stats(who).atk), INK]]
+		if Companions.SPECIES[pet.kind].id == "moclinh" and Data.HEROES[who].id == "quyen":
+			tip.append([Loc.t("UI_PET_OWNER_BAD") % hero, BAD])
+		tip.append([Loc.t("UI_PET_ONE"), DIM])
+		_hover.append({"node": button, "index": -1, "tip": tip})
+		row.add_child(button)
+	var news := _label("", 10, DIM)
+	news.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	news.clip_text = true
+	row.add_child(news)
+	_live.append(func() -> void:
+		var out: bool = not state.fielded.is_empty() and is_same(state.fielded.pet, pet)
+		var same: bool = out and picked and state.fielded.owner == state.mate_owner
+		news.text = Loc.t("UI_PET_OUT") if same else Loc.t("UI_PET_NEXT") if picked else Loc.t("UI_PET_LEAVING") if out else Loc.t("UI_PET_RESTING")
+		news.add_theme_color_override("font_color", GOOD if same else GOLD if picked or out else DIM))
+	row.add_child(_release_button(index))
+	return row
+
+
+## The pet's place on a hero card, next to the treasure. Opens the Spirit Pen.
+func _mate_slot(who: int) -> Button:
+	var held := state.mate_pick if state.mate_owner == who else -1
+	var button := Button.new()
+	button.name = "mate_of_%d" % who
+	button.custom_minimum_size = Vector2(36, 34)
+	button.focus_mode = Control.FOCUS_NONE
+	var pet := state.companions[maxi(held, 0)]
+	var icon := _texture_icon(Sprites.frames(Companions.art(pet))[0], 30)
+	icon.size = Vector2(32, 30)
+	icon.position = Vector2(2, 2)
+	var tip: Array[Array] = [[Loc.t("UI_PET_SLOT_EMPTY"), Color.WHITE], [Loc.t("UI_PET_ONE"), DIM]]
+	if held < 0:
+		icon.modulate = Color(0, 0, 0, 0.35)
+	else:
+		var info: Dictionary = Companions.SPECIES[pet.kind]
+		button.add_theme_stylebox_override("normal", _box(Color("1f1a14"), Color(info.color).darkened(0.3)))
+		button.add_theme_stylebox_override("hover", _box(Color("2a2318"), Color(info.color)))
+		tip = [["%s %s" % [Loc.t(info.name), Loc.t("UI_LEVEL") % int(pet.level)], Color(info.color)], [Loc.t("UI_PET_AURA") % Companions.aura_text(pet), Color("8fe8ff")]]
+		if pet.form > 0:
+			tip.append_array(_wrap("%s. %s" % [Loc.t(info.skill), Companions.skill_text(pet)]))
+		if state.fielded.is_empty() or not is_same(state.fielded.pet, pet) or state.fielded.owner != who:
+			tip.append([Loc.t("UI_PET_NEXT"), GOLD])
+		tip.append([Loc.t("UI_PET_SLOT_OPEN"), DIM])
+	button.add_child(icon)
+	button.pressed.connect(func() -> void:
+		if state.mate_pick >= 0:
+			_pet_pick = state.mate_pick
+		_open_cave(Cave.PEN, _pill))
+	_hover.append({"node": button, "index": -1, "tip": tip})
+	return button
+
+
+## Feed, evolve, or nothing left to do.
+func _growth_button(index: int) -> Button:
+	var pet := state.companions[index]
+	var button := _small_button("", "")
+	button.name = "grow"
+	button.custom_minimum_size.y = 22
+	if not state.at_form_cap(index):
+		var core := state.food_core()
+		button.text = Loc.t("UI_PET_FEED")
+		button.disabled = core < 0
+		button.pressed.connect(func() -> void: _pen_do(state.feed.bind(index)))
+		var tip: Array[Array] = [[Loc.t("UI_PET_FEED_TIP"), Color.WHITE]]
+		if core < 0:
+			tip.append([Loc.t("UI_PET_FEED_NONE"), BAD])
+		else:
+			tip.append([Loc.t("UI_PET_FEED_USES") % [Loc.t(Alchemy.CORE_NAMES[core]), state.cores[core]], INK])
+			if core == int(state.team.map(func(i: int) -> int: return int(state.heroes[i].realm)).min()):
+				tip.append([Loc.t("UI_PET_FEED_WARN") % Loc.t(Alchemy.PILLS[core].name), GOLD])
+		_hover.append({"node": button, "index": -1, "tip": tip})
+		return button
+	if pet.form == Companions.FORMS.size() - 1:
+		button.text = Loc.t("UI_PET_MAX")
+		button.disabled = true
+		return button
+	if not state.form_open(index):
+		button.text = Loc.t("UI_PET_EVOLVE_LOCKED") % Companions.FORM_CHAPTERS[int(pet.form) + 1]
+		button.disabled = true
+		return button
+	button.text = Loc.t("UI_PET_EVOLVE") % [Companions.EVOLVE_CORES, Companions.EVOLVE_HERBS]
+	button.disabled = not state.can_evolve(index)
+	button.pressed.connect(func() -> void:
+		_pen_do(func() -> void:
+			if state.evolve(index):
+				_pen_shine = Time.get_ticks_msec()))
+	if not button.disabled:
+		button.add_theme_color_override("font_color", GOLD)
+		_glow(button)
+	_hover.append({"node": button, "index": -1, "tip": [
+		[Loc.t("UI_PET_EVOLVE_TIP") % Loc.t(Companions.FORMS[int(pet.form) + 1]), Color.WHITE],
+		[Loc.t("UI_PET_EVOLVE_SKILL") if pet.form == 0 else Loc.t("UI_PET_EVOLVE_TALENT"), GOOD],
+		[Loc.t("UI_PET_EVOLVE_CORES") % [state.core_count(), Companions.EVOLVE_CORES], INK if state.core_count() >= Companions.EVOLVE_CORES else BAD],
+		_herb_cost(Companions.EVOLVE_HERBS)]})
+	return button
+
+
+func _apt_row(index: int, line: int) -> Control:
+	var pet := state.companions[index]
+	var grade := int(pet.apt[line])
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var name := _label(Loc.t(Companions.LINES[line]), 11, INK)
+	name.custom_minimum_size.x = 36
+	row.add_child(name)
+	var rank := _label(Loc.t(Data.RARITY_NAMES[grade]), 11, Data.RARITY_COLORS[grade])
+	rank.custom_minimum_size.x = 44
+	row.add_child(rank)
+	var power := String.num(Companions.GRADES[grade], 2).trim_suffix(".0")
+	var effect := _label([Loc.t("UI_PET_BITE") % roundi(Companions.bite(pet)), Loc.t("UI_PET_POWER") % power, Loc.t("UI_PET_HASTE") % power][line], 10, DIM)
+	if _wash_note.get("line", -1) == line:
+		effect.text = Loc.t("UI_WASH_UP" if _wash_note.up else "UI_WASH_SAME") % Loc.t(Data.RARITY_NAMES[_wash_note.grade])
+		effect.add_theme_color_override("font_color", GOLD if _wash_note.up else INK)
+	effect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	effect.clip_text = true
+	row.add_child(effect)
+	var best := grade == Companions.GRADES.size() - 1
+	var button := _small_button(Loc.t("UI_WASH_BEST") if best else Loc.t("UI_WASH") % Companions.WASH_COST, "")
+	button.name = "wash_%d" % line
+	button.custom_minimum_size = Vector2(66, 18)
+	button.disabled = not state.can_wash(index, line)
+	button.pressed.connect(func() -> void:
+		_pen_do(func() -> void:
+			var rolled := state.wash(index, line)
+			if rolled >= 0:
+				_wash_note = {"line": line, "grade": rolled, "up": int(state.companions[index].apt[line]) != grade}))
+	row.add_child(button)
+	if not best:
+		_hover.append({"node": button, "index": -1, "tip": [
+			[Loc.t("UI_WASH_TIP") % [Companions.WASH_COST, state.marrow], Color.WHITE],
+			[Loc.t("UI_WASH_KEEP"), GOOD],
+			[Loc.t("UI_WASH_PITY") % [Companions.WASH_PITY, pet.miss[line], Companions.WASH_PITY], DIM]]})
+	return row
+
+
+func _talent_row(index: int) -> Control:
+	var pet := state.companions[index]
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	for which in 2:
+		var talent: Array = Companions.SPECIES[pet.kind].talents[which]
+		var button := _small_button(Loc.t(talent[0]), "")
+		button.name = "talent_%d" % which
+		button.toggle_mode = true
+		button.button_pressed = pet.talent == which or Companions.is_rare(pet)
+		button.disabled = Companions.is_rare(pet)
+		if button.disabled:
+			button.add_theme_stylebox_override("disabled", button.get_theme_stylebox("pressed"))
+			button.add_theme_color_override("font_disabled_color", Color("1b1a14"))
+		button.custom_minimum_size.y = 20
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.pressed.connect(func() -> void: _pen_do(state.set_talent.bind(index, which)))
+		if pet.talent < 0 and not button.disabled:
+			_glow(button)
+		row.add_child(button)
+		_hover.append({"node": button, "index": -1, "tip": [
+			[Loc.t(talent[0]), Color.WHITE], [Companions.talent_text(pet, which), INK], [Loc.t("UI_PET_TALENT_BOTH" if button.disabled else "UI_PET_TALENT_TIP"), DIM]]})
+	return row
+
+
+## A pet set free is gone for good, so this takes two clicks.
+func _release_button(index: int) -> Button:
+	var asking := _pen_sure == index
+	var gain := Companions.worth(state.companions[index])
+	var back: int = state.refund(index).reduce(func(sum: int, count: int) -> int: return sum + count, 0)
+	var button := _small_button(Loc.t("UI_PET_RELEASE_SURE") % gain if asking and state.mate_pick != index else Loc.t("UI_PET_RELEASE"), "")
+	button.name = "release"
+	button.custom_minimum_size.y = 20
+	button.disabled = state.mate_pick == index
+	button.add_theme_color_override("font_color", BAD if asking else DIM)
+	button.pressed.connect(func() -> void:
+		if not asking:
+			_pen_sure = index
+			_dirty = true
+			return
+		_pen_do(func() -> void:
+			state.release(index)
+			_pet_pick = maxi(0, index - 1)))
+	_hover.append({"node": button, "index": -1, "tip": [[Loc.t("UI_PET_RELEASE_TIP") % [gain, back], Color.WHITE], [Loc.t("UI_PET_RELEASE_CORES") % roundi(Companions.CORE_REFUND * 100.0), INK], [Loc.t("UI_PET_RELEASE_BUSY" if button.disabled else "UI_PET_RELEASE_NOTE"), DIM]]})
+	return button
+
+
+## The pet in the land it comes from; flashes white when it hatches or evolves.
+func _draw_yard(yard: Control, pet: Dictionary) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
+	var look: Array = PEN_LANDS[pet.kind]
+	var size := yard.size
+	yard.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	yard.draw_polygon([Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)], [Color(look[0]), Color(look[0]), Color(look[1]), Color(look[1])])
+	for i in 3:
+		yard.draw_circle(Vector2(8 + i * 44, size.y + 8), 30.0 - i % 2 * 8.0, Color(look[2]).darkened(0.15))
+	yard.draw_rect(Rect2(0, size.y - 8, size.x, 8), Color(look[2]))
+	yard.draw_rect(Rect2(0, size.y - 8, size.x, 2), Color(look[2]).lightened(0.25))
+	var art := Sprites.frames(Companions.art(pet))[0]
+	var since := (Time.get_ticks_msec() - _pen_shine) / 1100.0
+	var white := since < 0.6
+	if white:
+		art = Sprites.frames(Companions.art(pet), true)[0]
+	var zoom := minf([2.6, 2.0, 1.8][pet.form], minf(60.0 / art.get_height(), 96.0 / art.get_width()))
+	if since < 1.0:
+		zoom *= 0.7 + 0.45 * minf(since / 0.6, 1.0) - 0.15 * clampf((since - 0.6) / 0.4, 0.0, 1.0)
+		yard.draw_circle(Vector2(size.x * 0.5, size.y - 28.0), 20.0 + since * 40.0, Color("fffbe0", 0.5 * (1.0 - since)))
+	var lift := 8.0 + sin(now * 2.6) * 2.0 if Companions.SPECIES[pet.kind].id == "ca" else 0.0
+	var body := art.get_size() * zoom * Vector2(1.0, 1.0 + 0.02 * sin(now * 3.6))
+	yard.draw_texture_rect(art, Rect2((size.x - body.x) * 0.5, size.y - 4.0 - lift - body.y, body.x, body.y), false)
+
+
 # --- Breakthrough and guide -----------------------------------------------------
 
 func open_break(index: int) -> void:
@@ -2853,9 +3453,9 @@ func _follow_step(id: String, pill: int) -> void:
 		"recipe", "core", "seed":
 			_open_secret_map(pill)
 		"herb":
-			_open_cave(false, pill)
+			_open_cave(Cave.GARDEN, pill)
 		"brew":
-			_open_cave(true, pill)
+			_open_cave(Cave.ALCHEMY, pill)
 
 
 func _build_break() -> void:
