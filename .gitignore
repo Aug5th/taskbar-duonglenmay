@@ -20,6 +20,29 @@ data_*/
 mono_crash.*.json
 
 # Export outputs
+/build/
+/android/
 *.exe
 # Uncomment if your project does not version PCK files as runtime dependencies.
 # *.pck
+
+# Editor leftovers from interrupted saves
+*.tmp.*
+*~
+
+# Local only: design pages, drafts, videos and old code backups
+/design/
+/backup/
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+
+# Personal tooling: machine-specific paths and the Godot AI editor plugin (not needed to play or build)
+/.mcp.json
+/addons/godot_ai/
+/.claude/
+/.codegraph/

@@ -1,0 +1,3366 @@
+extends RefCounted
+## Simulates the battle without drawing anything. battle_view.gd reads the state to draw it,
+## and tests/sim_test.gd runs it very fast to check the balance.
+
+## kind: hit, heal, skill, death, coin, level, clear, wipe, stage_start,
+## breakthrough, boss_intro, box_open, summon, blink, dodge, bolt, river, shield, burst,
+## curl, unroll, burrow, emerge, mend, storm, blast, deflate, frenzy, hook, bubble, grip,
+## grow, split, camo, taunt, seed, regrow, fruit, ripen, spores, charm,
+## charge, sever, choice, chosen, inherit, learned, quake, cleave, rebirth, shade, reap, fuse, dream, awake,
+## ram, drum, ashes, rekindle, smash, gallop, inhale, breath, stele,
+## shoot (unit just fired a projectile of kind style),
+## impact (a body cultivator's heavy punch hit unit), pact (the body cultivator takes part of a hit meant for
+## from), laststand, standup (the body cultivator has fallen but keeps fighting, then manages to stand up),
+## relic (unit's passive treasure just took effect), invoke (the player just activated unit's treasure), lure
+signal event(kind: String, info: Dictionary)
+
+const Data := preload("res://scripts/data.gd")
+const State := preload("res://scripts/state.gd")
+const Skills := preload("res://scripts/skills.gd")
+const Alchemy := preload("res://scripts/alchemy.gd")
+const Legacy := preload("res://scripts/legacy.gd")
+const Relics := preload("res://scripts/relics.gd")
+
+const WIDTH := 720.0
+const WALK_SPEED := 70.0
+const REVIVE_TIME := 9.0
+
+const WALK_TIME := 1.2
+const NIGHT_TITLE_TIME := 3.6
+const INTRO_TIME := 3.8
+const BOX_TIME := 6.2
+## The scene of the Stele descending, and the moment it hits the ground.
+const STELE_TIME := 11.5
+const STELE_LAND := 2.8
+## Moon Angler's Lantern pulls enemies with at least this attack range to this distance from the hero at the front of the team.
+const LURE_REACH := 100.0
+const LURE_GAP := 46.0
+## A qi shield made from overflow healing lasts this long after the last overflow.
+const TIDE_TIME := 4.0
+## The box falls, shakes, then opens at this moment.
+const BOX_OPEN_AT := 1.7
+## Pause between two skills of the same hero, so the two moves do not overlap.
+const CAST_GAP := 0.7
+## Bosses are stunned for only this fraction of the duration.
+const BOSS_STUN := 0.43
+const DOT_TICK := 0.5
+const POISON_STACKS := 3
+
+## True Essence: when full, the Ultimate is unleashed. Basic attacks at base speed take this many seconds to
+## fill it; losing a whole health bar gives this much.
+const CHI_MAX := 100.0
+const CHI_TIME := 48.0
+const CHI_HURT := 40.0
+const ULT_RANGE := 340.0
+const LULL_RANGE := 245.0
+## Boundless Sword Domain drops a sword on its own at this interval. Heaven Severing Slash charges this long before striking.
+const DOMAIN_TICK := 0.4
+const CHARGE_TIME := 3.0
+## Peak Splitting Slash winds up this long before striking.
+const WINDUP_TIME := 0.8
+## The Fist Sage stays giant this long.
+const MASTER_BODY := 4.0
+## Two Ultimates of the team are at least this far apart, so each one can be seen.
+const ULT_GAP := 2.5
+## Myriad Shadows Return: the shadows slash for this long, one beat apart, then merge back.
+const SHADE_TIME := 2.0
+const SHADE_TICK := 0.2
+## Netherworld Venom Lotus: each tick adds a stack of poison; the poison lasts this long after the last stack.
+const LOTUS_TICK := 0.5
+const LOTUS_LAST := 4.0
+const PHOENIX_SPEED := 640.0
+const PHOENIX_BURN := 6.0
+
+## Grounds of Inheritance. Enemies here scale with whoever enters, so going alone is fair for anyone:
+## health is measured in seconds of basic attacks, attack in % of that hero's health.
+const TRIAL_POOL: Array[String] = ["thi", "oan", "matu"]
+const TRIAL_FOE_HP := 3.4
+const TRIAL_FOE_ATK := 1.5
+## Skills also drain life, so the real amount drained is this many times what basic attacks alone would give.
+const TRIAL_DRAIN := 1.5
+const MASTER_HP := 88.0
+const MASTER_ATK := 2.3
+## If a duel runs too long the remnant soul slowly fades: each second past this point it hits harder and takes
+## more damage by this %, so that two good healers do not fight forever.
+const FADE_AFTER := 40.0
+const FADE_RATE := 5.0
+## If nothing is picked in time it picks on its own, so the game keeps running when nobody is watching.
+const DOOR_TIME := 15.0
+const ASK_TIME := 25.0
+
+enum Phase { WALK, FIGHT, WIPED, INTRO, BOX, CHOICE, STELE }
+## State of a hero's treasure right now: not carried, passive, can be pressed now, waiting for enemies, carrier
+## has fallen, already used.
+enum RelicUse { NONE, PASSIVE, READY, WAIT, DOWN, SPENT }
+
+
+class Unit:
+	var hero := -1
+	## Owner of the spirit pet, null if not a spirit pet.
+	var owner: Unit
+	var kind := ""
+	var rank := 0
+	## Own name and tint of enemies in secret realms.
+	var title := ""
+	var tint := Color.WHITE
+	var x := 0.0
+	var home := 0.0
+	var front := 0.0
+	var fly := 0.0
+	var size := 3.0
+	var hp := 1.0
+	var max_hp := 1.0
+	var atk := 1.0
+	var crit := 0.0
+	var leech := 0.0
+	var taken := 1.0
+	var interval := 1.0
+	var reach := 30.0
+	## Advance until this far from the target; 0 = stop as soon as it is within attack range.
+	var stand := 0.0
+	var speed := 50.0
+	var backline := false
+	var melee := false
+	## Carried skills ("" is an empty slot), and the rank, range and cooldown of each slot.
+	var loadout: Array[String] = ["", ""]
+	var ranks: Dictionary = {}
+	var waits: Array[float] = [0.0, 0.0]
+	var cast_gap := 0.0
+	## Passive stats from the skill tree.
+	var mods: Dictionary = {}
+	## Temporary effects: {name: [value, time left]}.
+	var buffs: Dictionary = {}
+	## Poison and fire: {id, source, dps, left, tick}.
+	var dots: Array[Dictionary] = []
+	var shield := 0.0
+	var shield_left := 0.0
+	## Currently forced to attack this unit.
+	var taunter: Unit
+	var taunted := 0.0
+	## Undying Vajra has been used in this wave.
+	var saved := false
+	## A melee hero is chasing someone who shot at the team from out of reach. Lasts until the wave ends.
+	var chasing := false
+	## Stealth: enemies do not target this unit while the team has others.
+	var hidden := 0.0
+	## Just dashed deep into the enemy line; returns to its place when stealth ends.
+	var returning := false
+	var cooldown := 0.0
+	## Cooldown of the first skill slot; bosses only use this slot.
+	var skill_left: float:
+		get:
+			return waits[0]
+		set(value):
+			waits[0] = value
+	## Skills the boss knows, used in turn.
+	var skills: Array[String] = []
+	var next_skill := 0
+	## Stats specific to the enemy type (Data.ENEMIES); empty for cultivators and spirit pets.
+	var info: Dictionary = {}
+	## The boss that summoned this enemy.
+	var master: Unit
+	## An armored beast is curled up and rolling into battle, not yet unrolled to attack.
+	var rolling := false
+	## Has already curled up once; a great boss has already used its own move.
+	var curled := false
+	var raged := false
+	## Sand worm: lying under the sand (cannot be hit), number of bites done, time left lying still.
+	var buried := false
+	var bites := 0
+	var dive := 0.0
+	## Cooldown until the next heal of support enemies and of the boss that feeds on its beetles.
+	var aid := 0.0
+	## Swell Burst: time left before a swelling boss explodes.
+	var fuse := 0.0
+	## A fire bull is charging into battle and has not rammed anyone yet.
+	var charging := false
+	## A dragon inhaling or breathing fire: time left, and number of breath ticks done.
+	var breath := 0.0
+	var puffs := 0
+	## Ash pile: the crow will revive from this {rank, max_hp, atk, size, reach, speed}.
+	var embers: Dictionary = {}
+	## Dragon's Awe: how many items the team still lacks to withstand it. Only the fire dragon of the last scene has it.
+	var awe := 0
+	var awe_time := 0.0
+	## Rewards are multiplied by this (ash piles and revived crows give nothing extra).
+	var spoils := 1.0
+	## How many % attack has gone up from the start through growth (Sproutling, Evergrowth King, World Tree).
+	var gain := 0.0
+	## Damage the bark takes off each direct hit.
+	var bark := 0.0
+	## A young Sporefolk, split off from a dead one; does not split again.
+	var bud := false
+	## Rebirth seed: on death, stands back up once with this % health. 0 means no seed.
+	var seed := 0.0
+	## Once reborn it takes no more seeds, so the battle cannot go on forever.
+	var regrown := false
+	## Put to sleep by spores: stunned until hit.
+	var asleep := false
+	## Time left charmed: stands still and attacks teammates.
+	var charm := 0.0
+	## Fused giant beast: the spirit pets that merged into it, time left, and strength compared to the whole pack added together.
+	var fused: Array[String] = []
+	var fuse_left := 0.0
+	var fuse_power := 1.0
+	## Butterfly Dream: time left dreaming, damage stored up, and who lulled it: {source, power, echo}.
+	var dream := 0.0
+	var dreamt := 0.0
+	var dreamer: Dictionary = {}
+	## Carried Ultimate ("" means none), its layer, current True Essence, and time left charging Heaven Severing Slash.
+	var ult := ""
+	var ult_rank := 0
+	var chi := 0.0
+	var channel := 0.0
+	## Time left winding up Peak Splitting Slash.
+	var windup := 0.0
+	## Carried treasure ("" means none), cooldown of Hundred Flower Parasol, and how long the hero has stood still.
+	var relic := ""
+	var veil := 0.0
+	var rooted := 0.0
+	## The body cultivator's Blood Fury, time since last attacking or being hit, consecutive basic attacks, time left
+	## standing after falling (Fight Past Death) and time left as a giant (Eight Wastes War Body).
+	var blood := 0.0
+	var calm := 0.0
+	var combo := 0
+	var last := 0.0
+	var body := 0.0
+	## Whether Vajra Body has already triggered in this wave.
+	var ironed := false
+	## This ranged enemy has already been pulled by Moon Angler's Lantern.
+	var lured := false
+	var stun := 0.0
+	var moving := false
+	var dead := false
+	var revive := 0.0
+	# Only used for drawing.
+	var flash := 0.0
+	var lunge := 0.0
+	var age := 0.0
+	## 1 = facing right, -1 = facing left.
+	var facing := 1.0
+	## Distance to the target of the last strike.
+	var strike := 0.0
+
+	## Scene boss or the great boss at the end of a chapter.
+	func is_boss() -> bool:
+		return rank >= 2
+
+	func is_giant() -> bool:
+		return rank == 3
+
+	func is_hero() -> bool:
+		return hero >= 0
+
+	func mod(stat: String) -> float:
+		return float(mods.get(stat, 0.0))
+
+	func buff(stat: String) -> float:
+		return float(buffs[stat][0]) if buffs.has(stat) else 0.0
+
+	## Effects with the same name do not stack: keep the stronger value and the longer duration.
+	func add_buff(stat: String, value: float, time: float) -> void:
+		var old: Array = buffs.get(stat, [0.0, 0.0])
+		buffs[stat] = [maxf(value, old[0]), maxf(time, old[1])]
+
+	func dotted(id: String) -> bool:
+		# The poison of Netherworld Venom Lotus counts as poison too.
+		return dots.any(func(dot: Dictionary) -> bool: return dot.id == id or (id == "poison" and dot.id == "lotus"))
+
+	## Cultivator or spirit pet, as opposed to an enemy.
+	func is_ally() -> bool:
+		return hero >= 0 or owner != null
+
+
+class Shot:
+	var x := 0.0
+	var y := 0.0
+	var from_x := 0.0
+	var from_y := 0.0
+	var target: Unit
+	var source: Unit
+	var damage := 0.0
+	var crit := false
+	var splash := 0.0
+	var style := ""
+	var t := 0.0
+	var duration := 0.3
+	## Basic attack, triggers the skill tree's "basic attack" effects.
+	var basic := false
+	## A main attack, drawn bigger.
+	var big := false
+	## On hit adds one stack of poison, each stack draining this % of attack per second.
+	var venom := 0.0
+	## On hit the target is numbed (attacks slower) or inked (attacks weaker) by this %.
+	var numb := 0.0
+	var ink := 0.0
+	## On hit that hero's skills recharge this many seconds later.
+	var sap := 0.0
+	## On hit the target catches fire: % of attack per second, and it burns for this many seconds.
+	var scorch := 0.0
+	var scorch_time := Data.SCORCH_TIME
+	## On hit stuns for this many seconds (lava pillar).
+	var stun := 0.0
+
+
+## A spell area that stays on the field: sword array, poison mist, sea of fire, spirit qi rain. foe: enemy fire
+## that burns our side.
+class Zone:
+	var style := ""
+	var source: Unit
+	var x := 0.0
+	var radius := 80.0
+	var power := 0.0
+	var slow := 0.0
+	var heal := 0.0
+	var left := 5.0
+	var tick := 0.0
+	var age := 0.0
+	var foe := false
+
+
+var state: State
+## The heroes in battle, front one first.
+var heroes: Array[Unit] = []
+## Spirit pets currently summoned.
+var pets: Array[Unit] = []
+var enemies: Array[Unit] = []
+var shots: Array[Shot] = []
+var zones: Array[Zone] = []
+var phase := Phase.WALK
+var wave := 1
+var scroll := 0.0
+var timer := 1.2
+## Items in the Treasure Box being opened; they go to the bag only when opening finishes. Boxes in secret realms
+## hold {kind, id} instead of equipment.
+var box_items: Array[Dictionary] = []
+## Walking the first part of a scene, while the scene name is shown.
+var night_title := false
+## Time left of the sandstorm summoned by the desert great boss.
+var storm := 0.0
+var _storm_tick := 0.0
+var _storm_source: Unit
+## Time the water stays high after the ocean great boss's tsunami.
+var flood := 0.0
+## The open sword domain: {source, left, tick, power}. {} means none. It carries over to the next wave.
+var domain: Dictionary = {}
+## The avatar shielding the whole side: {source, left, stored (damage absorbed), guard, power, back}.
+var titan: Dictionary = {}
+## The fire phoenix flying across the field: {source, x, dir, done (units already swept), power, burn, heal}.
+var phoenix: Dictionary = {}
+## The shadows of Myriad Shadows Return: {source, left, tick, power, final}.
+var shades: Dictionary = {}
+## The blooming venom lotus: {source, left, tick, venom}.
+var lotus: Dictionary = {}
+var _ult_wait := 0.0
+var _duel := 0.0
+## Choices waiting in the Grounds of Inheritance. Trial 1: {door}. Trial 2: {boon, text}.
+var choices: Array[Dictionary] = []
+## The remnant soul's question in trial 2.
+var question := ""
+## The fork being approached in trial 1 (counted from 0) and the insight gained so far.
+var room := 0
+var wit := 0
+var _stage_key := -1
+## Active treasures already used in this scene.
+var _spent_relics: Array[String] = []
+## How much longer Reverse Scale Mirror keeps revealing enemy weak points.
+var mirror := 0.0
+## Every hero, including resting ones, so health and cooldowns are not lost when the team changes.
+var _roster: Array[Unit] = []
+var _team: Array[int] = []
+
+
+func _init(game_state: State) -> void:
+	state = game_state
+	for i in Data.HEROES.size():
+		var unit := Unit.new()
+		var base: Dictionary = Data.HEROES[i]
+		unit.hero = i
+		unit.kind = base.id
+		unit.front = base.front
+		unit.reach = base.range
+		unit.speed = base.speed
+		unit.taken = base.taken
+		unit.melee = base.melee
+		_roster.append(unit)
+	state.broke.connect(_on_broke)
+	refresh_stats()
+	restart_stage()
+
+
+func _on_broke(index: int, gain: Dictionary) -> void:
+	event.emit("breakthrough", {"unit": _roster[index], "hp": gain.hp, "atk": gain.atk})
+
+
+## Rearranges the line to the formation the player picked. Newcomers run in from the left edge.
+func _sync_team() -> void:
+	var before := heroes
+	_team = state.fighters().duplicate()
+	heroes = []
+	for index in _team:
+		heroes.append(_roster[index])
+	heroes.sort_custom(func(a: Unit, b: Unit) -> bool: return Data.HEROES[a.hero].line < Data.HEROES[b.hero].line)
+	for i in heroes.size():
+		var unit := heroes[i]
+		unit.home = Data.FORMATION[i]
+		unit.front = maxf(unit.home, Data.HEROES[unit.hero].front)
+		if not unit in before:
+			unit.x = -30.0
+			_settle(unit)
+	pets = pets.filter(func(pet: Unit) -> bool: return pet.owner in heroes)
+
+
+## Clears all temporary battle states.
+func _settle(unit: Unit) -> void:
+	if unit.channel > 0.0 or unit.windup > 0.0:
+		# If enemies run out in the middle of charging, keep the True Essence for the next wave.
+		unit.channel = 0.0
+		unit.windup = 0.0
+		unit.chi = CHI_MAX
+	unit.stun = 0.0
+	unit.asleep = false
+	unit.dream = 0.0
+	unit.charm = 0.0
+	unit.chasing = false
+	unit.hidden = 0.0
+	unit.returning = false
+	unit.lunge = 0.0
+	unit.facing = 1.0
+	unit.body = 0.0
+	if unit.last > 0.0:
+		_stand_up(unit)
+
+
+## The whole team and the spirit pets.
+func friends() -> Array[Unit]:
+	var result := heroes.duplicate()
+	result.append_array(pets)
+	return result
+
+
+## Updates stats after a level up or gear change, keeping the health ratio.
+func refresh_stats() -> void:
+	for unit in _roster:
+		var stats := state.hero_stats(unit.hero)
+		var ratio := unit.hp / unit.max_hp
+		unit.max_hp = stats.hp
+		unit.hp = unit.max_hp * ratio
+		unit.atk = stats.atk
+		unit.crit = stats.crit
+		unit.leech = stats.leech
+		unit.interval = stats.interval
+		unit.mods = state.hero_mods(unit.hero)
+		unit.taken = float(Data.HEROES[unit.hero].taken) * (1.0 - unit.mod("guard") / 100.0)
+		_sync_loadout(unit)
+	for pet in pets:
+		_refresh_pet(pet)
+	_feel_awe()
+
+
+## The great boss of the last chapter gets stronger for each item the team still lacks. Changing gear mid-battle
+## recalculates it at once.
+func _feel_awe() -> void:
+	if state.night != Data.LAST_NIGHT or state.secret >= 0 or state.trial_hero >= 0:
+		return
+	var gear := state.heaven_gear()
+	for unit in enemies:
+		if unit.is_giant():
+			unit.awe = int(gear.need) - int(gear.have)
+
+
+## Skills that stay equipped keep their cooldown; newly equipped skills must wait half a cooldown.
+func _sync_loadout(unit: Unit) -> void:
+	var before := unit.loadout
+	var waits := unit.waits
+	unit.loadout = state.heroes[unit.hero].loadout.duplicate()
+	unit.waits = [0.0, 0.0]
+	unit.ranks.clear()
+	for slot in unit.loadout.size():
+		var id := unit.loadout[slot]
+		if id == "":
+			continue
+		unit.ranks[id] = state.skill_rank(unit.hero, id)
+		var old := before.find(id)
+		unit.waits[slot] = minf(waits[old], skill_cd(unit, slot)) if old >= 0 else skill_cd(unit, slot) * 0.5
+
+
+## Cooldown of the skill in a slot, with cooldown reduction applied.
+func skill_cd(unit: Unit, slot: int) -> float:
+	var id := unit.loadout[slot]
+	return Skills.cooldown(id, unit.ranks[id]) * (1.0 - unit.mod("cdr") / 100.0)
+
+
+func _refresh_pet(pet: Unit) -> void:
+	if not pet.fused.is_empty():
+		_refresh_beast(pet)
+		return
+	var info: Dictionary = Data.PETS[pet.kind]
+	var ratio := pet.hp / pet.max_hp
+	pet.max_hp = pet.owner.max_hp * float(info.hp) * (1.0 + pet.owner.mod("pet_hp") / 100.0)
+	pet.hp = pet.max_hp * ratio
+	pet.atk = pet.owner.atk * float(info.atk) * (1.0 + pet.owner.mod("pet_atk") / 100.0)
+	pet.crit = pet.owner.crit
+
+
+func restart_stage() -> void:
+	storm = 0.0
+	flood = 0.0
+	_end_ults()
+	choices.clear()
+	enemies.clear()
+	shots.clear()
+	zones.clear()
+	box_items.clear()
+	pets.clear()
+	_sync_team()
+	for unit in _roster:
+		_revive(unit, 1.0)
+	for unit in heroes:
+		unit.x = unit.home
+	_begin_stage()
+
+
+func _begin_stage() -> void:
+	if state.is_first_stage() or _stage_key == -1:
+		_sync_relics()
+	_stage_key = state.place_key()
+	_sync_ults()
+	if state.trial_hero >= 0:
+		_begin_trial()
+		return
+	wave = 1
+	phase = Phase.WALK
+	night_title = state.is_first_stage()
+	timer = NIGHT_TITLE_TIME if night_title else WALK_TIME
+	event.emit("stage_start", {"night": state.night, "stage": state.stage})
+
+
+## These scenes always run at normal speed, even with x2 on.
+func is_cinematic() -> bool:
+	return phase in [Phase.INTRO, Phase.BOX, Phase.CHOICE, Phase.STELE] or (phase == Phase.WALK and night_title)
+
+
+## Time elapsed in the boss intro, box opening or Stele descent scene.
+func scene_time() -> float:
+	match phase:
+		Phase.INTRO:
+			return INTRO_TIME - timer
+		Phase.STELE:
+			return STELE_TIME - timer
+	return BOX_TIME - timer
+
+
+func boss() -> Unit:
+	for unit in enemies:
+		if unit.is_boss():
+			return unit
+	return null
+
+
+func _revive(unit: Unit, ratio: float) -> void:
+	unit.dead = false
+	unit.hp = unit.max_hp * ratio
+	unit.revive = 0.0
+	unit.buffs.clear()
+	unit.dots.clear()
+	unit.shield = 0.0
+	unit.saved = false
+	unit.ironed = false
+	_settle(unit)
+
+
+func step(dt: float) -> void:
+	if state.place_key() != _stage_key and phase != Phase.WIPED:
+		claim_box()
+		restart_stage()
+	if state.fighters() != _team:
+		_sync_team()
+	for index in state.settle_insights():
+		event.emit("learned", {"unit": _roster[index]})
+	for unit in _roster:
+		_tick_visual(unit, dt)
+		unit.hidden = maxf(0.0, unit.hidden - dt)
+		unit.charm = maxf(0.0, unit.charm - dt)
+		unit.cast_gap = maxf(0.0, unit.cast_gap - dt)
+		_tick_status(unit, dt)
+		if phase == Phase.WIPED:
+			continue
+		if unit.dead:
+			var help := _aura("aura_revive") if unit in heroes else 0.0
+			unit.revive -= dt * (1.0 + help / 100.0)
+			if unit.revive <= 0.0:
+				_revive(unit, 0.5 + help / 300.0)
+				unit.x = unit.home
+		elif not unit in heroes:
+			unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * 0.06 * dt)
+	for pet in pets:
+		_tick_visual(pet, dt)
+		_tick_status(pet, dt)
+	for unit in enemies:
+		_tick_visual(unit, dt)
+	match phase:
+		Phase.WALK:
+			_step_walk(dt)
+		Phase.FIGHT:
+			_step_fight(dt)
+		Phase.INTRO:
+			_step_intro(dt)
+		Phase.BOX:
+			_step_box(dt)
+		Phase.CHOICE:
+			_step_choice(dt)
+		Phase.STELE:
+			_step_stele(dt)
+		Phase.WIPED:
+			timer -= dt
+			if timer <= 0.0:
+				state.on_party_wiped()
+				restart_stage()
+
+
+func _tick_visual(unit: Unit, dt: float) -> void:
+	unit.age += dt
+	unit.flash = maxf(0.0, unit.flash - dt * 6.0)
+	unit.lunge = maxf(0.0, unit.lunge - dt * 5.0)
+
+
+func _tick_status(unit: Unit, dt: float) -> void:
+	unit.veil = maxf(0.0, unit.veil - dt)
+	if unit.relic == "bachhoa" and (unit.stun > 0.0 or unit.charm > 0.0) and not unit.dead and _raise_parasol(unit):
+		unit.stun = 0.0
+		unit.asleep = false
+		unit.charm = 0.0
+	for stat: String in unit.buffs.keys():
+		unit.buffs[stat][1] -= dt
+		if unit.buffs[stat][1] <= 0.0:
+			unit.buffs.erase(stat)
+	unit.taunted = maxf(0.0, unit.taunted - dt)
+	if unit.dream > 0.0:
+		unit.dream -= dt
+		if unit.dream <= 0.0:
+			_wake(unit)
+	unit.shield_left -= dt
+	if unit.shield_left <= 0.0:
+		unit.shield = 0.0
+	for dot in unit.dots:
+		dot.left -= dt
+		dot.tick -= dt
+		if dot.tick <= 0.0 and not unit.dead:
+			dot.tick += DOT_TICK
+			_hit(dot.source, unit, dot.dps * DOT_TICK, false, dot.id)
+	unit.dots = unit.dots.filter(func(dot: Dictionary) -> bool: return dot.left > 0.0)
+
+
+## Total of one aura stat over the team members still standing.
+func _aura(stat: String) -> float:
+	var total := 0.0
+	for ally in heroes:
+		if not ally.dead:
+			total += ally.mod(stat)
+	return total
+
+
+func _step_walk(dt: float) -> void:
+	scroll += WALK_SPEED * dt
+	for unit in friends():
+		unit.moving = true
+		unit.facing = 1.0
+		# Add the ground scroll speed, so whoever chased an enemy gets back in line before the next wave.
+		unit.x = move_toward(unit.x, unit.home, (unit.speed + WALK_SPEED) * dt)
+		if not unit.dead and state.trial_hero < 0:
+			unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * 0.06 * dt)
+	timer -= dt
+	if timer <= 0.0:
+		night_title = false
+		if state.trial_hero >= 0:
+			_arrive()
+			return
+		if wave == 1 and state.stele_due():
+			phase = Phase.STELE
+			timer = STELE_TIME
+			event.emit("stele", {})
+			return
+		_spawn_wave()
+		phase = Phase.FIGHT
+		if boss() != null:
+			phase = Phase.INTRO
+			timer = INTRO_TIME
+			event.emit("boss_intro", {"unit": boss()})
+
+
+func _step_intro(dt: float) -> void:
+	for unit in friends():
+		unit.moving = false
+	var big := boss()
+	var before := big.x
+	big.x = move_toward(big.x, WIDTH - (160.0 if big.is_giant() else 110.0), 85.0 * dt)
+	big.moving = big.x != before
+	timer -= dt
+	if timer <= 0.0:
+		phase = Phase.FIGHT
+
+
+## The whole team stops to watch the Stele fall through the sandstorm. Only after it fades do they walk on into
+## the first wave. Quitting the game partway replays it from the start next time.
+func _step_stele(dt: float) -> void:
+	for unit in friends():
+		unit.moving = false
+	timer -= dt
+	if timer <= 0.0:
+		state.raise_stele()
+		phase = Phase.WALK
+		timer = WALK_TIME
+
+
+func _step_box(dt: float) -> void:
+	var before := scene_time()
+	for unit in friends():
+		var from := unit.x
+		unit.x = move_toward(unit.x, unit.home, unit.speed * dt)
+		unit.moving = unit.x != from
+		unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * 0.1 * dt)
+	timer -= dt
+	if before < BOX_OPEN_AT and scene_time() >= BOX_OPEN_AT:
+		event.emit("box_open", {"items": box_items})
+	if timer <= 0.0:
+		claim_box()
+		_begin_stage()
+
+
+## Takes the box's items and clears the stage. Also called when the player quits while the box is opening.
+func claim_box() -> void:
+	if box_items.is_empty():
+		return
+	var items := box_items.duplicate()
+	box_items.clear()
+	for item: Dictionary in items:
+		if item.has("kind"):
+			state.gain_loot(item)
+		else:
+			state.gain_item(item)
+	if state.place_key() == _stage_key:
+		state.on_stage_cleared()
+	elif _stage_key >= 0:
+		state.best_depth = maxi(state.best_depth, _stage_key + 1)
+	else:
+		@warning_ignore("integer_division")
+		state._open_secret_scene((-1 - _stage_key) / 100, (-1 - _stage_key) / 10 % 10)
+
+
+func _spawn_wave() -> void:
+	for unit in heroes:
+		# Ignite Blood: enters every wave with blood already hot.
+		unit.blood = maxf(unit.blood, unit.mod("ember"))
+	var d := state.fight_depth()
+	var offset := 0.0
+	# Armored beasts and fire bulls go to the front of the line so they can roll and charge ahead of the pack.
+	var entries := state.wave_enemies(wave)
+	var order: Array[Dictionary] = []
+	for lead: bool in [true, false]:
+		for entry in entries:
+			if (Data.ENEMIES[entry.kind].has("roll") or Data.ENEMIES[entry.kind].has("charge")) == lead:
+				order.append(entry)
+	for entry in order:
+		var unit := _enemy(entry, d)
+		unit.x = WIDTH + 30.0 + offset
+		offset += state.rng.randf_range(34.0, 60.0)
+		enemies.append(unit)
+	_feel_awe()
+
+
+## A new enemy from {kind, rank, title}, with stats taken at difficulty d.
+func _enemy(entry: Dictionary, d: int) -> Unit:
+	var info: Dictionary = Data.ENEMIES[entry.kind]
+	var unit := Unit.new()
+	unit.kind = entry.kind
+	unit.info = info
+	unit.rank = entry.rank
+	unit.buried = info.has("burrow")
+	unit.rolling = info.has("roll")
+	unit.charging = info.has("charge")
+	unit.aid = _first_aid(info)
+	unit.title = entry.get("title", "")
+	unit.tint = _enemy_tint()
+	var tough := 3.2 if unit.rank == 1 else 1.0
+	unit.max_hp = Data.enemy_hp(d) * float(info.hp) * tough
+	# Bark is equally thick on a normal enemy and on a pack leader.
+	unit.bark = Data.enemy_hp(d) * float(info.hp) * float(info.get("bark", 0.0)) / 100.0
+	unit.hp = unit.max_hp
+	unit.atk = Data.enemy_atk(d) * float(info.atk) * (1.35 if unit.rank == 1 else 1.0)
+	unit.interval = info.interval
+	unit.reach = float(info.range) + state.rng.randf_range(0.0, 0.0 if unit.is_boss() else Data.ENEMY_REACH_SPREAD)
+	unit.speed = float(info.speed) * Data.ENEMY_PACE * state.rng.randf_range(0.9, 1.1)
+	unit.size = float(info.scale) * (1.35 if unit.rank == 1 else 1.0)
+	unit.fly = info.fly
+	unit.backline = info.backline
+	unit.cooldown = state.rng.randf_range(0.2, 0.8)
+	if unit.is_boss():
+		if not info.has("skill") and not info.has("giant"):
+			# Founding master's remnant soul: its moves are set by _spawn_master.
+			pass
+		elif state.secret < 0:
+			unit.skills = Data.boss_skills(state.night)
+		else:
+			unit.skills.assign([info.skill])
+		unit.skill_left = 4.0 if unit.is_giant() else 6.0
+	unit.age = state.rng.randf() * 5.0
+	unit.facing = -1.0
+	return unit
+
+
+## Enemies in a secret realm are tinted with the color of that place.
+func _enemy_tint() -> Color:
+	if state.trial_hero >= 0:
+		return Color.WHITE.lerp(Color(Legacy.info(_trial().id).color).lightened(0.3), 0.7)
+	return Color.WHITE if state.secret < 0 else Color.WHITE.lerp(Color(Alchemy.SECRETS[state.secret].tint), 0.75)
+
+
+## The hero currently taking hits for the team through Blood Pact, or null.
+func _bearer() -> Unit:
+	for unit in heroes:
+		if unit.mod("share") > 0.0 and not unit.dead and unit.last <= 0.0:
+			return unit
+	return null
+
+
+## A hero's current Blood Fury, for the hero card to draw.
+func blood_of(index: int) -> float:
+	return _roster[index].blood
+
+
+## No enemies left, or personally killed one while fighting past death: stand up with part of the health.
+func _stand_up(unit: Unit) -> void:
+	unit.last = 0.0
+	unit.hp = unit.max_hp * 0.25
+	event.emit("standup", {"unit": unit})
+
+
+func _gain_blood(unit: Unit, amount: float) -> void:
+	if unit.kind == "quyen":
+		unit.blood = minf(100.0, unit.blood + amount)
+		unit.calm = 0.0
+
+
+func _step_blood(unit: Unit, dt: float) -> void:
+	unit.calm += dt
+	if unit.calm > Data.BLOOD_REST:
+		unit.blood = maxf(0.0, unit.blood - Data.BLOOD_FADE * dt)
+	if unit.body > 0.0:
+		unit.body -= dt
+		unit.blood = 100.0 if unit.body > 0.0 else 0.0
+	if unit.mod("iron") > 0.0 and not unit.ironed and unit.last <= 0.0 and unit.hp < unit.max_hp * Data.IRON_BELOW:
+		# Vajra Body triggers by itself in danger.
+		unit.ironed = true
+		unit.add_buff("guard", unit.mod("plate"), unit.mod("iron"))
+		unit.add_buff("steady", 1.0, unit.mod("iron"))
+		unit.blood = 0.0
+		_burst_skill(unit, "quyen_kim")
+	if unit.mod("flurry") > 0.0 and unit.blood >= 100.0 and unit.body <= 0.0 and unit.stun <= 0.0:
+		_flurry(unit)
+	if unit.buff("steady") > 0.0:
+		unit.stun = 0.0
+		unit.asleep = false
+		unit.charm = 0.0
+	if unit.last > 0.0:
+		unit.last -= dt
+		if unit.last <= 0.0:
+			unit.last = 0.0
+			_kill(unit)
+	elif unit.mod("regrow") > 0.0 and unit.hp < unit.max_hp * 0.5:
+		_restore(unit, unit.max_hp * unit.mod("regrow") / 100.0 * dt * _heal_rate(unit))
+
+
+## A body cultivator move that has just triggered by itself.
+func _burst_skill(unit: Unit, id: String) -> void:
+	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
+	_slake(unit)
+
+
+## Hundred Fists: when Blood Fury is full it bursts into ten punches, burning all of it.
+func _flurry(unit: Unit) -> void:
+	var near := _within(unit, enemies, 110.0)
+	if near.is_empty():
+		return
+	var target := _nearest(unit, near)
+	unit.strike = absf(target.x - unit.x)
+	var fire := 1.0 + Data.BLOOD_POWER / 100.0
+	for i in Data.FLURRY_COUNT:
+		_shoot(unit, target, unit.mod("flurry") / 100.0 * fire, "fist", 0.1, 0.0).t = -i * 0.9
+	unit.blood = 0.0
+	_burst_skill(unit, "quyen_liet")
+
+
+## Mountain Crusher: every fifth basic attack.
+func _crush(unit: Unit, target: Unit) -> void:
+	event.emit("impact", {"unit": target, "from": unit, "big": false})
+	_burst_skill(unit, "quyen")
+	_hit(unit, target, unit.atk * unit.mod("heavy") / 100.0 * (1.0 + 0.6 * unit.blood / 100.0) * _spread(), _roll_crit(unit))
+	if not target.is_boss() and not target.dead:
+		target.x = minf(target.x + Data.FIST_PUSH, WIDTH - 20.0)
+
+
+## Thirst for Battle: each skill cast restores part of the missing health.
+func _slake(unit: Unit) -> void:
+	if unit.mod("thirst") > 0.0 and unit.last <= 0.0:
+		_restore(unit, (unit.max_hp - unit.hp) * unit.mod("thirst") / 100.0 * _heal_rate(unit))
+
+
+func _step_fight(dt: float) -> void:
+	for unit in heroes:
+		if unit.kind == "quyen" and not unit.dead:
+			_step_blood(unit, dt)
+	var regen := _aura("aura_regen") / 100.0
+	if regen > 0.0:
+		for unit in _alive(heroes):
+			_restore(unit, unit.max_hp * regen * dt * _heal_rate(unit))
+	for unit: Unit in enemies.duplicate():
+		_tick_status(unit, dt)
+		unit.hidden = maxf(0.0, unit.hidden - dt)
+	_lure()
+	for unit in heroes:
+		if not unit.dead:
+			_act(unit, enemies, 1.0, dt)
+			_take_root(unit, dt)
+	for pet in pets:
+		if not pet.dead:
+			_act(pet, enemies, 1.0, dt)
+	var targets := friends()
+	for unit: Unit in enemies.duplicate():
+		if not unit.dead:
+			_act(unit, targets, -1.0, dt)
+	_step_shots(dt)
+	_step_zones(dt)
+	_step_ults(dt)
+	_step_duel(dt)
+	_step_storm(dt)
+	flood = maxf(0.0, flood - dt)
+	mirror = maxf(0.0, mirror - dt)
+	pets = pets.filter(func(u: Unit) -> bool: return not u.dead)
+	enemies = enemies.filter(func(u: Unit) -> bool: return not u.dead)
+	if _alive(heroes).is_empty():
+		_wiped()
+	elif enemies.is_empty():
+		_wave_cleared()
+
+
+func _wiped() -> void:
+	phase = Phase.WIPED
+	timer = 2.2
+	shots.clear()
+	zones.clear()
+	_end_ults()
+	event.emit("wipe", {"night": state.night, "secret": state.secret, "scene": state.secret_scene, "trial": state.trial_hero})
+
+
+func _wave_cleared() -> void:
+	storm = 0.0
+	flood = 0.0
+	shots.clear()
+	zones.clear()
+	phoenix = {}
+	shades = {}
+	for unit in friends():
+		unit.saved = false
+		unit.ironed = false
+		_settle(unit)
+	if state.trial_hero >= 0:
+		_trial_cleared()
+		return
+	phase = Phase.WALK
+	timer = WALK_TIME
+	if wave < Data.WAVES_PER_STAGE:
+		wave += 1
+		return
+	event.emit("clear", {"night": state.night, "stage": state.stage})
+	for unit in heroes:
+		if unit.dead:
+			_revive(unit, 0.6)
+			unit.x = unit.home
+	if state.is_boss_stage():
+		phase = Phase.BOX
+		timer = BOX_TIME
+		box_items = state.roll_box(state.night) if state.secret < 0 else state.roll_secret_box(state.secret, state.secret_scene)
+		box_items.append_array(state.relic_loot())
+		return
+	state.on_stage_cleared()
+	_begin_stage()
+
+
+func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
+	unit.moving = false
+	var slow := minf(unit.buff("slow"), 80.0) / 100.0
+	var speed := (Data.ROLL_SPEED if unit.rolling else Data.CHARGE_SPEED if unit.charging else unit.speed) * (1.0 - slow)
+	unit.cooldown -= dt * (1.0 + (unit.buff("haste") + unit.mod("zeal") * unit.blood / 100.0) / 100.0) * (1.0 - slow)
+	if unit.stun > 0.0:
+		unit.stun -= dt
+		return
+	unit.asleep = false
+	if not unit.is_ally():
+		unit.body = maxf(0.0, unit.body - dt)
+	if unit.charm > 0.0:
+		_bewitched(unit, dt)
+		return
+	if unit.awe > 0:
+		unit.awe_time += dt
+		unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * Data.AWE_REGEN / 100.0 * dt)
+	if unit.info.has("ripen"):
+		_ripen(unit, dt)
+		return
+	if unit.info.has("hatch"):
+		_smolder(unit, dt)
+		return
+	if unit.breath > 0.0:
+		_breathe(unit, foes, dt)
+		return
+	if not shades.is_empty() and shades.source == unit:
+		# Currently split into shadows, not merged back yet.
+		return
+	if unit.windup > 0.0:
+		unit.windup -= dt
+		if unit.windup <= 0.0:
+			_cleave(unit)
+		return
+	if unit.channel > 0.0:
+		# Stands still while charging Heaven Severing Slash.
+		unit.channel -= dt
+		if unit.channel <= 0.0:
+			_sever(unit)
+		return
+	if unit.fuse > 0.0:
+		# Stands still while swelling before exploding.
+		_swell(unit, foes, dt)
+		return
+	if unit.buried:
+		_tunnel(unit, foes, dt)
+		return
+	if unit.info.has("curl") and unit.buff("guard") > 0.0 and not unit.rolling:
+		# While curled up it lies still and takes hits.
+		return
+	if unit.info.has("mend"):
+		_mend(unit, dt)
+	if unit.info.has("bubble"):
+		_bubble(unit, dt)
+	if unit.info.has("seed"):
+		_bless(unit, dt)
+	if unit.info.has("grow"):
+		_sprout(unit, dt)
+	if unit.info.has("drum"):
+		_beat_drum(unit, dt)
+	var target := _pick_target(unit, foes)
+	if target == null:
+		return
+	var distance := absf(target.x - unit.x)
+	var limit := _advance_limit(unit, target)
+	if unit.info.has("hook"):
+		_hook(unit, foes, distance, dt)
+	if unit.info.has("taunt"):
+		_provoke(unit, foes, distance, dt)
+	if unit.chasing and distance > unit.reach:
+		var shooter := _nearest_shooter(unit, foes)
+		if shooter != null:
+			target = shooter
+			distance = absf(target.x - unit.x)
+			limit = WIDTH
+	if distance > 6.0:
+		unit.facing = signf(target.x - unit.x)
+	# Enemies still off screen are not shot at yet.
+	var visible_target := target.x < WIDTH - 12.0
+	var before := unit.x
+	if unit.is_hero() and unit.x < unit.home:
+		# A newly swapped-in hero runs out to its place first.
+		unit.x = move_toward(unit.x, unit.home, speed * 2.0 * dt)
+		unit.moving = true
+	elif unit.returning and unit.hidden <= 0.0:
+		unit.x = move_toward(unit.x, minf(unit.x, limit), speed * dt)
+		unit.moving = unit.x != before
+		unit.returning = unit.moving
+	elif distance > (unit.stand if unit.stand > 0.0 else unit.reach) or not visible_target:
+		var goal := target.x - direction * (unit.stand if unit.stand > 0.0 else unit.reach) * 0.92
+		if unit.is_ally():
+			goal = clampf(goal, minf(unit.home, limit), limit)
+		unit.x = move_toward(unit.x, goal, speed * dt)
+		unit.moving = absf(unit.x - before) > 0.01
+	if unit.rolling:
+		# Unrolls only after rolling right up to the target; while rolling it does not attack or use skills.
+		if visible_target and absf(target.x - unit.x) <= unit.reach:
+			unit.rolling = false
+			unit.cooldown = maxf(unit.cooldown, 0.4)
+			event.emit("unroll", {"unit": unit})
+		return
+	if unit.charging:
+		# Charges up to the target and rams very hard once, then attacks as usual.
+		if visible_target and absf(target.x - unit.x) <= unit.reach:
+			_ram(unit, target)
+		return
+	if unit.is_boss() and visible_target:
+		_tend_brood(unit, dt)
+		if unit.info.has("rage") and not unit.raged and unit.hp <= unit.max_hp * 0.5:
+			unit.raged = true
+			_rage(unit)
+			return
+		unit.skill_left = maxf(0.0, unit.skill_left - dt)
+		if unit.skill_left <= 0.0:
+			_cast(unit, foes)
+			return
+	elif unit.is_hero() and visible_target:
+		for slot in unit.waits.size():
+			unit.waits[slot] = maxf(0.0, unit.waits[slot] - dt)
+		if unit.cast_gap <= 0.0 and _ult_wanted(unit, foes):
+			_unleash(unit)
+			return
+		# Recharged but the conditions are not met (nobody in range...): hold it and use it once it can be used.
+		for slot in unit.waits.size():
+			if unit.waits[slot] <= 0.0 and unit.cast_gap <= 0.0 and _can_cast(unit, unit.loadout[slot], foes):
+				_cast(unit, foes, slot)
+				return
+	if distance <= unit.reach and visible_target and unit.cooldown <= 0.0:
+		unit.cooldown = unit.interval
+		unit.lunge = 1.0
+		unit.strike = distance
+		_attack(unit, target)
+		if unit.is_hero():
+			_gain_chi(unit, CHI_MAX * float(Data.HEROES[unit.hero].interval) / CHI_TIME)
+			if not domain.is_empty() and domain.source.is_ally():
+				_domain_sword(target)
+
+
+# --- Treasures ----------------------------------------------------------------
+
+## The standing team member carrying this treasure, or null.
+func _carrier(id: String) -> Unit:
+	for unit in heroes:
+		if unit.relic == id and not unit.dead:
+			return unit
+	return null
+
+
+## Changing treasures, like changing Ultimates, does not apply mid-battle: it waits for the start of the next
+## scene, or re-entering the scene from stage 1. Opening the game mid-scene takes whatever is carried right away.
+func _sync_relics() -> void:
+	_spent_relics.clear()
+	mirror = 0.0
+	for unit in _roster:
+		# The Grounds of Inheritance test the one who enters, so treasures stay dormant.
+		unit.relic = state.heroes[unit.hero].relic if state.trial_hero < 0 else ""
+		unit.veil = 0.0
+		unit.rooted = 0.0
+
+
+## A hero's treasure that is currently in effect; may differ from the one the player just picked for the next scene.
+func relic_of(who: int) -> String:
+	return _roster[who].relic
+
+
+func _show_relic(unit: Unit) -> void:
+	event.emit("relic", {"unit": unit, "index": Relics.find(unit.relic)})
+
+
+## Scorpion Tail Hairpin: a critical hit adds a stack of poison, stacking together with Ye Ying's poison. If the
+## stacks are full and every one is stronger, only extend the one about to expire instead of replacing it with a weaker one.
+func _sting(source: Unit, target: Unit) -> void:
+	var power := Relics.value("hatvi", "poison")
+	var time := Relics.value("hatvi", "time")
+	var layers := target.dots.filter(func(dot: Dictionary) -> bool: return dot.id == "poison")
+	if lotus.is_empty() and layers.size() >= POISON_STACKS:
+		layers.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.left < b.left)
+		if layers[0].dps > source.atk * power / 100.0:
+			layers[0].left = maxf(layers[0].left, time)
+			return
+	_add_dot(source, target, "poison", power, time, POISON_STACKS if lotus.is_empty() else 99)
+
+
+## The state of this hero's treasure, so the UI knows which slot can be pressed.
+func relic_use(who: int) -> RelicUse:
+	var unit := _roster[who]
+	if unit.relic == "" or not unit in heroes:
+		return RelicUse.NONE
+	if not Relics.is_active(Relics.find(unit.relic)):
+		return RelicUse.PASSIVE
+	if unit.relic in _spent_relics:
+		return RelicUse.SPENT
+	if unit.dead:
+		return RelicUse.DOWN
+	return RelicUse.READY if phase == Phase.FIGHT and not _on_screen(enemies).is_empty() else RelicUse.WAIT
+
+
+## The player activates a hero's treasure. Each item once per scene. Returns false if it cannot be used yet.
+func use_relic(who: int) -> bool:
+	if relic_use(who) != RelicUse.READY:
+		return false
+	var unit := _roster[who]
+	_spent_relics.append(unit.relic)
+	event.emit("invoke", {"unit": unit, "index": Relics.find(unit.relic)})
+	match unit.relic:
+		"salau":
+			# Flip the hourglass: all skills of the whole team finish recharging.
+			for ally in _alive(heroes):
+				ally.waits.fill(0.0)
+		"tramsa":
+			# Ring the bell: the whole pack is stunned; bosses for less time, but their next move is slowed a lot.
+			for foe in _on_screen(enemies):
+				_stun(foe, Relics.value("tramsa", "stun"))
+				if foe.is_boss():
+					foe.skill_left += Relics.value("tramsa", "delay")
+		"quykhu":
+			for ally in _alive(friends()):
+				_give_shield(unit, ally, Relics.value("quykhu", "shield"), Relics.value("quykhu", "time"))
+		"nghichlan":
+			mirror = Relics.value("nghichlan", "time")
+	return true
+
+
+## Hundred Flower Parasol: blocks one crowd control, then has to wait. Returns false if not recharged yet.
+func _raise_parasol(unit: Unit) -> bool:
+	if unit.veil > 0.0:
+		return false
+	unit.veil = Relics.value("bachhoa", "every")
+	_show_relic(unit)
+	return true
+
+
+## Moon Angler's Lantern: a ranged enemy that has just stopped to shoot is pulled in front of the team.
+func _lure() -> void:
+	var keeper := _carrier("caunguyet")
+	if keeper == null:
+		return
+	var lead: float = _alive(heroes).map(func(ally: Unit) -> float: return ally.x).max()
+	for foe in _on_screen(enemies):
+		if foe.lured or foe.is_boss() or foe.buried or foe.reach < LURE_REACH or foe.x - lead > foe.reach or foe.x - lead <= LURE_GAP:
+			continue
+		foe.lured = true
+		var from := foe.x
+		foe.x = lead + LURE_GAP
+		_stun(foe, Relics.value("caunguyet", "stun"))
+		event.emit("lure", {"unit": foe, "from": from})
+
+
+## Heart of the Green Wood: the longer the hero stands still the faster it heals; any movement restarts the count.
+func _take_root(unit: Unit, dt: float) -> void:
+	if unit.relic != "thanhmoc" or unit.moving:
+		unit.rooted = 0.0
+		return
+	unit.rooted += dt
+	var pace := minf(unit.rooted * Relics.value("thanhmoc", "gain"), Relics.value("thanhmoc", "cap"))
+	_restore(unit, unit.max_hp * pace / 100.0 * dt * _heal_rate(unit))
+
+
+## The farthest position a hero may advance to.
+func _advance_limit(unit: Unit, target: Unit) -> float:
+	if unit.chasing:
+		# No shooter left in range: stay and wait rather than fall back and run up again.
+		return maxf(unit.front, unit.x)
+	# The whole line may advance along with whoever is chasing an enemy, to stay within reach of enemies.
+	var lead := 0.0
+	for ally in heroes:
+		if ally.chasing and not ally.dead:
+			lead = maxf(lead, ally.x - ally.front)
+	# If an enemy is attacking a spirit pet or Ye Ying up ahead, advance just enough to help.
+	for ally in friends():
+		if ally != unit and not ally.dead and absf(target.x - ally.x) <= target.reach:
+			lead = maxf(lead, minf(ally.x - Data.HEROES[0].front, target.x - unit.reach * 0.92 - unit.front))
+	return unit.front + lead
+
+
+## The nearest ranged enemy that can reach someone in the team, or null.
+func _nearest_shooter(unit: Unit, foes: Array[Unit]) -> Unit:
+	var best: Unit = null
+	for foe in _on_screen(foes):
+		var distance := absf(foe.x - unit.x)
+		if foe.reach > unit.reach and _can_shoot(foe) and (best == null or distance < absf(best.x - unit.x)):
+			best = foe
+	return best
+
+
+func _can_shoot(foe: Unit) -> bool:
+	return friends().any(func(ally: Unit) -> bool: return not ally.dead and absf(foe.x - ally.x) <= foe.reach)
+
+
+func _within(unit: Unit, foes: Array[Unit], distance: float) -> Array[Unit]:
+	return _on_screen(foes).filter(func(foe: Unit) -> bool: return absf(foe.x - unit.x) <= distance)
+
+
+func _can_cast(unit: Unit, id: String, foes: Array[Unit]) -> bool:
+	if id == "":
+		return false
+	var node := Skills.node(id)
+	var near := _within(unit, foes, node.range)
+	if near.is_empty():
+		return false
+	match str(node.get("need", "")):
+		"hurt":
+			return _alive(friends()).any(func(ally: Unit) -> bool: return ally.hp < ally.max_hp * 0.85)
+		"poisoned":
+			return near.any(func(foe: Unit) -> bool: return foe.dotted("poison"))
+	return true
+
+
+func _pick_target(unit: Unit, foes: Array[Unit]) -> Unit:
+	if unit.taunted > 0.0 and not unit.taunter.dead and unit.taunter in foes:
+		return unit.taunter
+	var seen := foes.filter(func(foe: Unit) -> bool: return not foe.dead and not foe.buried and foe.hidden <= 0.0)
+	if seen.is_empty():
+		seen = foes.filter(func(foe: Unit) -> bool: return not foe.dead and not foe.buried)
+	if unit.info.has("mirror"):
+		# The founding master only wants to test the disciple, and does not hit spirit pets standing in front.
+		seen = seen.filter(func(foe: Unit) -> bool: return foe.is_hero())
+	var best: Unit = null
+	var best_score := INF
+	for foe: Unit in seen:
+		var score := absf(foe.x - unit.x)
+		if unit.backline:
+			score = foe.hp
+		if score < best_score:
+			best_score = score
+			best = foe
+	return best
+
+
+func _attack(unit: Unit, target: Unit) -> void:
+	match unit.kind:
+		"kiem":
+			_shoot(unit, target, 1.0, "sword", 0.24, 0.0).basic = true
+			_double_shot(unit, target, "sword", 0.24)
+		"phap":
+			_shoot(unit, target, 1.0, "spell", 0.42, 46.0).basic = true
+		"trieu":
+			_shoot(unit, target, 1.0, "spirit", 0.36, 0.0).basic = true
+			_double_shot(unit, target, "spirit", 0.36)
+		"ran":
+			_shoot(unit, target, 1.0, "venom", 0.6, 0.0)
+		"matu":
+			_shoot(unit, target, 1.0, "hex", 0.6, 0.0)
+		_ when unit.is_boss():
+			var style: String = Data.ENEMIES[unit.kind].shot
+			var shot := _shoot(unit, target, 1.0, style, 0.18 if style == "claw" else 0.4, 0.0)
+			shot.venom = float(unit.info.get("venom", 0.0))
+			_arm(shot, unit)
+		_ when unit.info.has("bolt"):
+			_arm(_shoot(unit, target, 1.0, str(unit.info.bolt), 0.6, 0.0), unit)
+			if unit.info.has("camo"):
+				# After shooting it slips into the foliage.
+				unit.hidden = float(unit.info.camo)
+				event.emit("camo", {"unit": unit})
+		_:
+			var damage := unit.atk * _spread()
+			if unit.info.has("finish") and target.hp < target.max_hp * 0.4:
+				damage *= 1.0 + float(unit.info.finish) / 100.0
+			_hit(unit, target, damage, _roll_crit(unit))
+			if not unit.fused.is_empty():
+				# The giant beast's pounce hits the whole group.
+				for foe in _around(target, 80.0):
+					_hit(unit, foe, damage * 0.5, _roll_crit(unit))
+			if unit.info.has("venom") and not target.dead:
+				_add_dot(unit, target, "poison", float(unit.info.venom), Data.VENOM_TIME, Data.VENOM_STACKS)
+			_daze(target, float(unit.info.get("numb", 0.0)), float(unit.info.get("ink", 0.0)))
+			_sap(target, float(unit.info.get("sap", 0.0)))
+			_ignite(unit, target, float(unit.info.get("scorch", 0.0)), Data.SCORCH_TIME)
+			if unit.info.has("burrow"):
+				unit.bites += 1
+				if unit.bites >= int(unit.info.burrow):
+					unit.buried = true
+					unit.dive = Data.BURROW_TIME
+					event.emit("burrow", {"unit": unit})
+			if unit.kind == "quyen":
+				_punch(unit, target)
+			if unit.is_hero():
+				_on_basic(unit, target, damage)
+
+
+## An enemy's ranged attack carries its own special function.
+func _arm(shot: Shot, unit: Unit) -> void:
+	shot.numb = float(unit.info.get("numb", 0.0))
+	shot.ink = float(unit.info.get("ink", 0.0))
+	shot.sap = float(unit.info.get("sap", 0.0))
+	shot.scorch = float(unit.info.get("scorch", 0.0))
+	if unit.info.has("splash"):
+		shot.splash = Data.SPLASH_RADIUS
+
+
+## Set on fire: burns for a while and heals less. Fire does not stack; only the hotter and longer one is kept.
+func _ignite(source: Unit, target: Unit, power: float, time: float) -> void:
+	if power <= 0.0 or target.dead or not target.is_ally():
+		return
+	var heat := source.atk * power / 100.0
+	for dot in target.dots:
+		if dot.id == "burn":
+			if heat >= float(dot.dps):
+				dot.source = source
+				dot.dps = heat
+			dot.left = maxf(dot.left, time)
+			return
+	_add_dot(source, target, "burn", power, time, 1)
+
+
+## Flower fairies drain spirit qi: the skills of the hero hit recharge a while later.
+func _sap(target: Unit, seconds: float) -> void:
+	if seconds <= 0.0 or target.dead or not target.is_hero():
+		return
+	for slot in target.waits.size():
+		if target.loadout[slot] != "":
+			target.waits[slot] = minf(target.waits[slot] + seconds, skill_cd(target, slot))
+
+
+## Jellyfish numb the hands, squid blur the eyes: the hero hit attacks slower or weaker for a while.
+func _daze(target: Unit, numb: float, ink: float) -> void:
+	if target.dead:
+		return
+	if numb > 0.0:
+		target.add_buff("slow", numb, Data.NUMB_TIME)
+	if ink > 0.0:
+		target.add_buff("weak", ink, Data.INK_TIME)
+
+
+func _roll_crit(unit: Unit) -> bool:
+	return state.rng.randf() < unit.crit + unit.buff("crit") / 100.0
+
+
+## Split Light, Paired Butterflies: now and then fire one more shot at another enemy.
+func _double_shot(unit: Unit, target: Unit, style: String, duration: float) -> void:
+	var chance := unit.mod("multi")
+	if chance <= 0.0 or state.rng.randf() * 100.0 >= chance:
+		return
+	var others := _within(unit, enemies, unit.reach + 40.0).filter(func(foe: Unit) -> bool: return foe != target)
+	_shoot(unit, others[state.rng.randi() % others.size()] if not others.is_empty() else target, 1.0, style, duration * 1.4, 0.0)
+
+
+## Passive effects that come with a basic attack that just hit.
+func _on_basic(unit: Unit, target: Unit, damage: float) -> void:
+	for slot in unit.waits.size():
+		unit.waits[slot] = maxf(0.0, unit.waits[slot] - unit.mod("flow"))
+	if unit.mod("cleave") > 0.0:
+		for foe in _around(target, 62.0):
+			_hit(unit, foe, damage * unit.mod("cleave") / 100.0, false)
+	if target.dead:
+		return
+	if unit.mod("sunder") > 0.0:
+		target.add_buff("vuln", unit.mod("sunder"), 4.0)
+	if unit.mod("daze") > 0.0:
+		target.add_buff("slow", unit.mod("daze"), 2.0)
+	if unit.mod("burn") > 0.0:
+		_add_dot(unit, target, "burn", unit.mod("burn"), 3.0, 1)
+	_poison(unit, target)
+
+
+## A body cultivator's punch lands: gain Blood Fury, the third hit is stronger, and while a giant it spreads to the whole group.
+func _punch(unit: Unit, target: Unit) -> void:
+	_gain_blood(unit, Data.BLOOD_HIT)
+	unit.combo += 1
+	if unit.combo >= Data.HEAVY_EVERY and unit.mod("heavy") > 0.0:
+		# If the basic attack just killed the target, punch the nearest one; with nobody in range, save the punch for the next hit.
+		var near := _within(unit, enemies, 110.0)
+		if not target.dead or not near.is_empty():
+			unit.combo = 0
+			_crush(unit, target if not target.dead else _nearest(unit, near))
+	if unit.body > 0.0:
+		var power := Legacy.value("quyen_the", "dmg", unit.ult_rank) / 100.0 * (1.0 + unit.mod("skill_dmg") / 100.0)
+		var near := _around(target, 90.0)
+		if not target.dead:
+			near.append(target)
+		for foe in near:
+			_hit(unit, foe, unit.atk * power * _spread(), _roll_crit(unit))
+
+
+func _poison(unit: Unit, target: Unit) -> void:
+	if unit.mod("poison") > 0.0 and not target.dead:
+		_add_dot(unit, target, "poison", unit.mod("poison"), 4.0, POISON_STACKS if lotus.is_empty() else 99)
+
+
+## power: percent of attack per second. At the stack limit, replaces the stack about to expire.
+func _add_dot(source: Unit, target: Unit, id: String, power: float, time: float, stacks: int) -> void:
+	var oldest := {}
+	var count := 0
+	for dot in target.dots:
+		if dot.id == id:
+			count += 1
+			if oldest.is_empty() or dot.left < oldest.left:
+				oldest = dot
+	if count < stacks:
+		oldest = {"id": id, "tick": DOT_TICK}
+		target.dots.append(oldest)
+	oldest.source = source
+	oldest.dps = source.atk * power / 100.0
+	oldest.left = time
+
+
+## Living enemies around one enemy, not counting itself.
+func _around(center: Unit, distance: float) -> Array[Unit]:
+	return _alive(enemies).filter(func(foe: Unit) -> bool: return foe != center and absf(foe.x - center.x) <= distance)
+
+
+func _cast(unit: Unit, foes: Array[Unit], slot := 0) -> void:
+	unit.lunge = 1.0
+	if unit.is_boss():
+		_cast_boss(unit, foes)
+		return
+	var id := unit.loadout[slot]
+	unit.waits[slot] = skill_cd(unit, slot)
+	unit.cast_gap = CAST_GAP
+	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
+	_cast_hero(unit, id, _within(unit, foes, Skills.node(id).range))
+	_slake(unit)
+
+
+## near: enemies within skill range, always at least one.
+func _cast_hero(unit: Unit, id: String, near: Array[Unit]) -> void:
+	var v := {}
+	for key: String in Skills.node(id).v:
+		v[key] = Skills.value(id, key, unit.ranks[id])
+	var boost := 1.0 + unit.mod("skill_dmg") / 100.0
+	var power: float = v.get("dmg", 0.0) / 100.0 * boost
+	if id in ["trieu_hong", "trieu_giang"] and _alive(pets).is_empty():
+		_call_pet(unit, 0.0)
+	match id:
+		"thuan":
+			for foe in near:
+				_stun(foe, v.stun)
+				_hit(unit, foe, unit.atk * power * _spread(), false)
+		"thuan_vung":
+			_give_shield(unit, unit, v.shield, v.time + 1.0)
+			for foe in near:
+				foe.taunter = unit
+				foe.taunted = v.time
+		"thuan_ho":
+			for ally in _alive(friends()):
+				_give_shield(unit, ally, v.shield, 6.0)
+		"thuan_khai":
+			var target := _nearest(unit, near)
+			unit.strike = absf(target.x - unit.x)
+			for foe in _around(target, 62.0):
+				_hit(unit, foe, unit.atk * power * 0.5 * _spread(), false)
+			_hit(unit, target, unit.atk * power * _spread(), _roll_crit(unit))
+		"thuan_cuong":
+			unit.add_buff("haste", v.haste, 6.0)
+			unit.add_buff("leech", v.leech, 6.0)
+		"kiem":
+			for i in int(v.count):
+				_rain(unit, near[state.rng.randi() % near.size()], i, power, int(v.count))
+		"kiem_tran":
+			_add_zone(unit, "sword", _crowd(near, 85.0), 85.0, 5.0, power, v.slow)
+		"kiem_ha":
+			event.emit("river", {"unit": unit})
+			for foe in near:
+				_hit(unit, foe, unit.atk * power * _spread(), _roll_crit(unit))
+		"kiem_nhat":
+			var target := near[0]
+			for foe in near:
+				if foe.hp > target.hp:
+					target = foe
+			var shot := _shoot(unit, target, power, "sword", 0.3, 0.0)
+			shot.crit = true
+			shot.big = true
+		"kiem_tam":
+			unit.add_buff("crit", v.crit, 6.0)
+			unit.add_buff("atk", v.atk, 6.0)
+		"phap":
+			for ally in _alive(friends()):
+				_heal(ally, unit.atk * v.heal / 100.0 + ally.max_hp * v.life / 100.0, unit)
+			for foe in near:
+				_hit(unit, foe, unit.atk * power * _spread(), _roll_crit(unit))
+		"phap_lien":
+			var ally := _weakest(friends())
+			ally.stun = 0.0
+			_give_shield(unit, ally, v.shield, 6.0)
+		"phap_vu":
+			_add_zone(unit, "heal", unit.x, 0.0, 6.0, 0.0, 0.0).heal = v.heal
+		"phap_loi":
+			near.sort_custom(func(a: Unit, b: Unit) -> bool: return a.hp > b.hp)
+			for i in mini(int(v.count), near.size()):
+				event.emit("bolt", {"unit": near[i]})
+				_stun(near[i], 0.6)
+				_hit(unit, near[i], unit.atk * power * _spread(), _roll_crit(unit))
+		"phap_hai":
+			_add_zone(unit, "fire", _crowd(near, 90.0), 90.0, 6.0, power, 0.0)
+		"anh":
+			_blink(unit, near, power)
+		"anh_lien":
+			var target := _nearest(unit, near)
+			unit.strike = absf(target.x - unit.x)
+			for i in 5:
+				_shoot(unit, target, power, "cut", 0.14, 0.0).t = -float(i)
+		"anh_vu_dieu":
+			near.sort_custom(func(a: Unit, b: Unit) -> bool: return a.x < b.x)
+			for foe in near:
+				_leap(unit, foe, 1.4)
+				_hit(unit, foe, unit.atk * power * _spread(), _roll_crit(unit))
+		"anh_vu":
+			_add_zone(unit, "poison", _crowd(near, 85.0), 85.0, 6.0, power, v.slow)
+		"anh_boc":
+			for foe in near:
+				var rest := 0.0
+				for dot in foe.dots:
+					if dot.id == "poison":
+						rest += dot.dps * dot.left
+				if rest > 0.0:
+					foe.dots = foe.dots.filter(func(dot: Dictionary) -> bool: return dot.id != "poison")
+					event.emit("burst", {"unit": foe})
+					_hit(unit, foe, unit.atk * power * _spread() + rest * v.burst / 100.0 * boost, _roll_crit(unit))
+		"trieu":
+			_call_pet(unit, v.heal)
+		"trieu_hong":
+			for pet in _alive(pets):
+				pet.add_buff("haste", v.haste, 6.0)
+				_heal(pet, pet.max_hp * v.heal / 100.0, unit)
+		"trieu_giang":
+			for pet in _alive(pets):
+				var target := _nearest(pet, near)
+				if target == null:
+					break
+				pet.lunge = 1.0
+				pet.strike = absf(target.x - pet.x)
+				event.emit("burst", {"unit": target})
+				var victims := _around(target, 70.0)
+				victims.append(target)
+				for foe in victims:
+					_stun(foe, 0.8)
+					_hit(pet, foe, unit.atk * power * _spread(), _roll_crit(pet))
+		"trieu_loan":
+			for i in int(v.count):
+				_shoot(unit, near[state.rng.randi() % near.size()], power, "spirit", 0.4, 0.0).t = -i * 0.3
+		"trieu_mien":
+			for foe in near:
+				_hit(unit, foe, unit.atk * power * _spread(), _roll_crit(unit))
+				_stun(foe, v.stun)
+
+
+func _stun(foe: Unit, time: float) -> void:
+	foe.stun = maxf(foe.stun, time * (BOSS_STUN if foe.is_boss() else 1.0))
+
+
+## percent: percent of the shielded ally's max health. A new shield replaces the old one only if thicker.
+func _give_shield(source: Unit, ally: Unit, percent: float, time: float) -> void:
+	var amount := ally.max_hp * percent / 100.0 * (1.0 + source.mod("heal_pct") / 100.0)
+	if amount >= ally.shield:
+		ally.shield = amount
+		ally.shield_left = time
+	event.emit("shield", {"unit": ally})
+
+
+func _nearest(unit: Unit, foes: Array[Unit]) -> Unit:
+	var best: Unit = null
+	for foe in _alive(foes):
+		if best == null or absf(foe.x - unit.x) < absf(best.x - unit.x):
+			best = foe
+	return best
+
+
+func _weakest(units: Array[Unit]) -> Unit:
+	var best: Unit = null
+	for unit in _alive(units):
+		if best == null or unit.hp / unit.max_hp < best.hp / best.max_hp:
+			best = unit
+	return best
+
+
+## Position of the enemy with the most others around it.
+func _crowd(foes: Array[Unit], radius: float) -> float:
+	var best := foes[0]
+	for foe in foes:
+		if _around(foe, radius).size() > _around(best, radius).size():
+			best = foe
+	return best.x
+
+
+func _add_zone(unit: Unit, style: String, x: float, radius: float, time: float, power: float, slow: float) -> Zone:
+	var zone := Zone.new()
+	zone.source = unit
+	zone.style = style
+	zone.x = x
+	zone.radius = radius
+	zone.left = time
+	zone.power = power
+	zone.slow = slow
+	zones.append(zone)
+	return zone
+
+
+## An enemy's pool of fire. It does not burn right as it lands, so there is time to see it.
+func _scald(unit: Unit, x: float, radius: float, time: float, percent: float) -> void:
+	for zone in zones:
+		if zone.foe and zone.source == unit and absf(zone.x - x) < radius * 0.5:
+			zone.left = maxf(zone.left, time)
+			return
+	var zone := _add_zone(unit, "lava", x, radius, time, percent / 100.0, 0.0)
+	zone.foe = true
+	zone.tick = 0.6
+
+
+## When fire pools overlap, each hero is burned only by the hottest one.
+func _hottest(ally: Unit) -> Zone:
+	var best: Zone = null
+	for zone in zones:
+		if zone.foe and absf(ally.x - zone.x) <= zone.radius and (best == null or zone.source.atk * zone.power > best.source.atk * best.power):
+			best = zone
+	return best
+
+
+func _step_zones(dt: float) -> void:
+	for zone in zones:
+		zone.age += dt
+		zone.left -= dt
+		zone.tick -= dt
+		if zone.tick > 0.0:
+			continue
+		zone.tick += 1.0
+		if zone.foe:
+			for ally in _alive(friends()):
+				if _hottest(ally) == zone:
+					_hit(zone.source, ally, zone.source.atk * zone.power * _spread(), false, "lava")
+			continue
+		if zone.heal > 0.0:
+			for ally in _alive(friends()):
+				_heal(ally, ally.max_hp * zone.heal / 100.0, zone.source)
+			continue
+		for foe in _alive(enemies):
+			if absf(foe.x - zone.x) > zone.radius:
+				continue
+			if zone.slow > 0.0:
+				foe.add_buff("slow", zone.slow, 1.2)
+			_hit(zone.source, foe, zone.source.atk * zone.power * _spread(), _roll_crit(zone.source))
+			if zone.style == "poison":
+				_poison(zone.source, foe)
+	# A zone expiring right on its last tick does not strike one extra time.
+	zones = zones.filter(func(zone: Zone) -> bool: return zone.left > 0.05)
+
+
+# --- Ultimates ----------------------------------------------------------------
+
+## Changing Ultimate only applies from the start of a stage, and the new one must build True Essence from zero.
+func _sync_ults() -> void:
+	for unit in _roster:
+		var id: String = state.heroes[unit.hero].ult
+		if id != unit.ult:
+			unit.ult = id
+			unit.chi = 0.0
+		unit.ult_rank = state.ult_rank(unit.hero, id)
+
+
+func _gain_chi(unit: Unit, amount: float) -> void:
+	if unit.ult != "" and unit.channel <= 0.0 and unit.windup <= 0.0:
+		unit.chi = minf(CHI_MAX, unit.chi + amount)
+
+
+## True Essence full and the right moment: with a boss present, unleash it at once; if the boss stage is coming,
+## save it; otherwise wait for the last wave of the stage;
+## the sword domain opens earlier against a large pack.
+func _ult_wanted(unit: Unit, foes: Array[Unit]) -> bool:
+	if unit.ult == "" or unit.chi < CHI_MAX:
+		return false
+	if unit.ult == "phap_hoi":
+		# A life-saving move is not saved for anything, only for a moment of danger.
+		var line := 0.65 if boss() != null else 0.4
+		return heroes.any(func(ally: Unit) -> bool: return ally.dead or ally.hp < ally.max_hp * line)
+	if _ult_wait > 0.0:
+		return false
+	# Butterfly Dream waits for enemies to close in before lulling, so the team can hit them while they sleep.
+	var near := _within(unit, foes, LULL_RANGE if unit.ult == "trieu_mong" else ULT_RANGE)
+	if near.is_empty() or (unit.ult == "thuan_nhac" and unit.hp < unit.max_hp * 0.5):
+		return false
+	if unit.ult == "quyen_hu" and unit.hp > unit.max_hp * 0.7 and boss() != null and boss().hp > boss().max_hp * 0.5:
+		# The lower the health the harder the punch, so no hurry while still healthy.
+		return false
+	if boss() != null:
+		return true
+	if state.is_boss_stage() or state.is_boss_next():
+		return false
+	return wave >= Data.WAVES_PER_STAGE or (Legacy.info(unit.ult).has("wide") and near.size() >= 3)
+
+
+func _unleash(unit: Unit) -> void:
+	unit.chi = 0.0
+	unit.lunge = 1.0
+	unit.cast_gap = CAST_GAP
+	_ult_wait = ULT_GAP
+	event.emit("skill", {"unit": unit, "name": Legacy.info(unit.ult).name, "id": unit.ult})
+	var v := {}
+	for key: String in Legacy.info(unit.ult).v:
+		v[key] = Legacy.value(unit.ult, key, unit.ult_rank)
+	var boost := 1.0 + unit.mod("skill_dmg") / 100.0
+	var power: float = v.get("dmg", 0.0) / 100.0 * boost
+	match unit.ult:
+		"kiem_vuc":
+			domain = {"source": unit, "left": v.time, "tick": 0.0, "power": power}
+		"kiem_tram":
+			_charge(unit)
+		"thuan_tuong":
+			titan = {"source": unit, "left": v.time, "stored": 0.0, "guard": v.guard, "power": power, "back": v.back / 100.0}
+			for foe in _on_screen(enemies):
+				foe.taunter = unit
+				foe.taunted = v.time
+		"thuan_nhac":
+			unit.windup = WINDUP_TIME
+		"phap_hoi":
+			for ally in heroes:
+				if ally.dead:
+					_revive(ally, 1.0)
+					ally.x = ally.home
+				event.emit("rebirth", {"unit": ally})
+			for ally in _alive(friends()):
+				_heal(ally, ally.max_hp, unit)
+				ally.add_buff("immortal", 1.0, v.time)
+				ally.add_buff("atk", v.atk, 8.0)
+		"phap_phung":
+			_fly(unit, power, v.burn * boost, v.heal / 100.0)
+		"anh_quy":
+			_scatter(unit, power, v.final / 100.0 * boost)
+		"anh_lienhoa":
+			lotus = {"source": unit, "left": v.time, "tick": 0.0, "venom": v.venom * boost}
+		"quyen_the":
+			unit.body = v.time
+			unit.blood = 100.0
+			unit.add_buff("guard", 50.0, v.time)
+		"quyen_hu":
+			var target := _mark(unit)
+			var lost := 100.0 * (1.0 - unit.hp / unit.max_hp)
+			unit.strike = absf(target.x - unit.x)
+			event.emit("impact", {"unit": target, "from": unit, "big": true})
+			_hit(unit, target, unit.atk * (v.dmg + v.miss * lost) / 100.0 * boost * _spread(), _roll_crit(unit))
+			if target.dead and unit.last <= 0.0:
+				_restore(unit, (unit.max_hp - unit.hp) * 0.5)
+		"trieu_hop":
+			_fuse(unit, v.time, v.power / 100.0)
+		"trieu_mong":
+			for foe in _on_screen(enemies):
+				_lull(unit, foe, v.time, power, v.echo / 100.0)
+
+
+func _end_ults() -> void:
+	domain = {}
+	titan = {}
+	phoenix = {}
+	shades = {}
+	lotus = {}
+
+
+## All of this hero's enemies currently on the field.
+func _prey(unit: Unit) -> Array[Unit]:
+	return _on_screen(enemies) if unit.is_ally() else _alive(friends())
+
+
+func _step_ults(dt: float) -> void:
+	_ult_wait = maxf(0.0, _ult_wait - dt)
+	_step_domain(dt)
+	_step_titan(dt)
+	_step_phoenix(dt)
+	_step_shades(dt)
+	_step_lotus(dt)
+	for pet: Unit in pets.duplicate():
+		if not pet.fused.is_empty() and not pet.dead:
+			pet.fuse_left -= dt
+			if pet.fuse_left <= 0.0:
+				_split_beast(pet)
+
+
+## The avatar explodes when it fades, giving back the damage it absorbed. It also fades if its caster falls.
+func _step_titan(dt: float) -> void:
+	if titan.is_empty():
+		return
+	titan.left -= dt
+	var unit: Unit = titan.source
+	if unit.dead:
+		titan = {}
+	elif titan.left <= 0.0:
+		var blow: float = unit.atk * titan.power + titan.stored * titan.back
+		titan = {}
+		event.emit("quake", {"unit": unit})
+		for foe in _prey(unit):
+			_hit(unit, foe, blow * _spread(), unit.is_ally() and _roll_crit(unit))
+
+
+func _fly(unit: Unit, power: float, burn: float, heal: float) -> void:
+	var dir := 1.0 if unit.is_ally() else -1.0
+	phoenix = {"source": unit, "x": -70.0 if dir > 0.0 else WIDTH + 70.0, "dir": dir, "done": [], "power": power, "burn": burn, "heal": heal}
+
+
+## The fire phoenix burns every unit it sweeps past. The damage turns into health for its side.
+func _step_phoenix(dt: float) -> void:
+	if phoenix.is_empty():
+		return
+	phoenix.x += phoenix.dir * PHOENIX_SPEED * dt
+	var unit: Unit = phoenix.source
+	for foe in _prey(unit):
+		if foe in phoenix.done or (phoenix.x - foe.x) * phoenix.dir < 0.0:
+			continue
+		phoenix.done.append(foe)
+		var damage: float = unit.atk * phoenix.power * _spread()
+		_hit(unit, foe, damage, unit.is_ally() and _roll_crit(unit))
+		_warm(unit, damage * phoenix.heal)
+		if not foe.dead:
+			_add_dot(unit, foe, "phoenix", phoenix.burn, PHOENIX_BURN, 1)
+			for dot in foe.dots:
+				if dot.id == "phoenix":
+					dot.heal = phoenix.heal
+	if phoenix.x < -80.0 or phoenix.x > WIDTH + 80.0:
+		phoenix = {}
+
+
+## The phoenix fire warms the whole side, healing quietly so the screen is not flooded with numbers.
+func _warm(unit: Unit, amount: float) -> void:
+	for ally in _alive(friends()) if unit.is_ally() else [unit]:
+		_restore(ally, amount * _heal_rate(ally))
+
+
+func _scatter(unit: Unit, power: float, final: float) -> void:
+	shades = {"source": unit, "left": SHADE_TIME, "tick": 0.0, "power": power, "final": final}
+	unit.hidden = maxf(unit.hidden, SHADE_TIME + 0.3)
+
+
+## Five shadows take turns slashing, then merge into one strike on the enemy with the most health.
+func _step_shades(dt: float) -> void:
+	if shades.is_empty():
+		return
+	var unit: Unit = shades.source
+	if unit.dead:
+		shades = {}
+		return
+	shades.left -= dt
+	shades.tick -= dt
+	var prey := _prey(unit)
+	if shades.left <= 0.0:
+		var final: float = shades.final
+		shades = {}
+		var target := _mark(unit)
+		if target == null:
+			return
+		if unit.is_ally():
+			_leap(unit, target, 1.0)
+		event.emit("reap", {"unit": target})
+		_hit(unit, target, unit.atk * final * _spread(), unit.is_ally())
+	elif shades.tick <= 0.0 and not prey.is_empty():
+		shades.tick += SHADE_TICK
+		var target := prey[state.rng.randi() % prey.size()]
+		event.emit("shade", {"unit": target, "from": unit})
+		_hit(unit, target, unit.atk * shades.power * _spread(), unit.is_ally())
+
+
+func _step_lotus(dt: float) -> void:
+	if lotus.is_empty():
+		return
+	lotus.left -= dt
+	lotus.tick -= dt
+	if lotus.left <= 0.0 or lotus.source.dead:
+		lotus = {}
+	elif lotus.tick <= 0.0:
+		lotus.tick += LOTUS_TICK
+		for foe in _prey(lotus.source):
+			_soak(lotus.source, foe, lotus.source.atk * lotus.venom / 100.0)
+
+
+## Venom from the venom lotus merges into one ever-stronger stack, with no limit.
+func _soak(source: Unit, foe: Unit, dps: float) -> void:
+	for dot in foe.dots:
+		if dot.id == "lotus":
+			dot.dps += dps
+			dot.left = LOTUS_LAST
+			return
+	foe.dots.append({"id": "lotus", "tick": DOT_TICK, "source": source, "dps": dps, "left": LOTUS_LAST})
+
+
+## When an enemy dies while the venom lotus is still blooming, its poison spreads to the two nearest ones.
+func _spread_venom(unit: Unit) -> void:
+	if lotus.is_empty():
+		return
+	for dot in unit.dots:
+		if dot.id != "lotus":
+			continue
+		var near := _on_screen(enemies)
+		near.sort_custom(func(a: Unit, b: Unit) -> bool: return absf(a.x - unit.x) < absf(b.x - unit.x))
+		for foe: Unit in near.slice(0, 2):
+			_soak(dot.source, foe, dot.dps)
+		return
+
+
+## The whole pack of spirit pets (missing ones are called back) merges into one giant beast.
+func _fuse(unit: Unit, time: float, power: float) -> void:
+	var beast := Unit.new()
+	beast.owner = unit
+	beast.kind = "cuthu"
+	beast.fused = _pack(unit)
+	beast.fuse_left = time
+	beast.fuse_power = power
+	beast.home = 350.0
+	beast.front = 384.0
+	beast.size = 2.4
+	beast.taken = 0.75
+	beast.interval = 1.1
+	beast.reach = 84.0
+	beast.stand = 62.0
+	beast.speed = 150.0
+	beast.melee = true
+	beast.x = unit.x + 60.0
+	for pet in pets:
+		beast.x = maxf(beast.x, pet.x)
+	event.emit("fuse", {"unit": beast, "from": pets.map(func(pet: Unit) -> float: return pet.x)})
+	pets.clear()
+	_refresh_pet(beast)
+	beast.hp = beast.max_hp
+	pets.append(beast)
+
+
+## The giant beast's stats are the whole pack added together, counting each one's different attack speed.
+func _refresh_beast(beast: Unit) -> void:
+	var ratio := beast.hp / beast.max_hp
+	var hp := 0.0
+	var dps := 0.0
+	for kind in beast.fused:
+		var info: Dictionary = Data.PETS[kind]
+		hp += float(info.hp)
+		dps += float(info.atk) / float(info.interval)
+	beast.max_hp = beast.owner.max_hp * hp * (1.0 + beast.owner.mod("pet_hp") / 100.0)
+	beast.hp = beast.max_hp * ratio
+	beast.atk = beast.owner.atk * dps * beast.interval * beast.fuse_power * (1.0 + beast.owner.mod("pet_atk") / 100.0)
+	beast.crit = beast.owner.crit
+
+
+## When time runs out the giant beast splits back into the pack, each keeping its share of the remaining health.
+func _split_beast(beast: Unit) -> void:
+	var ratio := maxf(0.3, beast.hp / beast.max_hp)
+	pets.erase(beast)
+	for i in beast.fused.size():
+		var pet := _add_pet(beast.owner, beast.fused[i], beast.fused.slice(0, i).count(beast.fused[i]))
+		pet.hp = pet.max_hp * ratio
+		pet.x = beast.x - 26.0 * i
+
+
+## Lulls an enemy into a dream: it lies still, and all damage taken while dreaming builds up and bursts when it wakes.
+func _lull(unit: Unit, foe: Unit, time: float, power: float, echo: float) -> void:
+	_stun(foe, time)
+	foe.dream = time
+	foe.dreamt = 0.0
+	foe.dreamer = {"source": unit, "power": power, "echo": echo}
+	event.emit("dream", {"unit": foe})
+
+
+func _wake(foe: Unit) -> void:
+	foe.dream = 0.0
+	if foe.dead:
+		return
+	var unit: Unit = foe.dreamer.source
+	event.emit("awake", {"unit": foe})
+	_hit(unit, foe, unit.atk * foe.dreamer.power * _spread() + foe.dreamt * foe.dreamer.echo, false, "dream")
+
+
+## The sword domain's time only runs during fighting, so the walk between waves does not waste it.
+func _step_domain(dt: float) -> void:
+	if domain.is_empty():
+		return
+	domain.left -= dt
+	domain.tick -= dt
+	if domain.left <= 0.0 or domain.source.dead:
+		domain = {}
+	elif domain.tick <= 0.0:
+		domain.tick += DOMAIN_TICK
+		_domain_sword()
+
+
+## One of the sword domain's flying swords drops on this enemy, or on a random one.
+func _domain_sword(prey: Unit = null) -> void:
+	var foes := _prey(domain.source)
+	if foes.is_empty():
+		return
+	if prey == null or prey.dead:
+		prey = foes[state.rng.randi() % foes.size()]
+	_rain(domain.source, prey, 0, domain.power, 1)
+
+
+## Wind-up done: burn your own blood, then slash across the whole field.
+func _cleave(unit: Unit) -> void:
+	unit.windup = 0.0
+	unit.lunge = 1.0
+	unit.hp = maxf(1.0, unit.hp - unit.max_hp * (0.3 if unit.is_ally() else 0.05))
+	event.emit("cleave", {"unit": unit})
+	var blow := unit.atk * 5.5
+	if unit.is_ally():
+		blow = unit.atk * Legacy.value("thuan_nhac", "dmg", unit.ult_rank) / 100.0 * (1.0 + unit.mod("skill_dmg") / 100.0)
+		blow += unit.max_hp * Legacy.value("thuan_nhac", "life", unit.ult_rank) / 100.0
+	for foe in _prey(unit):
+		_hit(unit, foe, blow * _spread(), unit.is_ally() and _roll_crit(unit))
+
+
+func _charge(unit: Unit) -> void:
+	unit.channel = CHARGE_TIME
+	event.emit("charge", {"unit": unit, "target": _mark(unit)})
+
+
+## The enemy with the most health, the prey of Heaven Severing Slash.
+func _mark(unit: Unit) -> Unit:
+	var best: Unit = null
+	for foe in _prey(unit):
+		if best == null or foe.hp > best.hp:
+			best = foe
+	return best
+
+
+## Charge done: one sword strike down on the enemy with the most health.
+func _sever(unit: Unit) -> void:
+	unit.channel = 0.0
+	var target := _mark(unit)
+	if target == null:
+		unit.chi = CHI_MAX
+		return
+	unit.lunge = 1.0
+	event.emit("sever", {"unit": target, "from": unit})
+	if not unit.is_ally():
+		_hit(unit, target, unit.atk * 7.0 * _spread(), false)
+		return
+	var power := Legacy.value("kiem_tram", "dmg", unit.ult_rank) / 100.0 * (1.0 + unit.mod("skill_dmg") / 100.0)
+	_hit(unit, target, unit.atk * power * _spread(), true)
+	if target.dead:
+		unit.chi = Legacy.value("kiem_tram", "refund", unit.ult_rank)
+
+
+# --- Grounds of Inheritance ---------------------------------------------------
+
+## Entering a trial: full health, the trial name appears, then a short walk to the place.
+func _begin_trial() -> void:
+	var trial := _trial()
+	wave = int(trial.step)
+	room = 0
+	wit = int(trial.wit)
+	choices.clear()
+	_revive(heroes[0], 1.0)
+	phase = Phase.WALK
+	night_title = true
+	timer = NIGHT_TITLE_TIME
+	event.emit("stage_start", {"night": state.night, "stage": state.stage})
+
+
+func _trial() -> Dictionary:
+	return state.heroes[state.trial_hero].trial
+
+
+func _master() -> Dictionary:
+	return Legacy.MASTERS[Legacy.info(_trial().id).kind]
+
+
+## End of the walk: reach a fork, meet the remnant soul for the heart test, or step into the final fight.
+func _arrive() -> void:
+	match wave:
+		1:
+			var doors: Array = ["foe", ["trap", "luck"][state.rng.randi() % 2]]
+			if state.rng.randf() < 0.45:
+				doors = Legacy.DOORS.keys()
+			var offer: Array[Dictionary] = []
+			for door: String in doors:
+				offer.append({"door": door})
+			# Shuffle the door order so every run is different.
+			for i in range(offer.size() - 1, 0, -1):
+				var j := state.rng.randi() % (i + 1)
+				var held := offer[i]
+				offer[i] = offer[j]
+				offer[j] = held
+			_offer(offer, DOOR_TIME)
+		2:
+			var asks: Array = _master().asks
+			var ask: Dictionary = asks[state.rng.randi() % asks.size()]
+			question = ask.ask
+			var offer: Array[Dictionary] = []
+			for i in ask.answers.size():
+				offer.append({"boon": Legacy.BOONS.keys()[i], "text": ask.answers[i]})
+			_offer(offer, ASK_TIME)
+		_:
+			_spawn_master()
+
+
+func _offer(offer: Array[Dictionary], time: float) -> void:
+	choices = offer
+	phase = Phase.CHOICE
+	timer = time
+	for unit in heroes:
+		unit.moving = false
+	event.emit("choice", {})
+
+
+## Position of door i at the fork.
+func choice_x(index: int) -> float:
+	return 496.0 + (index - (choices.size() - 1) * 0.5) * 150.0
+
+
+func _step_choice(dt: float) -> void:
+	timer -= dt
+	if timer <= 0.0:
+		choose(_own_choice())
+
+
+## If the player does not pick, the hero picks: seek fortune when low on health, fight when healthy.
+func _own_choice() -> int:
+	var hero := heroes[0]
+	var wish: Array = ["edge"]
+	if wave == 1:
+		wish = ["luck", "foe", "trap"] if hero.hp < hero.max_hp * 0.5 else ["foe", "luck", "trap"]
+	for want: String in wish:
+		for i in choices.size():
+			if choices[i].get("door", choices[i].get("boon")) == want:
+				return i
+	return 0
+
+
+func choose(index: int) -> void:
+	if phase != Phase.CHOICE or index < 0 or index >= choices.size():
+		return
+	var pick := choices[index]
+	choices.clear()
+	var hero := heroes[0]
+	event.emit("chosen", {"unit": hero, "pick": pick})
+	if pick.has("boon"):
+		state.pass_trial(wit, pick.boon)
+		_begin_trial()
+		return
+	var door: Dictionary = Legacy.DOORS[pick.door]
+	if pick.door == "foe":
+		_spawn_guards()
+		phase = Phase.FIGHT
+		return
+	wit += int(door.wit)
+	if door.has("heal"):
+		_heal(hero, hero.max_hp * float(door.heal) / 100.0)
+	hero.hp -= hero.max_hp * float(door.get("hurt", 0.0)) / 100.0
+	if hero.hp <= 0.0:
+		_kill(hero)
+		_wiped()
+		return
+	_next_room()
+
+
+func _next_room() -> void:
+	room += 1
+	if room >= Legacy.ROOMS:
+		state.pass_trial(wit, "")
+		_begin_trial()
+		return
+	phase = Phase.WALK
+	timer = WALK_TIME + 0.5
+
+
+## Strength of the hero taking the trials: dps is basic attack damage per second, life is effective health
+## (damage reduction included), drain is health drained back per second.
+func _measure() -> Dictionary:
+	var hero := heroes[0]
+	var dps := hero.atk / hero.interval * (1.0 + hero.crit * (1.0 + hero.mod("crit_dmg") / 100.0))
+	return {"dps": dps, "life": hero.max_hp / hero.taken, "drain": dps * hero.leech * TRIAL_DRAIN / hero.taken}
+
+
+## Difficulty matched to how the hero taking the trials spent their points (Legacy.MASTERS).
+func _might() -> Array[float]:
+	var first := float(state.branch_points(state.trial_hero, 0, 99))
+	var second := float(state.branch_points(state.trial_hero, 1, 99))
+	var total := first + second
+	var by_branch: Array = _master().might
+	var lean := second / maxf(1.0, total)
+	# 0 when everything is in one branch, 1 when split evenly between the two.
+	var split := 4.0 * lean * (1.0 - lean)
+	var result: Array[float] = []
+	for i in 3:
+		# Interpolate by ratio: the two branches can differ many times over.
+		var fit := pow(by_branch[0][i], 1.0 - lean) * pow(by_branch[1][i], lean)
+		if i < 2:
+			fit *= 1.0 - Legacy.SPLIT_EASE * split
+		result.append(lerpf(Legacy.PLAIN_MIGHT[i], fit, clampf(total / 25.0, 0.0, 1.0)))
+	result[1] *= float(_master().strain.get(_trial().id, 1.0))
+	return result
+
+
+func _spawn_guards() -> void:
+	var size := _measure()
+	var count := 2 if room == 0 else 3
+	for i in count:
+		var lead := room == Legacy.ROOMS - 1 and i == 0
+		var unit := _enemy({"kind": TRIAL_POOL[state.rng.randi() % TRIAL_POOL.size()], "rank": 1 if lead else 0}, 0)
+		unit.max_hp = size.dps * TRIAL_FOE_HP * float(unit.info.hp) * (1.5 if lead else 1.0)
+		unit.hp = unit.max_hp
+		unit.atk = size.life * TRIAL_FOE_ATK * _might()[2] / 100.0 * float(unit.info.atk) * float(unit.info.interval)
+		unit.x = WIDTH + 30.0 + i * 46.0
+		enemies.append(unit)
+
+
+func _spawn_master() -> void:
+	var size := _measure()
+	var trial := _trial()
+	var info := _master()
+	var unit := _enemy({"kind": info.kind, "rank": 2}, 0)
+	var might := _might()
+	unit.max_hp = size.dps * MASTER_HP * float(might[0])
+	unit.hp = unit.max_hp
+	# Make up for the health drained back, so life drain gear helps without making one immortal.
+	unit.atk = (size.life * MASTER_ATK / 100.0 * float(might[1]) + size.drain) * unit.interval
+	unit.skills.assign([info.skills[trial.id]])
+	unit.skill_left = 5.0
+	unit.tint = Color("e2f0ff")
+	unit.x = WIDTH + 30.0
+	enemies.append(unit)
+	var hero := heroes[0]
+	var boon: Dictionary = Legacy.BOONS.get(trial.boon, {})
+	if not boon.is_empty():
+		hero.add_buff(boon.buff, boon.value, INF)
+	var edge := wit * Legacy.WIT_POWER + int(trial.tries) * Legacy.TRY_POWER
+	if edge > 0.0:
+		hero.buffs.atk = [hero.buff("atk") + edge, INF]
+	_duel = 0.0
+	phase = Phase.INTRO
+	timer = INTRO_TIME
+	event.emit("boss_intro", {"unit": unit})
+
+
+func _step_duel(dt: float) -> void:
+	var master := boss()
+	if state.trial_hero < 0 or master == null:
+		return
+	var before := maxf(0.0, _duel - FADE_AFTER)
+	_duel += dt
+	var after := maxf(0.0, _duel - FADE_AFTER)
+	if after > 0.0:
+		master.buffs.vuln = [after * FADE_RATE, 1.0]
+		master.atk *= (100.0 + after * FADE_RATE) / (100.0 + before * FADE_RATE)
+
+
+func _trial_cleared() -> void:
+	_end_ults()
+	if wave == 1:
+		wit += int(Legacy.DOORS.foe.wit)
+		_next_room()
+		return
+	event.emit("inherit", {"unit": heroes[0], "id": _trial().id})
+	phase = Phase.WALK
+	timer = WALK_TIME
+	state.finish_trial()
+
+
+## The boss uses the next skill in its list; with enough enemies already, it skips the summoning move.
+func _cast_boss(unit: Unit, foes: Array[Unit]) -> void:
+	unit.skill_left = Data.GIANT_SKILL_CD if unit.is_giant() else Data.BOSS_SKILL_CD
+	var id := ""
+	for i in unit.skills.size():
+		var pick := unit.skills[unit.next_skill % unit.skills.size()]
+		unit.next_skill += 1
+		if not Data.BOSS_SKILLS[pick].has("minion") or enemies.size() < 5:
+			id = pick
+			break
+	if id == "":
+		return
+	event.emit("skill", {"unit": unit, "name": Data.BOSS_SKILLS[id].name, "id": id})
+	var prey := _alive(foes)
+	match id:
+		"taisinh":
+			_heal(unit, unit.max_hp * 0.08)
+		"goibay", "goithi", "trungtrieu", "dungu":
+			_summon(unit, Data.BOSS_SKILLS[id].minion, Data.BOSS_SKILLS[id].count)
+		"kiemvuc":
+			domain = {"source": unit, "left": 5.0, "tick": 0.0, "power": 0.55}
+		"tramthien":
+			_charge(unit)
+		"tuongson":
+			titan = {"source": unit, "left": 4.0, "stored": 0.0, "guard": 55.0, "power": 6.0, "back": 0.0}
+		"doannhac":
+			unit.windup = WINDUP_TIME
+		"hoisinh":
+			_heal(unit, unit.max_hp * 0.05)
+			unit.add_buff("immortal", 1.0, 2.0)
+			unit.add_buff("haste", 45.0, 6.0)
+			event.emit("rebirth", {"unit": unit})
+		"hoaphung":
+			_fly(unit, 2.6, 65.0, 0.0)
+			_heal(unit, unit.max_hp * 0.03)
+		"anhquy":
+			_scatter(unit, 0.45, 2.4)
+		"doclien":
+			lotus = {"source": unit, "left": 5.0, "tick": 0.0, "venom": 10.0}
+		"hopthe":
+			if enemies.size() < 2:
+				var beast := _enemy({"kind": "cuthu", "rank": 0}, 0)
+				beast.max_hp = unit.max_hp * 0.14
+				beast.hp = beast.max_hp
+				beast.atk = unit.atk * 0.8
+				beast.tint = unit.tint
+				beast.x = unit.x - 40.0
+				enemies.append(beast)
+				event.emit("fuse", {"unit": beast, "from": [unit.x]})
+		"chienthe":
+			# The founding master grows giant: takes less damage and punches harder; the rest is in _shoot.
+			unit.body = MASTER_BODY
+			unit.add_buff("guard", 40.0, MASTER_BODY)
+		"toaihu":
+			# Gathers strength for a beat then punches; the more health lost, the heavier.
+			var front := _nearest(unit, prey)
+			var blow := _shoot(unit, front, 2.2 + 1.8 * (1.0 - unit.hp / unit.max_hp), "fist", 0.2, 0.0)
+			blow.big = true
+			blow.t = -4.0
+		"mongdiep":
+			for foe in prey:
+				_lull(unit, foe, 2.5, 4.5, 0.4)
+		"docham":
+			# Stings the nearest hero three times in a row, each sting one beat after the previous.
+			var front := _nearest(unit, prey)
+			for i in 3:
+				var sting := _shoot(unit, front, 0.5, "claw", 0.18, 0.0)
+				sting.venom = float(Data.ENEMIES.hatvuong.venom)
+				sting.t = -i * 1.4
+		"lannghien":
+			# Curls up and rolls through the whole team; meanwhile the shell blocks nearly all damage.
+			unit.add_buff("guard", 50.0, Data.CURL_TIME)
+			for foe in prey:
+				foe.stun = 1.0
+				_hit(unit, foe, unit.atk * 0.7 * _spread(), false)
+		"vanthu":
+			unit.add_buff("spikes", 25.0, 4.0)
+			for foe in prey:
+				_shoot(unit, foe, 0.7, "thorn", 0.5, 0.0)
+		"cuongsa":
+			# The sandstorm blows the whole team back and slows their hands.
+			for foe in prey:
+				foe.add_buff("slow", 30.0, 4.0)
+				foe.x = maxf(foe.x - 36.0, 16.0)
+				_hit(unit, foe, unit.atk * 0.5 * _spread(), false)
+		"hutmau":
+			# Bites the hero with the least health, then heals itself.
+			prey.sort_custom(func(a: Unit, b: Unit) -> bool: return a.hp / a.max_hp < b.hp / b.max_hp)
+			_shoot(unit, prey[0], 1.1, "claw", 0.18, 0.0)
+			_heal(unit, unit.max_hp * 0.05)
+		"muadoc":
+			for foe in prey:
+				_shoot(unit, foe, 0.7, "venom", 0.7, 0.0)
+		"diachan":
+			for foe in prey:
+				if absf(foe.x - unit.x) <= 170.0:
+					foe.stun = 1.0
+					_hit(unit, foe, unit.atk * 0.9 * _spread(), false)
+		"khoalinh":
+			# The whole team's skills are pushed back a few seconds.
+			for foe in prey:
+				if foe.is_hero():
+					for slot in foe.waits.size():
+						if foe.loadout[slot] != "":
+							foe.waits[slot] = minf(foe.waits[slot] + 3.0, skill_cd(foe, slot))
+				_shoot(unit, foe, 0.45, "hex", 0.6, 0.0)
+		"oankhoc":
+			for foe in prey:
+				foe.stun = 0.8
+				_hit(unit, foe, unit.atk * 0.4 * _spread(), false)
+		"khihai":
+			# Swells behind a layer of shield; the rest is in _swell.
+			unit.shield = unit.max_hp * Data.SWELL_SHIELD / 100.0
+			unit.shield_left = Data.SWELL_TIME * 4.0
+			unit.fuse = Data.SWELL_TIME
+		"kiemtoa":
+			# Clamps the nearest hero and grinds down.
+			var front := _nearest(unit, prey)
+			front.stun = maxf(front.stun, Data.GRIP_TIME)
+			_hit(unit, front, unit.atk * 0.6 * _spread(), false)
+			if not front.dead:
+				_add_dot(unit, front, "crush", Data.GRIP_CRUSH, Data.GRIP_TIME, 1)
+			event.emit("grip", {"unit": front})
+		"loiphat":
+			# Lightning strikes the hero with the highest attack, then jumps to the one standing nearest.
+			var mark: Unit = prey[0]
+			for foe in prey:
+				if foe.is_hero() and (not mark.is_hero() or foe.atk > mark.atk):
+					mark = foe
+			var next: Unit = null
+			for foe in prey:
+				if foe != mark and (next == null or absf(foe.x - mark.x) < absf(next.x - mark.x)):
+					next = foe
+			event.emit("bolt", {"unit": mark})
+			mark.stun = maxf(mark.stun, Data.SMITE_STUN)
+			_hit(unit, mark, unit.atk * 1.2 * _spread(), false)
+			if next != null:
+				event.emit("bolt", {"unit": next})
+				next.stun = maxf(next.stun, 0.6)
+				_hit(unit, next, unit.atk * 0.6 * _spread(), false)
+		"machai":
+			# Ink covers where the team stands; everyone attacks weaker.
+			for foe in prey:
+				foe.add_buff("weak", Data.MURK_WEAK, Data.MURK_TIME)
+				_shoot(unit, foe, 0.5, "ink", 0.6, 0.0)
+		"sinhsinh":
+			# Grows more after each use: the longer the battle, the heavier the hits.
+			if unit.gain < Data.GROW_KING * Data.GROW_KING_MAX - 0.01:
+				_thrive(unit, Data.GROW_KING)
+		"mehon":
+			# Spores put the whole team to sleep; whoever gets hit wakes up.
+			for foe in prey:
+				foe.asleep = true
+				foe.stun = maxf(foe.stun, Data.SLEEP_TIME)
+			event.emit("spores", {"unit": unit})
+		"mihoac":
+			# Charms the hero with the highest attack into attacking teammates.
+			var puppet: Unit = null
+			for foe in prey:
+				if foe.is_hero() and (puppet == null or foe.atk > puppet.atk):
+					puppet = foe
+			if puppet != null:
+				puppet.charm = Data.CHARM_TIME
+				puppet.cooldown = minf(puppet.cooldown, 0.4)
+				event.emit("charm", {"unit": puppet})
+		"truyhon":
+			# Three arrows at the hero with the least health, then slips into the foliage.
+			prey.sort_custom(func(a: Unit, b: Unit) -> bool: return a.hp / a.max_hp < b.hp / b.max_hp)
+			var weak := prey[0]
+			var power := Data.ARROW_HIT / 100.0 * (1.0 + Data.ARROW_FINISH / 100.0 if weak.hp < weak.max_hp * 0.4 else 1.0)
+			for i in 3:
+				_shoot(unit, weak, power, "arrow", 0.3, 0.0).t = -i * 0.8
+			unit.hidden = Data.BOSS_CAMO
+			event.emit("camo", {"unit": unit})
+		"gieomam":
+			# Summons Sproutlings, each already carrying a rebirth seed.
+			var before := enemies.size()
+			_summon(unit, Data.BOSS_SKILLS[id].minion, Data.BOSS_SKILLS[id].count, Data.SEEDLING)
+			for i in range(before, enemies.size()):
+				enemies[i].seed = Data.SEED_MINION
+		"cuuvi":
+			# Nine fireballs from nine tail tips, each flying at a random hero.
+			for i in Data.FOXFIRE_COUNT:
+				var ball := _shoot(unit, prey[state.rng.randi() % prey.size()], Data.FOXFIRE_HIT / 100.0, "flame", 0.45, 0.0)
+				ball.from_x = unit.x + 14.0 + sin((i - 4) * 0.34) * 44.0
+				ball.from_y = 30.0 + cos((i - 4) * 0.34) * 44.0
+				ball.t = -i * 0.36
+				ball.scorch = float(Data.ENEMIES.viemho.scorch)
+		"lietdia":
+			# A great hammer comes down on the front hero, and the ground under each hero cracks open with fire.
+			var front := _nearest(unit, prey)
+			front.stun = maxf(front.stun, Data.ANVIL_STUN)
+			_hit(unit, front, unit.atk * Data.ANVIL_HIT / 100.0 * _spread(), false)
+			for foe in prey:
+				if foe.is_hero():
+					_scald(unit, foe.x, Data.CRACK_RADIUS, Data.CRACK_TIME, Data.CRACK_BURN)
+			event.emit("smash", {"unit": front, "big": true})
+		"phanvu":
+			for foe in prey:
+				var plume := _shoot(unit, foe, Data.FEATHER_HIT / 100.0, "plume", 0.55, 0.0)
+				plume.scorch = Data.FEATHER_BURN
+				plume.scorch_time = Data.FEATHER_TIME
+		"daphoa":
+			# Flies through the whole team and back, leaving a long trail of fire.
+			var middle := 0.0
+			for foe in prey:
+				foe.x = maxf(foe.x - Data.GALLOP_PUSH, 16.0)
+				middle += foe.x / prey.size()
+				_hit(unit, foe, unit.atk * Data.GALLOP_HIT / 100.0 * _spread(), false)
+			_scald(unit, middle, 120.0, Data.TRAIL_TIME, Data.TRAIL_BURN)
+			event.emit("gallop", {"unit": unit, "to": middle})
+		"phuntrao":
+			# The ground shakes, then lava pillars erupt one by one, starting from the front hero.
+			prey.sort_custom(func(a: Unit, b: Unit) -> bool: return a.x > b.x)
+			for i in prey.size():
+				var geyser := _shoot(unit, prey[i], Data.GEYSER_HIT / 100.0, "geyser", 0.35, 0.0)
+				geyser.t = -(Data.GEYSER_WAIT + i * Data.GEYSER_GAP) / 0.35
+				geyser.stun = Data.GEYSER_STUN
+
+
+## Ye Ying appears behind the prey: ranged enemies first, then the weakest one.
+func _blink(unit: Unit, foes: Array[Unit], power: float) -> void:
+	var prey: Unit = null
+	for foe in foes:
+		if prey == null or (foe.reach > 100.0 and prey.reach <= 100.0) or ((foe.reach > 100.0) == (prey.reach > 100.0) and foe.hp < prey.hp):
+			prey = foe
+	_leap(unit, prey, 1.6)
+	_hit(unit, prey, unit.atk * power * _spread(), true)
+
+
+## Dashes behind an enemy, then stays stealthed for a while.
+func _leap(unit: Unit, prey: Unit, hide: float) -> void:
+	var from := unit.x
+	unit.x = minf(prey.x + 30.0, WIDTH - 24.0)
+	unit.facing = -1.0
+	unit.strike = 30.0
+	unit.hidden = hide
+	unit.returning = true
+	unit.cooldown = unit.interval
+	event.emit("blink", {"unit": unit, "from": from})
+
+
+## Qing Luan calls the missing spirit pet; with the pack complete, heals the whole pack.
+func _call_pet(unit: Unit, heal: float) -> void:
+	for pet in _alive(pets):
+		if not pet.fused.is_empty():
+			# While the pack is fused, tend to the giant beast.
+			_heal(pet, pet.max_hp * heal / 200.0, unit)
+			return
+	var pack := _pack(unit)
+	for i in pack.size():
+		var kind: String = pack[i]
+		var twin: int = pack.slice(0, i).count(kind)
+		if pets.filter(func(p: Unit) -> bool: return p.kind == kind and not p.dead).size() > twin:
+			continue
+		_add_pet(unit, kind, twin)
+		return
+	for pet in _alive(pets):
+		_heal(pet, pet.max_hp * heal / 100.0, unit)
+
+
+## The full pack. Twin Spirits allows calling one more Spirit Wolf, and then one more Spirit Boar.
+func _pack(unit: Unit) -> Array[String]:
+	var pack: Array[String] = []
+	pack.assign(Data.PETS.keys() + ["linhlang", "linhtru"].slice(0, int(unit.mod("twin"))))
+	return pack
+
+
+## twin: how many of the same kind there already are.
+func _add_pet(unit: Unit, kind: String, twin: int) -> Unit:
+	var info: Dictionary = Data.PETS[kind]
+	var pet := Unit.new()
+	pet.owner = unit
+	pet.kind = kind
+	pet.home = info.home - 22.0 * twin
+	pet.front = info.front - 22.0 * twin
+	pet.fly = info.fly
+	pet.size = info.scale
+	pet.taken = info.taken
+	pet.interval = info.interval
+	pet.reach = info.range
+	pet.stand = info.stand
+	pet.speed = info.speed
+	pet.melee = true
+	pet.x = unit.x + 34.0
+	_refresh_pet(pet)
+	pet.hp = pet.max_hp
+	pets.append(pet)
+	event.emit("summon", {"unit": pet})
+	return pet
+
+
+## weak: fraction of a normally summoned enemy's strength that these summoned enemies have.
+func _summon(boss_unit: Unit, kind: String, count: int, weak := 1.0) -> void:
+	var d := state.fight_depth()
+	for i in count:
+		var minion := Unit.new()
+		minion.kind = kind
+		minion.master = boss_unit
+		minion.tint = boss_unit.tint
+		var info: Dictionary = Data.ENEMIES[minion.kind]
+		minion.info = info
+		minion.size = float(info.scale) * 0.75
+		var small := (Data.PACK_MINION if info.has("pack") else 1.0) * weak
+		minion.max_hp = Data.enemy_hp(d) * 0.5 * small
+		minion.hp = minion.max_hp
+		minion.atk = Data.enemy_atk(d) * 0.6 * small
+		minion.interval = info.interval
+		minion.reach = float(info.range) + 8.0 * i
+		minion.speed = info.speed
+		minion.fly = info.fly
+		minion.aid = _first_aid(info)
+		minion.facing = -1.0
+		minion.x = boss_unit.x - 20.0 - 24.0 * i
+		enemies.append(minion)
+
+
+## The sand worm crawls under the sand next to the hero at the back, lies there long enough, then surfaces.
+func _tunnel(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	unit.dive -= dt
+	var prey: Unit = null
+	for foe in _alive(foes):
+		if foe.is_hero() and (prey == null or foe.x < prey.x):
+			prey = foe
+	if prey == null:
+		return
+	var goal := prey.x + unit.reach * 0.8
+	unit.x = move_toward(unit.x, goal, unit.speed * 2.0 * dt)
+	unit.moving = true
+	if unit.dive <= 0.0 and absf(unit.x - goal) < 2.0:
+		unit.buried = false
+		unit.bites = 0
+		unit.cooldown = 0.4
+		unit.facing = -1.0
+		event.emit("emerge", {"unit": unit})
+
+
+## A support enemy heals the most badly hurt one, itself included.
+func _mend(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or unit.x >= WIDTH - 12.0:
+		return
+	var hurt := _weakest(enemies.filter(func(foe: Unit) -> bool: return not foe.buried and foe.hp < foe.max_hp * 0.95))
+	if hurt == null:
+		return
+	unit.aid = Data.MEND_EVERY
+	_heal(hurt, minf(hurt.max_hp * float(unit.info.mend) / 100.0, unit.max_hp * Data.MEND_CAP))
+	event.emit("mend", {"unit": unit, "target": hurt})
+
+
+## Beetle Tide: for each summoned beetle still alive, the boss recovers a little health every second.
+func _tend_brood(unit: Unit, dt: float) -> void:
+	if not "trungtrieu" in unit.skills:
+		return
+	unit.aid -= dt
+	if unit.aid > 0.0:
+		return
+	unit.aid += 1.0
+	var brood := enemies.filter(func(foe: Unit) -> bool: return foe.master == unit and not foe.dead).size()
+	if brood > 0 and unit.hp < unit.max_hp:
+		_heal(unit, unit.max_hp * Data.BROOD_REGEN / 100.0 * mini(brood, 3))
+
+
+## The great boss's own move, used once at half health.
+func _rage(unit: Unit) -> void:
+	unit.lunge = 1.0
+	var id: String = unit.info.rage
+	event.emit("skill", {"unit": unit, "name": Data.BOSS_SKILLS[id].name, "id": id})
+	match id:
+		"saobao":
+			# The sandstorm covers the field, drains the whole team's health and blinds ranged fighters.
+			storm = Data.STORM_TIME
+			_storm_tick = 1.0
+			_storm_source = unit
+			_summon(unit, "bohung", 2)
+		"haikhieu":
+			# The tsunami sweeps the whole team, then the rising water weakens all healing.
+			flood = Data.FLOOD_TIME
+			for ally in _alive(friends()):
+				ally.stun = maxf(ally.stun, Data.WAVE_STUN)
+				ally.x = maxf(ally.x - Data.WAVE_PUSH, 16.0)
+				_hit(unit, ally, unit.atk * Data.WAVE_HIT / 100.0 * _spread(), false)
+			_summon(unit, "nhangu", 3)
+		"ketqua":
+			# Spirit fruits grow right in front of the team. Any not killed in time ripens and empowers the tree.
+			_fruit(unit, Data.FRUIT_COUNT)
+		"longviem":
+			# Takes a long breath, exposing its reverse scale; the fire breathing is in _breathe.
+			unit.breath = Data.INHALE_TIME + Data.BREATH_COUNT * Data.BREATH_TICK
+			unit.puffs = 0
+			unit.add_buff("vuln", Data.INHALE_WEAK, Data.INHALE_TIME)
+			event.emit("inhale", {"unit": unit})
+	unit.skill_left = maxf(unit.skill_left, 2.0)
+
+
+## Initial cooldown of an enemy's timed function.
+static func _first_aid(info: Dictionary) -> float:
+	if info.has("hook"):
+		return float(info.hook) * 0.5
+	if info.has("bubble"):
+		return Data.BUBBLE_EVERY * 0.5
+	if info.has("grow"):
+		return Data.GROW_EVERY
+	if info.has("taunt"):
+		return float(info.taunt) * 0.25
+	if info.has("seed"):
+		return Data.SEED_EVERY * 0.4
+	if info.has("ripen"):
+		return float(info.ripen)
+	if info.has("drum"):
+		return Data.DRUM_EVERY * 0.35
+	if info.has("hatch"):
+		return float(info.hatch)
+	return Data.MEND_EVERY * 0.5
+
+
+## A fire bull's ram: knocks back and stuns the hero hit, once on entering battle.
+func _ram(unit: Unit, target: Unit) -> void:
+	unit.charging = false
+	unit.cooldown = unit.interval
+	unit.lunge = 1.0
+	unit.strike = absf(target.x - unit.x)
+	target.x = maxf(target.x - Data.CHARGE_PUSH, 16.0)
+	target.stun = maxf(target.stun, Data.CHARGE_STUN)
+	event.emit("ram", {"unit": unit, "target": target})
+	_hit(unit, target, unit.atk * float(unit.info.charge) / 100.0 * _spread(), _roll_crit(unit))
+
+
+## Fire Drummer Imp beats its drum: the others attack faster for a while. Alone, it does not drum.
+func _beat_drum(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or unit.x >= WIDTH - 12.0:
+		return
+	var mates := _on_screen(enemies).filter(func(foe: Unit) -> bool: return foe != unit and not foe.info.has("hatch"))
+	if mates.is_empty():
+		return
+	unit.aid = Data.DRUM_EVERY
+	for mate: Unit in mates:
+		mate.add_buff("haste", float(unit.info.drum), Data.DRUM_TIME)
+	event.emit("drum", {"unit": unit})
+
+
+## A dead Three-Legged Fire Crow leaves a smoldering pile of ash.
+func _ashes(bird: Unit) -> void:
+	var info: Dictionary = Data.ENEMIES.trotan
+	var pile := Unit.new()
+	pile.kind = "trotan"
+	pile.info = info
+	pile.tint = bird.tint
+	pile.size = float(info.scale)
+	pile.max_hp = bird.max_hp * float(info.hp) / float(bird.info.hp)
+	pile.hp = pile.max_hp
+	pile.atk = 0.0
+	pile.interval = info.interval
+	pile.reach = 0.0
+	pile.speed = 0.0
+	pile.facing = -1.0
+	pile.aid = _first_aid(info)
+	pile.x = clampf(bird.x, 24.0, WIDTH - 24.0)
+	pile.spoils = 0.0
+	pile.embers = {"kind": bird.kind, "rank": bird.rank, "max_hp": bird.max_hp, "atk": bird.atk, "size": bird.size, "reach": bird.reach, "speed": bird.speed}
+	enemies.append(pile)
+	event.emit("ashes", {"unit": pile})
+
+
+## If the ash pile is not put out in time, the crow takes wing again.
+func _smolder(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0:
+		return
+	unit.dead = true
+	var old := unit.embers
+	var info: Dictionary = Data.ENEMIES[old.kind]
+	var bird := Unit.new()
+	bird.kind = old.kind
+	bird.info = info
+	bird.rank = old.rank
+	bird.tint = unit.tint
+	bird.size = old.size
+	bird.max_hp = old.max_hp
+	bird.hp = bird.max_hp * float(info.ashes) / 100.0
+	bird.atk = old.atk
+	bird.interval = info.interval
+	bird.reach = old.reach
+	bird.speed = old.speed
+	bird.fly = info.fly
+	bird.backline = info.backline
+	bird.facing = -1.0
+	bird.cooldown = 0.6
+	bird.regrown = true
+	bird.spoils = 0.0
+	bird.x = unit.x
+	enemies.append(bird)
+	event.emit("rekindle", {"unit": bird})
+
+
+## World-Ending Dragonfire: inhale (takes extra damage), then breathe fire on the whole team tick by tick, and
+## finally the ground keeps burning.
+func _breathe(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	unit.breath -= dt
+	var spent := Data.INHALE_TIME + Data.BREATH_COUNT * Data.BREATH_TICK - maxf(unit.breath, 0.0)
+	while unit.puffs < Data.BREATH_COUNT and spent >= Data.INHALE_TIME + (unit.puffs + 0.5) * Data.BREATH_TICK:
+		unit.puffs += 1
+		if unit.puffs == 1:
+			event.emit("breath", {"unit": unit})
+		for ally in _alive(foes):
+			_hit(unit, ally, unit.atk * Data.BREATH_HIT / 100.0 * _spread(), false, "breath")
+			_ignite(unit, ally, float(unit.info.scorch), Data.SCORCH_TIME)
+	if unit.breath > 0.0:
+		return
+	unit.breath = 0.0
+	unit.cooldown = maxf(unit.cooldown, 0.8)
+	_scald(unit, 200.0, 200.0, Data.EMBER_TIME, Data.EMBER_BURN)
+	_summon(unit, "hoalinh", 2)
+
+
+## Attack rises by percent % of the starting value (additive, not compounding), and the body grows with it.
+func _thrive(unit: Unit, percent: float) -> void:
+	unit.atk *= (100.0 + unit.gain + percent) / (100.0 + unit.gain)
+	unit.size *= (100.0 + (unit.gain + percent) * Data.GROW_SIZE) / (100.0 + unit.gain * Data.GROW_SIZE)
+	unit.gain += percent
+	event.emit("grow", {"unit": unit})
+
+
+## The Sproutling grows over time: every few seconds its attack rises, up to a set number of times.
+func _sprout(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or unit.x >= WIDTH - 12.0 or unit.gain >= float(unit.info.grow) * Data.GROW_MAX - 0.01:
+		return
+	unit.aid = Data.GROW_EVERY
+	_thrive(unit, float(unit.info.grow))
+
+
+## Straw Effigy taunt: once it has closed in, every few seconds it forces the whole team and the spirit pets to
+## attack it for a while.
+func _provoke(unit: Unit, foes: Array[Unit], distance: float, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or distance > unit.reach + 40.0:
+		return
+	unit.aid = float(unit.info.taunt)
+	for foe in _alive(foes):
+		foe.taunter = unit
+		foe.taunted = Data.TAUNT_TIME
+	event.emit("taunt", {"unit": unit})
+
+
+## Wood Shaman sows a rebirth seed on the enemy nearest the team that has no seed and has never been reborn
+## (not on bosses, spirit fruits or young Sporefolk).
+func _bless(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or unit.x >= WIDTH - 12.0:
+		return
+	var front: Unit = null
+	for foe in _on_screen(enemies):
+		if foe != unit and foe.seed <= 0.0 and not foe.regrown and not foe.is_boss() and not foe.bud and not foe.info.has("ripen") and not foe.info.has("hatch") and (front == null or foe.x < front.x):
+			front = foe
+	if front == null:
+		return
+	unit.aid = Data.SEED_EVERY
+	front.seed = float(unit.info.seed)
+	event.emit("seed", {"unit": unit, "target": front})
+
+
+## A spirit fruit hangs in front of the team: if not killed in time it ripens and the mother tree grows stronger.
+func _ripen(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0:
+		return
+	unit.dead = true
+	if unit.master != null and not unit.master.dead:
+		_thrive(unit.master, float(unit.info.fruit))
+	event.emit("ripen", {"unit": unit, "tree": unit.master})
+
+
+## World Tree bears fruit: the fruits grow right in front of the team's front hero, so everyone can reach them.
+func _fruit(tree: Unit, count: int) -> void:
+	var d := state.fight_depth()
+	var info: Dictionary = Data.ENEMIES.linhqua
+	var lead := 0.0
+	for ally in _alive(heroes):
+		lead = maxf(lead, ally.x)
+	for i in count:
+		var pod := Unit.new()
+		pod.kind = "linhqua"
+		pod.info = info
+		pod.master = tree
+		pod.tint = tree.tint
+		pod.size = info.scale
+		pod.max_hp = Data.enemy_hp(d) * float(info.hp)
+		pod.hp = pod.max_hp
+		pod.atk = 0.0
+		pod.interval = info.interval
+		pod.reach = 0.0
+		pod.speed = 0.0
+		pod.fly = float(info.fly) + 12.0 * (i % 2)
+		pod.facing = -1.0
+		pod.aid = _first_aid(info)
+		pod.x = minf(lead + 24.0 + 22.0 * i, WIDTH - 40.0)
+		enemies.append(pod)
+		event.emit("fruit", {"unit": pod})
+
+
+## Young Sporefolk crawl out of the body of a Sporefolk (or mushroom boss) that just died.
+func _bud(parent: Unit, order: int) -> void:
+	var d := state.fight_depth()
+	var info: Dictionary = Data.ENEMIES.conam
+	var bud := Unit.new()
+	bud.kind = "conam"
+	bud.info = info
+	bud.bud = true
+	bud.tint = parent.tint
+	bud.size = float(info.scale) * Data.BUD_SCALE
+	bud.max_hp = Data.enemy_hp(d) * float(info.hp) * Data.BUD_HP
+	bud.hp = bud.max_hp
+	bud.atk = Data.enemy_atk(d) * float(info.atk) * Data.BUD_ATK
+	bud.interval = info.interval
+	bud.reach = float(info.range) + 6.0 * order
+	bud.speed = float(info.speed) * Data.ENEMY_PACE
+	bud.facing = -1.0
+	bud.cooldown = 0.5
+	bud.x = parent.x - 8.0 + 16.0 * order
+	enemies.append(bud)
+
+
+## A charmed hero stands still and hits the nearest teammate in range with weakened basic attacks.
+func _bewitched(unit: Unit, _dt: float) -> void:
+	var mate: Unit = null
+	for ally in _alive(friends()):
+		if ally != unit and absf(ally.x - unit.x) <= unit.reach and (mate == null or absf(ally.x - unit.x) < absf(mate.x - unit.x)):
+			mate = ally
+	if mate == null or unit.cooldown > 0.0:
+		return
+	unit.cooldown = unit.interval
+	unit.lunge = 1.0
+	unit.strike = absf(mate.x - unit.x)
+	if unit.strike > 6.0:
+		unit.facing = signf(mate.x - unit.x)
+	_hit(unit, mate, unit.atk * Data.CHARM_HIT / 100.0 * _spread(), false, "charm")
+
+
+## While the water is high or while burning, all of the team's healing is only partly effective.
+func _heal_rate(unit: Unit) -> float:
+	if not unit.is_ally():
+		return 1.0
+	var rate := 1.0 - Data.FLOOD_CHOKE / 100.0 if flood > 0.0 else 1.0
+	return rate * (1.0 - Data.SCORCH_CHOKE / 100.0) if unit.dotted("burn") else rate
+
+
+## Soulhook Angler: once it has closed in on the team, every few seconds it yanks the rearmost hero in front of it.
+## The yanked hero is stunned for a while, then walks back to the line.
+func _hook(unit: Unit, foes: Array[Unit], distance: float, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or distance > unit.reach + 20.0:
+		return
+	var prey: Unit = null
+	for foe in _alive(foes):
+		if foe.is_hero() and foe.hidden <= 0.0 and (prey == null or foe.x < prey.x):
+			prey = foe
+	if prey == null or unit.x - prey.x < Data.HOOK_MIN:
+		return
+	unit.aid = float(unit.info.hook)
+	if prey.relic == "bachhoa" and _raise_parasol(prey):
+		return
+	var from := prey.x
+	prey.x = unit.x - Data.HOOK_GAP
+	prey.stun = maxf(prey.stun, Data.HOOK_STUN)
+	prey.returning = true
+	prey.chasing = false
+	event.emit("hook", {"unit": unit, "target": prey, "from": from})
+	_hit(unit, prey, unit.atk * Data.HOOK_HIT / 100.0 * _spread(), false)
+
+
+## The seahorse blows a bubble to protect the enemy nearest the team that has none.
+func _bubble(unit: Unit, dt: float) -> void:
+	unit.aid -= dt
+	if unit.aid > 0.0 or unit.x >= WIDTH - 12.0:
+		return
+	var front: Unit = null
+	for foe in _on_screen(enemies):
+		if foe.shield <= 0.0 and (front == null or foe.x < front.x):
+			front = foe
+	if front == null:
+		return
+	unit.aid = Data.BUBBLE_EVERY
+	front.shield = minf(front.max_hp * float(unit.info.bubble) / 100.0, unit.max_hp * Data.BUBBLE_CAP)
+	front.shield_left = Data.BUBBLE_TIME
+	event.emit("bubble", {"unit": unit, "target": front})
+
+
+## Swell Burst: the boss swells behind a layer of shield. Break the shield in time and it deflates and is stunned;
+## otherwise it explodes.
+func _swell(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	if unit.shield <= 0.0:
+		unit.fuse = 0.0
+		unit.stun = Data.SWELL_DAZE
+		event.emit("deflate", {"unit": unit})
+		return
+	unit.fuse -= dt
+	if unit.fuse > 0.0:
+		return
+	unit.fuse = 0.0
+	unit.shield = 0.0
+	unit.lunge = 1.0
+	event.emit("blast", {"unit": unit, "big": true})
+	for foe in _alive(foes):
+		_hit(unit, foe, unit.atk * Data.SWELL_BLAST / 100.0 * _spread(), false)
+
+
+## What an enemy leaves behind when it dies: a pufferfish explodes, the rest of a fish school goes into a frenzy,
+## Sporefolk split off young, an Ember Sprite leaves a fire pool, a fire crow leaves a pile of ash.
+func _last_breath(unit: Unit) -> void:
+	if unit.info.has("split") and not unit.bud:
+		event.emit("split", {"unit": unit})
+		for i in int(unit.info.split):
+			_bud(unit, i)
+	if unit.info.has("puddle"):
+		_scald(unit, unit.x - 10.0, Data.PUDDLE_RADIUS, Data.PUDDLE_TIME, float(unit.info.puddle))
+	if unit.info.has("ashes") and not unit.regrown:
+		_ashes(unit)
+	if unit.info.has("blast"):
+		event.emit("blast", {"unit": unit, "big": false})
+		for ally in _alive(friends()):
+			if absf(ally.x - unit.x) <= Data.BLAST_RADIUS:
+				_hit(unit, ally, unit.atk * float(unit.info.blast) / 100.0 * _spread(), false, "blast")
+	if unit.info.has("avenge"):
+		for mate in _alive(enemies):
+			if mate != unit and mate.info.has("avenge"):
+				mate.add_buff("haste", float(unit.info.avenge), Data.AVENGE_TIME)
+				event.emit("frenzy", {"unit": mate})
+
+
+func _step_storm(dt: float) -> void:
+	if storm <= 0.0:
+		return
+	storm -= dt
+	_storm_tick -= dt
+	if _storm_tick > 0.0:
+		return
+	_storm_tick += 1.0
+	for ally in _alive(friends()):
+		# Divide by taken so everyone loses exactly that fraction of max health.
+		_hit(_storm_source, ally, ally.max_hp * Data.STORM_DRAIN / 100.0 / ally.taken, false, "storm")
+
+
+func _alive(units: Array[Unit]) -> Array[Unit]:
+	return units.filter(func(u: Unit) -> bool: return not u.dead)
+
+
+func _on_screen(units: Array[Unit]) -> Array[Unit]:
+	return units.filter(func(u: Unit) -> bool: return not u.dead and not u.buried and u.x < WIDTH - 12.0)
+
+
+func _spread() -> float:
+	return state.rng.randf_range(0.9, 1.1)
+
+
+func _shoot(unit: Unit, target: Unit, power: float, style: String, duration: float, splash: float) -> Shot:
+	var shot := Shot.new()
+	shot.source = unit
+	shot.target = target
+	shot.damage = unit.atk * power * _spread() * (1.5 if unit.body > 0.0 and not unit.is_ally() else 1.0)
+	shot.crit = _roll_crit(unit)
+	shot.style = style
+	shot.duration = duration
+	shot.splash = splash
+	shot.from_x = unit.x + 14.0 * unit.facing
+	shot.from_y = 24.0 + unit.fly
+	if unit.info.has("muzzle"):
+		shot.from_x = unit.x - float(unit.info.muzzle[0]) * unit.facing
+		shot.from_y = float(unit.info.muzzle[1]) + unit.fly
+	shot.x = shot.from_x
+	shot.y = shot.from_y
+	shots.append(shot)
+	event.emit("shoot", {"unit": unit, "style": style})
+	return shot
+
+
+## A flying sword falls from the sky, each one a beat after the previous.
+func _rain(unit: Unit, target: Unit, order: int, power: float, count: int) -> void:
+	var shot := _shoot(unit, target, power, "sword", 0.3, 0.0)
+	shot.from_x = target.x - 70.0 + state.rng.randf_range(-24.0, 24.0)
+	shot.from_y = 126.0
+	shot.x = shot.from_x
+	shot.y = shot.from_y
+	# More swords fall more densely, so the whole rain still lasts the same time.
+	shot.t = -order * 0.3 * 6.0 / count
+
+
+func _step_shots(dt: float) -> void:
+	for shot in shots:
+		shot.t += dt / shot.duration
+		var k := clampf(shot.t, 0.0, 1.0)
+		var arc := 26.0 if shot.style in ["spell", "venom", "hex", "spirit", "ember", "magma"] else 0.0
+		shot.x = lerpf(shot.from_x, shot.target.x, k)
+		shot.y = lerpf(shot.from_y, 20.0 + shot.target.fly, k) + sin(k * PI) * arc
+		if k < 1.0:
+			continue
+		if not shot.target.dead:
+			_hit(shot.source, shot.target, shot.damage, shot.crit)
+			if shot.basic:
+				_on_basic(shot.source, shot.target, shot.damage)
+			if shot.venom > 0.0 and not shot.target.dead:
+				_add_dot(shot.source, shot.target, "poison", shot.venom, Data.VENOM_TIME, Data.VENOM_STACKS)
+			_daze(shot.target, shot.numb, shot.ink)
+			_sap(shot.target, shot.sap)
+			_ignite(shot.source, shot.target, shot.scorch, shot.scorch_time)
+			if shot.stun > 0.0 and not shot.target.dead:
+				shot.target.stun = maxf(shot.target.stun, shot.stun)
+			if shot.big and shot.style == "fist":
+				event.emit("impact", {"unit": shot.target, "from": shot.source, "big": true})
+			if shot.style in ["smash", "geyser"]:
+				event.emit("smash", {"unit": shot.target, "big": false})
+		if shot.splash > 0.0:
+			var near: Array[Unit] = _around(shot.target, shot.splash)
+			if not shot.source.is_ally():
+				# Enemy lava splashes onto those standing nearby.
+				near = _alive(friends()).filter(func(ally: Unit) -> bool: return ally != shot.target and absf(ally.x - shot.target.x) <= shot.splash)
+			for foe in near:
+				_hit(shot.source, foe, shot.damage * 0.5 * (1.0 + shot.source.mod("splash") / 100.0), false)
+	shots = shots.filter(func(s: Shot) -> bool: return s.t < 1.0)
+
+
+## tag: "" is a direct hit; "poison", "burn", "crush" are damage over time; "thorns" is reflected damage;
+## "storm" is the sandstorm; "blast" is a pufferfish explosion; "charm" is a hit by a charmed hero;
+## "lava" is burning ground, "breath" is dragon's fire breath.
+func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> void:
+	if target.dead or (target.buried and tag == ""):
+		return
+	if not titan.is_empty() and titan.source != target and not titan.source.dead and titan.source.is_ally() == target.is_ally() and source.is_ally() != target.is_ally():
+		# The avatar takes the hit for the whole side.
+		target = titan.source
+	if target.buff("immortal") > 0.0 or target.last > 0.0:
+		return
+	var bearer := _bearer() if target.is_hero() and not source.is_ally() and not tag in ["storm", "pact"] and titan.is_empty() else null
+	if bearer != null and target != bearer:
+		# Blood Pact: part of this hit goes to the body cultivator. With an avatar up, the avatar already covers the team.
+		var part := bearer.mod("share") / 100.0
+		event.emit("pact", {"unit": bearer, "from": target})
+		_hit(source, bearer, damage * part, false, "pact")
+		damage *= 1.0 - part
+	if tag == "" and target.mod("dodge") > 0.0 and state.rng.randf() * 100.0 < target.mod("dodge"):
+		event.emit("dodge", {"unit": target})
+		return
+	if crit:
+		damage *= 2.0 + source.mod("crit_dmg") / 100.0
+	if target.awe > 0:
+		damage *= 1.0 - Data.AWE_GUARD / 100.0
+	if source.awe > 0:
+		damage *= 1.0 + (Data.AWE_RAGE * source.awe + Data.AWE_FURY * source.awe_time) / 100.0
+	if source.is_ally() and not target.is_ally():
+		damage *= _bonus(source, target)
+		# In a sandstorm, ranged fighters have a hard time hitting.
+		if storm > 0.0 and tag == "" and source.owner == null and not source.melee:
+			damage *= 1.0 - Data.STORM_BLIND / 100.0
+		# A crab shell blocks part of ranged attacks; melee fighters and spirit pets hit as usual.
+		if tag == "" and source.owner == null and not source.melee and target.info.has("shell"):
+			damage *= 1.0 - float(target.info.shell) / 100.0
+	# Bark takes a flat amount off each direct hit, but no more than a share of the hit:
+	# many small hits suffer the most, heavy hits and damage over time are barely affected.
+	if tag == "" and target.bark > 0.0:
+		damage -= minf(damage * Data.BARK_CAP, target.bark)
+	# A rock body cracks layer by layer: one direct hit, however heavy, only takes part of its health.
+	if tag == "" and target.info.has("crust"):
+		damage = minf(damage, target.max_hp * float(target.info.crust) / 100.0)
+	var raw := damage
+	var guard := maxf(target.buff("guard"), Data.ROLL_GUARD if target.rolling else 0.0)
+	if not titan.is_empty() and titan.source == target:
+		guard = maxf(guard, titan.guard)
+		titan.stored += damage * target.taken
+	if target.dream > 0.0:
+		target.dreamt += damage * target.taken
+	if target.blood > 0.0:
+		damage *= 1.0 - target.mod("hide") / 100.0 * target.blood / 100.0
+	damage = maxf(1.0, damage * target.taken * (1.0 - guard / 100.0))
+	target.flash = 1.0 if tag == "" else maxf(target.flash, 0.4)
+	if not source.is_ally() and tag == "":
+		_call_chasers(source)
+	event.emit("hit", {"unit": target, "source": source, "amount": damage, "crit": crit, "tag": tag})
+	var blocked := minf(target.shield, damage)
+	target.shield -= blocked
+	target.hp -= damage - blocked
+	if target.is_hero():
+		_gain_chi(target, CHI_HURT * damage / target.max_hp)
+		_gain_blood(target, Data.BLOOD_HURT * 100.0 * (damage - blocked * 0.5) / target.max_hp)
+	if target.asleep:
+		# Being hit wakes it up.
+		target.asleep = false
+		target.stun = 0.0
+	_after_hit(source, target, damage, tag)
+	if target.hp <= 0.0 and target.mod("undying") > 0.0 and not target.saved:
+		target.saved = true
+		target.hp = 1.0
+		_give_shield(target, target, target.mod("undying"), 5.0)
+	if target.hp <= 0.0 and target.mod("last") > 0.0 and not target.saved:
+		target.saved = true
+		target.hp = 1.0
+		target.last = target.mod("last")
+		event.emit("laststand", {"unit": target})
+	if target.hp <= 0.0 and target.seed > 0.0:
+		# Rebirth seed: stands back up once with part of its health.
+		target.hp = target.max_hp * target.seed / 100.0
+		target.seed = 0.0
+		target.regrown = true
+		event.emit("regrow", {"unit": target})
+	if target.hp <= 0.0:
+		_kill(target)
+		if source.last > 0.0 and not target.is_ally():
+			_stand_up(source)
+		if source.mod("reap") > 0.0 and not target.is_ally():
+			for slot in source.waits.size():
+				source.waits[slot] = maxf(0.0, source.waits[slot] - source.mod("reap"))
+	if crit and tag == "" and source.relic == "hatvi" and not target.dead:
+		_sting(source, target)
+	if tag == "" and target.mod("thorns") > 0.0 and not source.is_ally():
+		_hit(target, source, raw * target.mod("thorns") / 100.0, false, "thorns")
+	if target.info.has("curl") and not target.curled and not target.dead and target.hp < target.max_hp * 0.5:
+		target.curled = true
+		target.add_buff("guard", float(target.info.curl), Data.CURL_TIME)
+		event.emit("curl", {"unit": target})
+	# Enemy thorns strike back at melee attackers, each hit no more than a share of the thorn owner's attack.
+	var spikes := float(target.info.get("spikes", 0.0)) + target.buff("spikes")
+	if tag == "" and spikes > 0.0 and source.is_ally() and source.melee and not source.dead:
+		_hit(target, source, minf(damage * spikes / 100.0, target.atk * Data.SPIKES_CAP), false, "thorns")
+
+
+## The team's damage multiplier against an enemy, from the skill tree and temporary effects.
+func _bonus(source: Unit, target: Unit) -> float:
+	var ratio := target.hp / target.max_hp
+	var result := 1.0 + _aura("aura_dmg") / 100.0
+	result *= (1.0 + source.buff("atk") / 100.0) * (1.0 - source.buff("weak") / 100.0)
+	result *= 1.0 + target.buff("vuln") / 100.0
+	if source.kind == "quyen":
+		result *= 1.0 + Data.BLOOD_POWER / 100.0 * source.blood / 100.0
+		result *= 1.0 + source.mod("fury") * (1.0 - source.hp / source.max_hp)
+	if target.dotted("poison"):
+		result *= 1.0 + _aura("rot") / 100.0
+	if ratio < 0.4:
+		result *= 1.0 + source.mod("finish") / 100.0
+	if ratio > 0.7:
+		result *= 1.0 + source.mod("opener") / 100.0
+	if target.is_boss():
+		result *= 1.0 + source.mod("boss_dmg") / 100.0
+	var master := source.owner if source.owner != null else source
+	if mirror > 0.0:
+		result *= 1.0 + Relics.value("nghichlan", "dmg") / 100.0
+	if master.mod("pack") > 0.0:
+		# The giant beast counts as the whole pack.
+		var count := 0
+		for pet in _alive(pets):
+			count += maxi(1, pet.fused.size())
+		result *= 1.0 + master.mod("pack") / 100.0 * count
+	return result
+
+
+## What the attacker gets back, and finishing off enemies near death.
+func _after_hit(source: Unit, target: Unit, damage: float, tag: String) -> void:
+	var leech := source.leech + source.buff("leech") / 100.0
+	if tag in ["poison", "lotus"]:
+		leech += source.mod("drain") / 100.0
+	if tag == "phoenix":
+		for dot in target.dots:
+			if dot.id == tag:
+				_warm(source, damage * float(dot.heal))
+	if leech > 0.0 and not source.dead:
+		_restore(source, damage * leech * _heal_rate(source))
+	if source.mod("mercy") > 0.0:
+		var ally := _weakest(friends())
+		if ally != null:
+			_restore(ally, damage * source.mod("mercy") / 100.0 * _heal_rate(ally))
+	if source.mod("execute") > 0.0 and not target.is_boss() and not target.is_ally() and target.hp < target.max_hp * source.mod("execute") / 100.0:
+		target.hp = 0.0
+
+
+## When a ranged enemy hits someone in the team, the melee fighters go after it.
+func _call_chasers(shooter: Unit) -> void:
+	for ally in friends():
+		if ally.melee and not ally.dead and shooter.reach > ally.reach and absf(shooter.x - ally.x) > ally.reach:
+			ally.chasing = true
+
+
+func _heal(unit: Unit, amount: float, source: Unit = null) -> void:
+	if source != null:
+		amount *= 1.0 + source.mod("heal_pct") / 100.0
+	amount *= _heal_rate(unit)
+	_restore(unit, amount)
+	event.emit("heal", {"unit": unit, "amount": amount})
+
+
+## Adds health during battle. For the carrier of Whispering Tide Conch, the excess becomes a qi shield.
+func _restore(unit: Unit, amount: float) -> void:
+	if unit.last > 0.0:
+		return
+	var extra := unit.hp + amount - unit.max_hp
+	unit.hp = minf(unit.max_hp, unit.hp + amount)
+	if extra > 0.0 and unit.relic == "thinhtrieu":
+		var brim := unit.max_hp * Relics.value("thinhtrieu", "cap") / 100.0
+		if unit.shield <= brim:
+			unit.shield = minf(brim, unit.shield + extra)
+			unit.shield_left = maxf(unit.shield_left, TIDE_TIME)
+
+
+func _kill(unit: Unit) -> void:
+	unit.dead = true
+	unit.hp = 0.0
+	unit.last = 0.0
+	unit.body = 0.0
+	unit.blood *= 0.5
+	event.emit("death", {"unit": unit})
+	if unit.is_hero():
+		unit.revive = REVIVE_TIME
+		unit.channel = 0.0
+		unit.windup = 0.0
+		return
+	if unit.owner != null:
+		return
+	if state.trial_hero >= 0 and unit.is_boss():
+		# When the founding master concedes, their giant beast vanishes too.
+		for foe in _alive(enemies):
+			foe.dead = true
+			event.emit("death", {"unit": foe})
+	_last_breath(unit)
+	_spread_venom(unit)
+	if unit.spoils <= 0.0:
+		return
+	state.kills += 1
+	if state.secret >= 0 or state.trial_hero >= 0:
+		# Secret realms and the Grounds of Inheritance give no experience or spirit stones; rewards are in the boss's box.
+		return
+	var d := state.current_depth()
+	var worth: float = [1.0, 3.5, 12.0, 24.0][unit.rank] * (Data.BUD_WORTH if unit.bud else 1.0)
+	var gained := state.add_gold(Data.enemy_gold(d) * worth)
+	event.emit("coin", {"unit": unit, "amount": gained})
+	for ally in heroes:
+		# A fallen hero still learns half, so as not to fall behind.
+		var before := state.hero_stats(ally.hero)
+		if state.add_xp(ally.hero, Data.enemy_xp(d) * worth * (0.5 if ally.dead else 1.0)):
+			var after := state.hero_stats(ally.hero)
+			event.emit("level", {"unit": ally, "hp": after.hp - before.hp, "atk": after.atk - before.atk})
+	for index in state.bench():
+		state.add_xp(index, Data.enemy_xp(d) * worth * Data.BENCH_XP)
