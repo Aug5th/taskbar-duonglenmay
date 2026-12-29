@@ -128,6 +128,8 @@ func _final(opt: Dictionary) -> void:
 
 
 var _last_boss := 0
+## Enemies defeated in the latest won run.
+var _last_count := 45.0
 
 
 static func _camp(opt: Dictionary, night: int) -> String:
@@ -158,6 +160,7 @@ func _attempt(night: int) -> Dictionary:
 	var sim := Sim.new(s)
 	s.changed.connect(sim.refresh_stats)
 	var result := {"won": false, "done": false, "kills": 0.0}
+	var before := s.kills
 	sim.event.connect(func(kind: String, info: Dictionary) -> void:
 		if kind == "coin":
 			result.kills += [1.0, 3.5, 12.0, 24.0][info.unit.rank] * (Data.BUD_WORTH if info.unit.bud else 1.0)
@@ -176,6 +179,8 @@ func _attempt(night: int) -> Dictionary:
 	sim.claim_box()
 	s.changed.disconnect(sim.refresh_stats)
 	_last_boss = int(boss * DT)
+	if result.won:
+		_last_count = s.kills - before
 	return {"won": result.won, "time": ticks * DT / 60.0, "kills": result.kills}
 
 
@@ -196,6 +201,7 @@ func _farm(night: int, kills: float, minutes: float) -> void:
 	s.gold += kills * Data.enemy_gold(d)
 	for i in s.heroes.size():
 		s.add_xp(i, kills * Data.enemy_xp(d) * (1.0 if i in team else Data.BENCH_XP))
+	s.add_pet_kills(_last_count)
 	for item in s.roll_box(night):
 		if item.has("kind"):
 			s.gain_loot(item)

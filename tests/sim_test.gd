@@ -82,6 +82,7 @@ func _initialize() -> void:
 		_test_hatching()
 		_test_bloods()
 		_test_core_refund()
+		_test_pet_xp()
 		_test_pet_growth()
 		_test_pet_wash()
 		_test_pet_save()
@@ -3374,7 +3375,7 @@ func _test_hatching() -> void:
 	check(is_equal_approx(Companions.top_odds(0), 9.0) and is_equal_approx(Companions.top_odds(3), 16.5), "ủ đủ thì Địa, Thiên từ 9% lên 16.5%")
 
 
-## Bloodlines: odds, the promise of a Rare one, and that nothing in a pet's life changes them.
+## Bloodlines: odds, and that nothing in a pet's life changes them.
 func _test_bloods() -> void:
 	var s := State.new()
 	s.rng.seed = 21
@@ -3384,22 +3385,14 @@ func _test_bloods() -> void:
 		seen[Companions.roll_blood(s.rng)] += 1
 	for blood in 3:
 		check(absf(seen[blood] / 400.0 - Companions.BLOOD_ODDS[blood]) < 0.8, "Huyết Mạch %d ra %.1f%%" % [blood, seen[blood] / 400.0])
-	var dry := 0
-	var longest := 0
 	var rares := 0
 	for k in 8000:
 		s.ready_eggs.assign([{"kind": 2, "warmth": 0}])
 		var pet: Dictionary = s.companions[s.hatch()]
-		dry += 1
-		if pet.blood == Companions.Blood.RARE:
-			rares += 1
-			longest = maxi(longest, dry)
-			dry = 0
-		check(s.rare_wait[2] == dry and s.rare_wait[1] == 0, "đếm riêng từng loài")
+		rares += int(pet.blood == Companions.Blood.RARE)
 		s.companions.clear()
 		s.mate_pick = -1
-	# (1 - 0.95^25) / 0.05 = 14.45 eggs on average.
-	check(longest == Companions.RARE_PITY and absf(8000.0 / rares - 14.45) < 1.6, "trung bình %.1f quả một Dị Chủng, chậm nhất %d" % [8000.0 / rares, longest])
+	check(absf(rares / 80.0 - 5.0) < 0.9, "ấp thật cũng ra %.1f%% Dị Chủng, không có bảo hiểm" % (rares / 80.0))
 	var plain := Companions.newborn(1, [2, 2, 2])
 	var rare := Companions.newborn(1, [2, 2, 2], Companions.Blood.RARE)
 	var twin := Companions.newborn(1, [2, 2, 2], Companions.Blood.TWIN)
@@ -3461,6 +3454,7 @@ func _test_core_refund() -> void:
 	var s := State.new()
 	s.companions.assign([Companions.newborn(0, [0, 0, 0]), Companions.newborn(1, [0, 0, 0])])
 	check(s.refund(0).is_empty(), "chưa ăn gì thì không hoàn gì")
+	s.companions[0].kills = INF
 	s.cores.assign([10, 9, 8, 0, 0, 0, 0, 0])
 	for k in 19:
 		s.feed(0)
@@ -3472,10 +3466,95 @@ func _test_core_refund() -> void:
 	check(s.cores == [4, 9, 8, 0, 0, 0, 0, 0] and s.companions.size() == 1, "thả xong yêu đan về kho")
 
 
+## Pets learn from kills, but only a demon core turns a full bar into a level.
+func _test_pet_xp() -> void:
+	var s := State.new()
+	s.companions.assign([Companions.newborn(0, [0, 0, 0]), Companions.newborn(1, [0, 0, 0])])
+	s.set_mate(0, 0)
+	s.field_mate()
+	var pet := s.companions[0]
+	s.cores[0] = 99
+	check(Companions.kills_need(1) == 20 and Companions.kills_need(59) == 150, "cấp 1 cần 20 con, cấp 59 cần 150 con")
+	check(not s.can_feed(0) and not s.feed(0) and s.cores[0] == 99, "chưa đủ kinh nghiệm thì có yêu đan cũng không ăn")
+	for k in 19:
+		s.add_pet_kills(1.0)
+	check(not s.feed(0) and pet.kills == 19.0 and s.companions[1].kills == 0.0, "mỗi con quái là 1, con ở nhà không nhận gì")
+	s.add_pet_kills(2.0)
+	check(pet.level == 1 and s.can_feed(0) and not s.can_feed(1), "đầy thanh thì chờ cho ăn, không tự lên cấp")
+	check(s.feed(0) and pet.level == 2 and s.cores[0] == 98 and pet.kills == 1.0 and not s.feed(0), "ăn một viên lên một cấp, phần dư giữ lại")
+	s.add_pet_kills(1e30)
+	check(Companions.levels_ready(pet) == Companions.LEVEL_STORE and s.companions[1].kills == 0.0, "trữ nhiều nhất %d cấp" % Companions.levels_ready(pet))
+	for k in 9:
+		s.feed(0)
+	check(pet.level == 7 and s.cores[0] == 93, "ăn hết phần đã trữ rồi dừng: cấp %d" % pet.level)
+	s.cores.fill(0)
+	s.add_pet_kills(1e30)
+	check(not s.can_feed(0), "đủ kinh nghiệm mà hết yêu đan thì chờ")
+	pet.level = 20
+	pet.kills = 0.0
+	s.cores[0] = 99
+	s.add_pet_kills(1e30)
+	check(pet.kills == 0.0 and Companions.levels_ready(pet) == 0 and not s.feed(0), "đầy cấp mà chưa tiến hóa thì không nhận kinh nghiệm")
+	pet.level = 18
+	s.add_pet_kills(1e30)
+	check(Companions.levels_ready(pet) == 2 and s.feed(0) and s.feed(0) and pet.level == 20 and pet.kills < 1.0, "gần đầy cấp thì chỉ trữ tới cấp 20: còn dư %s" % pet.kills)
+	s.best_depth = Data.depth(21, 1)
+	s.herbs.assign([{"id": 0, "years": 60}, {"id": 0, "years": 60}])
+	check(s.evolve(0) and pet.level == 21, "tiến hóa")
+	s.add_pet_kills(1.0)
+	check(is_equal_approx(pet.kills, 1.0), "tiến hóa xong thì nhận tiếp")
+	pet.merge({"form": 2, "level": 60, "kills": 0.0}, true)
+	s.add_pet_kills(1e60)
+	check(pet.kills == 0.0, "cấp 60 thì thôi nhận")
+	s.set_mate(1, 0)
+	s.add_pet_kills(1.0)
+	check(s.companions[1].kills == 0.0, "vừa chọn, chưa ra trận thì chưa nhận")
+	s.field_mate()
+	s.add_pet_kills(1.0)
+	check(s.companions[1].kills == 1.0, "ra trận rồi thì nhận")
+	s.rest_mate()
+	s.field_mate()
+	s.add_pet_kills(1.0)
+	check(s.companions[1].kills == 1.0, "cả bầy nghỉ thì không con nào nhận")
+	for level in range(1, 60):
+		var full := Companions.newborn(0, [0, 0, 0])
+		full.merge({"level": level, "form": 0 if level < 20 else 1 if level < 40 else 2}, true)
+		full.kills = Companions.kills_room(full)
+		check(Companions.levels_ready(full) == mini(Companions.LEVEL_STORE, Companions.CAPS[full.form] - level), "cấp %d trữ đầy thì lên được %d cấp" % [level, Companions.levels_ready(full)])
+	# Mulin's passive helps pets too, and each level asks for more than the one before.
+	var t := State.new()
+	t.companions.append(Companions.newborn(4, [0, 0, 0]))
+	t.set_mate(0, 0)
+	t.field_mate()
+	t.add_pet_kills(1.0)
+	check(is_equal_approx(t.companions[0].kills, 1.06), "bị động Mộc Linh cộng cả cho linh sủng")
+	for level in range(2, 60):
+		check(Companions.kills_need(level) > Companions.kills_need(level - 1), "cấp %d cần nhiều hơn cấp trước" % level)
+	# A strong enemy counts the same as a weak one.
+	for night: int in [2, 28, 58]:
+		var there := _mated("gau", 0)
+		there.state.companions[0].merge({"level": 1, "kills": 0.0}, true)
+		there.state.night = night
+		there._kill(_foe(there, "soi", 300.0))
+		there._kill(_foe(there, "langvuong", 300.0, 2))
+		check(there.state.companions[0].kills == 2.0, "cảnh %d: hai con quái là 2 kinh nghiệm" % night)
+	# From real kills on the main road, none from secret realms.
+	var sim := _mated("gau", 0)
+	var one := sim.state.companions[0]
+	one.merge({"level": 1, "kills": 0.0}, true)
+	sim._kill(_foe(sim, "soi", 300.0))
+	check(one.kills == 1.0, "hạ quái thì có kinh nghiệm")
+	one.kills = 0.0
+	sim.state.secret = 0
+	sim._kill(_foe(sim, "soi", 300.0))
+	check(one.kills == 0.0, "bí cảnh không cho kinh nghiệm")
+
+
 func _test_pet_growth() -> void:
 	var s := State.new()
 	s.companions.append(Companions.newborn(4, [0, 0, 0]))
 	var pet := s.companions[0]
+	pet.kills = INF
 	check(not s.feed(0), "không có yêu đan thì không ăn")
 	s.cores.assign([0, 2, 40, 0, 0, 0, 0, 0])
 	check(s.food_core() == 1 and s.feed(0) and s.feed(0) and s.feed(0) and s.cores[1] == 0 and s.cores[2] == 39 and pet.level == 4, "ăn bậc thấp trước, mỗi viên một cấp")
@@ -3556,9 +3635,9 @@ func _test_pet_save() -> void:
 	s.companions[1].merge({"form": 2, "level": 52, "talent": 1, "miss": [3, 0, 9] as Array[int]}, true)
 	s.marrow = 17
 	s.egg_wait.assign([6, 3])
-	s.rare_wait.assign([0, 24, 0, 1, 0, 0])
 	s.ready_eggs.assign([{"kind": 2, "warmth": 3}])
 	s.companions[0].blood = Companions.Blood.RARE
+	s.companions[0].kills = 13.0
 	s.companions[1].eaten.assign([1, 2, 0, 0, 0, 0, 0, 5])
 	s.companions[0].eaten.assign([0, 0, 0, 0, 0, 0, 0, 0])
 	s.hatched = 4
@@ -3569,7 +3648,7 @@ func _test_pet_save() -> void:
 	back.clock = s.clock
 	back.save_path = s.save_path
 	back.load_game()
-	for key: String in ["eggs", "nest", "ready_eggs", "companions", "marrow", "egg_wait", "rare_wait", "hatched", "egg_gifts", "mate_pick", "mate_owner"]:
+	for key: String in ["eggs", "nest", "ready_eggs", "companions", "marrow", "egg_wait", "hatched", "egg_gifts", "mate_pick", "mate_owner"]:
 		check(back.get(key) == s.get(key), "lưu và nạp %s: %s" % [key, back.get(key)])
 	check(back.companions[1].apt is Array[int] and back.companions[1].miss is Array[int], "nạp xong vẫn đúng kiểu")
 	check(str(s.to_dict().eggs) == str(["rong", "gau"]) and s.eggs == [5, 0], "lưu theo tên loài, không đụng tới trạng thái đang chơi")
@@ -3597,7 +3676,7 @@ func _test_pet_save() -> void:
 	check(back.companions[1].blood == Companions.Blood.RARE and back.companions[0].blood in [0, 1, 2] and back.companions[0].eaten[0] == 46, "pet cũ được quay Huyết Mạch và tính lại yêu đan đã ăn: %s" % [back.companions[0].eaten])
 	check(back.mate_pick == 1 and back.mate_owner in back.team, "chủ nhân lạ thì theo người trong đội")
 	# Saves from before pets get the eggs promised along the road they have travelled, exactly once.
-	for key: String in ["eggs", "nest", "ready_eggs", "companions", "marrow", "egg_wait", "rare_wait", "hatched", "egg_gifts"]:
+	for key: String in ["eggs", "nest", "ready_eggs", "companions", "marrow", "egg_wait", "hatched", "egg_gifts"]:
 		data.erase(key)
 	for case: Array in [[Data.depth(15, 5), []], [Data.depth(16, 1), [0]], [Data.depth(35, 2), [0, 1, 2]], [Data.depth(Data.LAST_NIGHT + 1, 1), [0, 1, 2, 3, 4, 5]]]:
 		data.best_depth = case[0]

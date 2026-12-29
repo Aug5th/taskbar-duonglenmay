@@ -2934,7 +2934,7 @@ func _build_nest(box: VBoxContainer) -> void:
 		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		box.add_child(note)
 	else:
-		_hover.append({"node": field, "index": -1, "tip": _blood_odds(int(egg.kind))})
+		_hover.append({"node": field, "index": -1, "tip": _blood_odds()})
 		_fill_nest(box, egg)
 	var gap := Control.new()
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2950,12 +2950,11 @@ func _build_nest(box: VBoxContainer) -> void:
 		row.add_child(_label("+%d" % (state.eggs.size() - Companions.EGG_SLOTS), 10, GOLD))
 
 
-## What an egg of this species may hatch into, for its hover box.
-func _blood_odds(kind: int) -> Array[Array]:
+## The bloodlines an egg may hatch into, for its hover box.
+static func _blood_odds() -> Array[Array]:
 	var tip: Array[Array] = [[Loc.t("UI_BLOOD_TITLE"), Color.WHITE]]
-	for blood: int in [Companions.Blood.RARE, Companions.Blood.TWIN]:
-		tip.append(["%s %s%%" % [Loc.t(Companions.BLOODS[blood]), _trim("%.1f" % Companions.BLOOD_ODDS[blood])], Color(Companions.BLOOD_COLORS[blood])])
-	tip.append([Loc.t("UI_BLOOD_PITY") % [Companions.RARE_PITY, state.rare_wait[kind]], DIM])
+	for blood: int in [Companions.Blood.RARE, Companions.Blood.TWIN, Companions.Blood.NONE]:
+		tip.append(["%s %s%%: %s" % [Loc.t(Companions.BLOODS[blood]), _trim("%.1f" % Companions.BLOOD_ODDS[blood]), Companions.blood_text(blood)], Color(Companions.BLOOD_COLORS[blood])])
 	return tip
 
 
@@ -3092,6 +3091,7 @@ func _pet_button(index: int) -> Button:
 			var at := Vector2(6 + line * 14, 5)
 			gems.draw_colored_polygon([at + Vector2(0, -5), at + Vector2(5, 0), at + Vector2(0, 5), at + Vector2(-5, 0)], Data.RARITY_COLORS[pet.apt[line]]))
 	button.add_child(gems)
+	gems.draw.connect(func() -> void: _draw_feed_mark(gems, index, Vector2(62, 0)))
 	if pet.blood != Companions.Blood.NONE:
 		# A star after the aptitudes tells a bloodline apart at a glance.
 		var star := Control.new()
@@ -3134,7 +3134,7 @@ func _fill_pet(side: VBoxContainer, index: int) -> void:
 		badge.add_theme_constant_override("outline_size", 5)
 		yard.add_child(badge)
 	_hover.append({"node": yard, "index": -1, "tip": [
-		[Loc.t(Companions.BLOODS[blood]) if blood != Companions.Blood.NONE else Loc.t("UI_BLOOD_NONE"), tint],
+		[Loc.t(Companions.BLOODS[blood]), tint],
 		[Companions.blood_text(blood), INK], [Loc.t("UI_BLOOD_FIXED"), DIM]]})
 	var about := VBoxContainer.new()
 	about.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3148,6 +3148,7 @@ func _fill_pet(side: VBoxContainer, index: int) -> void:
 	var gap := Control.new()
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	about.add_child(gap)
+	about.add_child(_pet_xp_bar(pet))
 	about.add_child(_growth_button(index))
 
 	var apts := VBoxContainer.new()
@@ -3239,12 +3240,50 @@ func _mate_slot(who: int) -> Button:
 			tip.append([Loc.t("UI_PET_NEXT"), GOLD])
 		tip.append([Loc.t("UI_PET_SLOT_OPEN"), DIM])
 	button.add_child(icon)
+	icon.draw.connect(func() -> void: _draw_feed_mark(icon, held, Vector2(0, 0)))
 	button.pressed.connect(func() -> void:
 		if state.mate_pick >= 0:
 			_pet_pick = state.mate_pick
 		_open_cave(Cave.PEN, _pill))
 	_hover.append({"node": button, "index": -1, "tip": tip})
 	return button
+
+
+## Experience toward the next level, or how many levels are ready to be fed.
+func _pet_xp_bar(pet: Dictionary) -> Control:
+	var bar := ProgressBar.new()
+	bar.name = "pet_xp"
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 12
+	bar.max_value = 1.0
+	bar.step = 0.0
+	var words := _label("", 9, INK)
+	words.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	words.offset_top = -2.0
+	words.offset_bottom = -2.0
+	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	words.add_theme_color_override("font_outline_color", Color("100f18"))
+	words.add_theme_constant_override("outline_size", 3)
+	bar.add_child(words)
+	var calm := _box(Color("4a8fb0"), Color.TRANSPARENT, 2, 0.0)
+	var full := _box(Color("b8862a"), Color.TRANSPARENT, 2, 0.0)
+	_live.append(func() -> void:
+		var ready := Companions.levels_ready(pet)
+		var capped: bool = pet.level >= Companions.CAPS[pet.form]
+		var part := minf(1.0, float(pet.kills) / Companions.kills_need(pet.level)) if not capped else 1.0
+		bar.value = part
+		bar.add_theme_stylebox_override("fill", full if ready > 0 or capped else calm)
+		words.text = Loc.t("UI_PET_XP_CAP") if capped else Loc.t("UI_PET_XP_READY") % ready if ready > 0 else Loc.t("UI_PET_XP") % [int(pet.kills), Companions.kills_need(pet.level)])
+	_hover.append({"node": bar, "index": -1, "tip": [
+		[Loc.t("UI_PET_XP_TIP"), Color.WHITE], [Loc.t("UI_PET_XP_REST"), INK], [Loc.t("UI_PET_XP_STORE") % Companions.LEVEL_STORE, DIM]]})
+	return bar
+
+
+## Green arrow on a pet that can be fed a level right now, like the one on gear that can be refined.
+func _draw_feed_mark(control: Control, index: int, at: Vector2) -> void:
+	if index >= 0 and index < state.companions.size() and state.can_feed(index):
+		control.draw_colored_polygon([at + Vector2(0, 8), at + Vector2(10, 8), at + Vector2(5, 0)], Color("0f1a10"))
+		control.draw_colored_polygon([at + Vector2(2, 7), at + Vector2(8, 7), at + Vector2(5, 2)], GOOD)
 
 
 ## Feed, evolve, or nothing left to do.
@@ -3256,7 +3295,10 @@ func _growth_button(index: int) -> Button:
 	if not state.at_form_cap(index):
 		var core := state.food_core()
 		button.text = Loc.t("UI_PET_FEED")
-		button.disabled = core < 0
+		# Experience keeps coming in during battle, so this must be rechecked every frame.
+		_live.append(func() -> void:
+			button.disabled = not state.can_feed(index)
+			button.add_theme_color_override("font_color", GOLD))
 		button.pressed.connect(func() -> void: _pen_do(state.feed.bind(index)))
 		var tip: Array[Array] = [[Loc.t("UI_PET_FEED_TIP"), Color.WHITE]]
 		if core < 0:

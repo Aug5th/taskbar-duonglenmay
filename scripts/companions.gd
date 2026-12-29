@@ -26,7 +26,13 @@ const BITE_TIME := 1.4
 ## Drawing scale of each form in battle.
 const SIZES: Array[float] = [2.0, 1.8, 1.6]
 
-## Evolving costs this many demon cores and mature herbs. One demon core feeds one level.
+## A pet's experience is simply how many enemies it helped to defeat, whatever their strength: this many for level 1,
+## rising evenly to this many for the last level.
+const KILLS: Array[float] = [20.0, 150.0]
+## Experience for at most this many levels can wait to be fed, so nobody can idle for days and feed it all at once.
+const LEVEL_STORE := 5
+
+## Evolving costs this many demon cores and mature herbs. A level costs one demon core, once there is enough experience.
 const EVOLVE_CORES := 8
 const EVOLVE_HERBS := 2
 
@@ -52,12 +58,10 @@ const WARM_SPLIT: Array[float] = [0.0, 0.0, 0.5, 0.3, 0.2]
 ## Bloodline, rolled on hatching and never changed again. TWIN: bites may land twice. RARE: own colors, both talents
 ## of the last form, and stronger bites and skill. The better the bloodline, the stronger the passive (AURA_BONUS, in %).
 enum Blood { NONE, TWIN, RARE }
-const BLOODS: Array[String] = ["", "MATE_BLOOD_1", "MATE_BLOOD_2"]
+const BLOODS: Array[String] = ["MATE_BLOOD_0", "MATE_BLOOD_1", "MATE_BLOOD_2"]
 const BLOOD_TEXTS: Array[String] = ["MATE_BLOOD_0_TEXT", "MATE_BLOOD_1_TEXT", "MATE_BLOOD_2_TEXT"]
 const BLOOD_COLORS: Array[String] = ["9aa79f", "8fd8ff", "ff9ae0"]
 const BLOOD_ODDS: Array[float] = [75.0, 20.0, 5.0]
-## This many eggs of one species in a row without a RARE one make the last of them RARE.
-const RARE_PITY := 25
 const TWIN_BITE := 50.0
 const RARE_POWER := 1.4
 const AURA_BONUS: Array[float] = [0.0, 15.0, 25.0]
@@ -120,7 +124,7 @@ static func find(id: String) -> int:
 ## A pet fresh out of its egg. apt: grade of each line. miss: re-rolls of each line since it last improved.
 ## talent: 0 or 1, -1 while none is chosen. eaten: demon cores spent on it, by tier.
 static func newborn(kind: int, apt: Array[int], blood := Blood.NONE) -> Dictionary:
-	return {"kind": kind, "level": 1, "form": 0, "apt": apt, "miss": [0, 0, 0] as Array[int], "talent": -1, "blood": blood, "eaten": [] as Array[int]}
+	return {"kind": kind, "level": 1, "form": 0, "apt": apt, "miss": [0, 0, 0] as Array[int], "talent": -1, "kills": 0.0, "blood": blood, "eaten": [] as Array[int]}
 
 
 static func odds(warmth: int) -> Array[float]:
@@ -146,10 +150,9 @@ static func roll_grade(rng: RandomNumberGenerator, warmth := 0) -> int:
 	return 0
 
 
-## dry: eggs of this species hatched since its last RARE one.
-static func roll_blood(rng: RandomNumberGenerator, dry := 0) -> Blood:
+static func roll_blood(rng: RandomNumberGenerator) -> Blood:
 	var roll := rng.randf() * 100.0
-	if dry + 1 >= RARE_PITY or roll < BLOOD_ODDS[Blood.RARE]:
+	if roll < BLOOD_ODDS[Blood.RARE]:
 		return Blood.RARE
 	return Blood.TWIN if roll < BLOOD_ODDS[Blood.RARE] + BLOOD_ODDS[Blood.TWIN] else Blood.NONE
 
@@ -160,6 +163,31 @@ static func is_rare(pet: Dictionary) -> bool:
 
 static func _blood_power(pet: Dictionary) -> float:
 	return RARE_POWER if is_rare(pet) else 1.0
+
+
+## Enemies to defeat before leaving this level.
+static func kills_need(level: int) -> int:
+	return roundi(remap(level, 1, CAPS[-1] - 1, KILLS[0], KILLS[1]))
+
+
+## Experience a pet can hold: enough for its next LEVEL_STORE levels of this form. At the top level it learns nothing
+## until it evolves.
+static func kills_room(pet: Dictionary) -> float:
+	var total := 0.0
+	for level in range(int(pet.level), mini(int(pet.level) + LEVEL_STORE, CAPS[pet.form])):
+		total += kills_need(level)
+	return total
+
+
+## How many levels the experience held is enough for.
+static func levels_ready(pet: Dictionary) -> int:
+	var left := float(pet.kills)
+	var level := int(pet.level)
+	# The tiny allowance absorbs rounding, or a store filled to the brim would count one level short.
+	while level < CAPS[pet.form] and left >= kills_need(level) * 0.999999:
+		left -= kills_need(level)
+		level += 1
+	return level - int(pet.level)
 
 
 ## The scene that must be unlocked before a pet can take this form.

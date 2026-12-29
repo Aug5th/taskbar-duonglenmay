@@ -3410,6 +3410,7 @@ func _kill(unit: Unit) -> void:
 			event.emit("level", {"unit": ally, "hp": after.hp - before.hp, "atk": after.atk - before.atk})
 	for index in state.bench():
 		state.add_xp(index, Data.enemy_xp(d) * worth * Data.BENCH_XP)
+	state.add_pet_kills(1.0)
 
 
 # --- Spirit pet of the team ---------------------------------------------------

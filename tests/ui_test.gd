@@ -1214,7 +1214,7 @@ func _test_pen(state: RefCounted) -> void:
 	await _press(_named("warm"))
 	check(state.nest.warmth == 1 and state.herbs.size() == 2 and _has_button("Ủ linh thảo 1/3"), "ủ một cây")
 	await _point(main.ui._content.find_child("warm", true, false).get_parent().get_child(1))
-	check(_has_text("Dị Chủng 5%") and _has_text("Chậm nhất quả thứ 25"), "rê vào ổ thấy tỉ lệ Huyết Mạch")
+	check(_has_text("Dị Chủng 5%") and _has_text("Song Nha 20%") and _has_text("Thường 75%"), "rê vào ổ thấy tỉ lệ Huyết Mạch")
 	for kind: int in [2, 3]:
 		state.gain_loot({"kind": "egg", "id": kind})
 	await _frames(3)
@@ -1236,10 +1236,17 @@ func _test_pen(state: RefCounted) -> void:
 	state.cores[0] = 30
 	state.changed.emit()
 	await _frames(3)
+	check(_named("grow").disabled and _has_text("Kinh nghiệm 0/20"), "chưa đủ kinh nghiệm thì chưa cho ăn được")
+	await _point(_named("pet_xp"))
+	check(_has_text("Mỗi con quái hạ trên đường chính được 1") and _has_text("Chỉ con đang ra trận mới nhận"), "rê vào thanh kinh nghiệm có giải thích")
+	state.companions[0].kills = 24.0
+	state.changed.emit()
+	await _frames(3)
+	check(not _named("grow").disabled and _has_text("Đủ kinh nghiệm lên 1 cấp"), "đầy thanh thì cho ăn được")
 	await _point(_named("grow"))
 	check(_has_text("Ăn tiếp: Yêu Đan nhất giai (đang có 30)"), "rê vào nút cho ăn thấy sẽ tốn viên nào")
 	await _press(_named("grow"))
-	check(state.companions[0].level == 2 and state.cores[0] == 29, "cho ăn một viên lên một cấp")
+	check(state.companions[0].level == 2 and state.cores[0] == 29 and _named("grow").disabled, "cho ăn một viên lên một cấp")
 	state.companions[0].level = 20
 	state.changed.emit()
 	await _frames(3)
@@ -1346,6 +1353,7 @@ func _check_pen_words(code: String, state: RefCounted) -> void:
 						var pet: Dictionary = main.ui.Companions.newborn(kind, [grade, grade, grade] as Array[int])
 						pet.merge({"form": form, "level": [20, 40, 60][form] if full else [1, 21, 41][form], "talent": talent}, true)
 						pet.blood = [0, 1, 2][cases % 3]
+						pet.kills = main.ui.Companions.kills_room(pet) * [0.0, 0.3, 1.0][cases % 3]
 						state.ready_eggs.assign([{"kind": kind, "warmth": 1}, {"kind": 0, "warmth": 1}] if full else [])
 						state.companions.assign([pet])
 						state.mate_pick = 0 if grade == 0 else -1

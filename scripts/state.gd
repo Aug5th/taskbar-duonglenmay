@@ -90,10 +90,8 @@ var mate_owner := -1
 var fielded: Dictionary = {}
 ## Used to re-roll aptitudes.
 var marrow := 0
-## Scene bosses and great bosses in a row without an egg, eggs hatched so far, and for each species the eggs hatched
-## since its last Rare pet.
+## Scene bosses and great bosses in a row without an egg, and eggs hatched so far.
 var egg_wait: Array[int] = []
-var rare_wait: Array[int] = []
 var hatched := 0
 ## Promised eggs already received: "first", and the number of each chapter whose great boss gave its egg.
 var egg_gifts: Array[String] = []
@@ -157,7 +155,6 @@ func reset() -> void:
 	fielded = {}
 	marrow = 0
 	egg_wait = _numbers(null, Companions.EGG_RATES.size())
-	rare_wait = _numbers(null, Companions.SPECIES.size())
 	hatched = 0
 	egg_gifts.clear()
 	guide_seen = false
@@ -1324,7 +1321,7 @@ func hatch() -> int:
 	var apt: Array[int] = []
 	for line in Companions.LINES.size():
 		apt.append(Companions.roll_grade(rng, int(egg.warmth)))
-	companions.append(Companions.newborn(int(egg.kind), apt, _roll_blood(int(egg.kind))))
+	companions.append(Companions.newborn(int(egg.kind), apt, Companions.roll_blood(rng)))
 	hatched += 1
 	if mate_pick < 0 and settings.auto_equip:
 		# Like a found treasure, the first pet goes along right away.
@@ -1337,12 +1334,6 @@ func hatch() -> int:
 	return companions.size() - 1
 
 
-func _roll_blood(kind: int) -> Companions.Blood:
-	var blood := Companions.roll_blood(rng, rare_wait[kind])
-	rare_wait[kind] = 0 if blood == Companions.Blood.RARE else rare_wait[kind] + 1
-	return blood
-
-
 ## Tier of the demon core a pet eats next: always the lowest one owned, -1 if there is none.
 func food_core() -> int:
 	return cores.find_custom(func(count: int) -> bool: return count > 0)
@@ -1352,10 +1343,16 @@ func at_form_cap(index: int) -> bool:
 	return int(companions[index].level) >= Companions.CAPS[companions[index].form]
 
 
-## Feed one demon core for one level.
+## Whether a pet has the experience for its next level and there is a demon core to feed it.
+func can_feed(index: int) -> bool:
+	return food_core() >= 0 and Companions.levels_ready(companions[index]) > 0
+
+
+## Feed one demon core to a pet with a full bar of experience: one level.
 func feed(index: int) -> bool:
-	if food_core() < 0 or at_form_cap(index):
+	if not can_feed(index):
 		return false
+	companions[index].kills = maxf(0.0, companions[index].kills - Companions.kills_need(companions[index].level))
 	_eat(companions[index])
 	companions[index].level += 1
 	changed.emit()
@@ -1369,6 +1366,17 @@ func _eat(pet: Dictionary) -> void:
 	if pet.eaten.size() < cores.size():
 		pet.eaten.resize(cores.size())
 	pet.eaten[core] += 1
+
+
+## Enemies defeated count as experience for the pet in battle; those at home learn nothing. It never levels up by itself.
+func add_pet_kills(count: float) -> void:
+	if fielded.is_empty():
+		return
+	var pet: Dictionary = fielded.pet
+	var before := Companions.levels_ready(pet)
+	pet.kills = maxf(pet.kills, minf(pet.kills + count * (1.0 + mate_aura("moclinh")), Companions.kills_room(pet)))
+	if Companions.levels_ready(pet) != before:
+		changed.emit()
 
 
 func core_count() -> int:
@@ -1527,7 +1535,6 @@ func _load_companions(data: Dictionary) -> void:
 	egg_gifts.clear()
 	marrow = _numbers([data.get("marrow")], 1)[0]
 	egg_wait = _numbers(data.get("egg_wait"), Companions.EGG_RATES.size())
-	rare_wait = _numbers(data.get("rare_wait"), Companions.SPECIES.size())
 	hatched = _numbers([data.get("hatched")], 1)[0]
 	if not data.has("egg_gifts"):
 		# A save from before pets: hand over the eggs promised along the road already travelled.
@@ -1566,8 +1573,9 @@ func _load_companions(data: Dictionary) -> void:
 		pet.form = clampi(int(raw.get("form", 0)), 0, Companions.FORMS.size() - 1)
 		pet.level = clampi(int(raw.get("level", 1)), 1 if pet.form == 0 else Companions.CAPS[pet.form - 1] + 1, Companions.CAPS[pet.form])
 		pet.talent = clampi(int(raw.get("talent", -1)), -1, 1) if pet.form == Companions.FORMS.size() - 1 else -1
+		pet.kills = clampf(float(raw.get("kills", 0.0)), 0.0, Companions.kills_room(pet))
 		# Pets hatched before bloodlines and refunds existed: roll theirs now, and work out what they ate.
-		pet.blood = clampi(int(raw.blood), 0, Companions.BLOODS.size() - 1) if raw.has("blood") else _roll_blood(pet.kind)
+		pet.blood = clampi(int(raw.blood), 0, Companions.BLOODS.size() - 1) if raw.has("blood") else Companions.roll_blood(rng)
 		pet.eaten = _numbers(raw.get("eaten"), cores.size())
 		if not raw.has("eaten"):
 			pet.eaten[0] = pet.level - 1 + pet.form * (Companions.EVOLVE_CORES - 1)
@@ -1589,7 +1597,7 @@ static func _list(saved: Variant) -> Array:
 func _companion_dict() -> Dictionary:
 	var name_of := func(kind: int) -> String: return Companions.SPECIES[kind].id
 	return {
-		"eggs": eggs.map(name_of), "marrow": marrow, "egg_wait": egg_wait, "rare_wait": rare_wait, "hatched": hatched, "egg_gifts": egg_gifts,
+		"eggs": eggs.map(name_of), "marrow": marrow, "egg_wait": egg_wait, "hatched": hatched, "egg_gifts": egg_gifts,
 		"nest": {} if nest.is_empty() else nest.merged({"kind": name_of.call(nest.kind)}, true),
 		"ready_eggs": ready_eggs.map(func(egg: Dictionary) -> Dictionary: return egg.merged({"kind": name_of.call(egg.kind)}, true)),
 		"mate": {"pet": mate_pick, "owner": Data.HEROES[mate_owner].id if mate_owner >= 0 else ""},
@@ -2467,4 +2475,5 @@ func _offline_reward(last_time: float) -> Dictionary:
 	var reward := {"hours": hours, "gold": add_gold(count * Data.enemy_gold(d)), "xp": count * Data.enemy_xp(d) / 3.0}
 	for i in heroes.size():
 		add_xp(i, reward.xp * (1.0 if i in team else Data.BENCH_XP))
+	add_pet_kills(count / 3.0)
 	return reward
