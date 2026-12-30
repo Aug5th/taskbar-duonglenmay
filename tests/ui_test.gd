@@ -107,6 +107,51 @@ func _test_auto_merge(state: RefCounted) -> void:
 	await _frames(3)
 
 
+func _test_auto_sell(state: RefCounted) -> void:
+	var bag: Array = state.bag.duplicate()
+	var worn: Array = state.heroes.map(func(h: Dictionary) -> Dictionary: return h.equip)
+	var depth: int = state.best_depth
+	for hero: Dictionary in state.heroes:
+		hero.equip = {}
+		for slot: String in state.Data.SLOTS:
+			hero.equip[slot] = state.make_item(slot, 4, state.Data.tier_level(11), 11)
+	state.bag.clear()
+	for i in 40:
+		state.bag.append(state.make_item("armor", 0, state.Data.tier_level(i % 12), i % 12))
+	state.best_depth = 1
+	state.changed.emit()
+	await _frames(3)
+	check(_named("auto_sell_up").disabled and _named("auto_sell_down").disabled and _named("auto_sell_now") == null, "mới Bậc 1 thì chưa chọn được")
+	state.best_depth = state.Data.depth(60, 1)
+	state.changed.emit()
+	await _frames(3)
+	await _point(_named("auto_sell_down"))
+	check(_has_text("Tự bán đồ: đang tắt"), "rê vào thì có giải thích")
+	await _press(_named("auto_sell_down"))
+	check(_named("auto_sell_value").text == "Bậc 12" and state.bag.size() == 40, "một lần bấm lùi là tới Bậc 12, chưa bán gì trong túi")
+	await _point(_named("auto_sell_down"))
+	check(_has_text("Đang tự bán đồ mới từ Bậc 11 trở xuống"), "giải thích nói rõ bán tới bậc nào")
+	check(main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "khung giải thích nằm trong bảng")
+	check(_has_button("Bán luôn 37 món"), "nút bán luôn đếm đúng số món")
+	for code: String in ["EN", "VI"]:
+		main.ui.set_language(code)
+		await _frames(3)
+		check(main.ui._panel.size == Vector2(712, 276) and main.ui._panel.get_combined_minimum_size().x <= 712.0 and main.ui._panel.get_combined_minimum_size().y <= 276.0, "%s: hàng tự bán vừa khung %s" % [code, main.ui._panel.get_combined_minimum_size()])
+	await _press(_named("auto_sell_now"))
+	check(state.bag.size() == 3 and _named("auto_sell_now") == null, "bấm thì chỉ còn đồ Bậc 12")
+	await _press(_named("bulk"))
+	check(_named("auto_sell_up") == null, "đang bán nhiều thì ẩn hàng tự bán")
+	await _press(_named("bulk"))
+	await _press(_named("auto_sell_up"))
+	check(state.settings.auto_sell == 0 and _named("auto_sell_value").text == "Tắt", "bấm tiến thì về Tắt")
+	for i in worn.size():
+		state.heroes[i].equip = worn[i]
+	state.bag.assign(bag)
+	state.best_depth = depth
+	state.changed.emit()
+	await _frames(3)
+
+
 func _run() -> void:
 	main = load("res://scenes/main.tscn").instantiate()
 	root.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_IGNORE
@@ -201,6 +246,7 @@ func _run() -> void:
 	await _test_pen(state)
 	await _click("Túi đồ")
 	await _test_auto_merge(state)
+	await _test_auto_sell(state)
 	await _test_bulk_sell(state)
 	await _click("Bán Phàm")
 	check(state.bag.is_empty(), "bán đồ thô")

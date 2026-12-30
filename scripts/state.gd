@@ -171,6 +171,8 @@ func reset() -> void:
 	guide_seen = false
 	if settings.is_empty():
 		settings = default_settings()
+	# A new journey starts at the first tier, where the old choice would sell everything.
+	settings.auto_sell = 0
 	changed.emit()
 
 
@@ -180,6 +182,8 @@ static func default_settings() -> Dictionary:
 		"auto_advance": true, "auto_equip": true, "auto_refine": false, "auto_train": false, "backdrop": true,
 		# Each mergeable rarity has its own auto-merge switch.
 		"auto_merge": [false, false, false, false],
+		# New gear below this tier (counted from 0) is sold on arrival; 0 sells nothing.
+		"auto_sell": 0,
 		"collapsed": false, "scale": 1.0, "speed": 1,
 		# Language column code in localization/localization.xlsx.
 		"lang": Loc.DEFAULT,
@@ -1740,9 +1744,11 @@ func gain_item(item: Dictionary) -> void:
 
 
 func _stash(item: Dictionary) -> void:
+	var before := bag.duplicate()
 	bag.append(item)
 	# Merge first and sell the excess after, so a full bag does not lose items that could have been merged.
 	_auto_merge()
+	_auto_sell(before)
 	if bag.size() > Data.BAG_SIZE:
 		var worst := 0
 		for i in bag.size():
@@ -1853,7 +1859,9 @@ func equip_item(index: int, item: Dictionary) -> void:
 		_stash(old)
 	else:
 		# The item just put on may complete a set of three with items in the bag.
+		var before := bag.duplicate()
 		_auto_merge()
+		_auto_sell(before)
 	changed.emit()
 
 
@@ -1997,6 +2005,56 @@ func sell_items(items: Array[Dictionary]) -> void:
 	gold += total
 	notice.emit(Loc.t("NOTICE_SOLD_ITEMS") % [count, Data.fmt(total)])
 	changed.emit()
+
+
+# --- Selling low tiers automatically ----------------------------------------
+
+## Pieces sold by themselves since the last report, and the spirit stones they really brought in.
+var _sold_count := 0
+var _sold_total := 0.0
+
+
+## The highest tier (counted from 0) auto-sell can be set to: gear of the newest tier is never sold by itself.
+func top_tier() -> int:
+	return Data.tier_at(top_night())
+
+
+## Moves the auto-sell tier up or down, going around through "off".
+func turn_auto_sell(step: int) -> void:
+	settings.auto_sell = posmod(int(settings.auto_sell) + step, top_tier() + 1)
+	changed.emit()
+
+
+## Whether auto-sell wants to get rid of this item. Anything that would make a team member stronger is spared.
+func is_low_tier(item: Dictionary) -> bool:
+	return Data.tier_of(item) < int(settings.auto_sell) and best_target(item) < 0
+
+
+func low_tier_items() -> Array[Dictionary]:
+	return bag.filter(is_low_tier)
+
+
+## Sells what has just come into the bag. What was there before stays: the player may have taken it off by hand
+## and want it back.
+func _auto_sell(before: Array[Dictionary]) -> void:
+	if int(settings.auto_sell) == 0:
+		return
+	for i in range(bag.size() - 1, -1, -1):
+		var item := bag[i]
+		if is_low_tier(item) and not before.any(func(old: Dictionary) -> bool: return is_same(old, item)):
+			var had := gold
+			gold += Data.sell_price(item)
+			_sold_count += 1
+			_sold_total += gold - had
+			bag.remove_at(i)
+
+
+## One notice for a whole Treasure Box.
+func report_auto_sold() -> void:
+	if _sold_count > 0:
+		notice.emit(Loc.t("NOTICE_AUTO_SOLD") % [_sold_count, Data.fmt(_sold_total)])
+	_sold_count = 0
+	_sold_total = 0.0
 
 
 func count_rarity(rarity: int) -> int:
@@ -2494,6 +2552,8 @@ func load_game() -> Dictionary:
 	if saved_merge is Array:
 		for i in mini(saved_merge.size(), settings.auto_merge.size()):
 			settings.auto_merge[i] = saved_merge[i] is bool and saved_merge[i]
+	var saved_sell: Variant = settings.auto_sell
+	settings.auto_sell = clampi(int(saved_sell), 0, top_tier()) if saved_sell is float or saved_sell is int else 0
 	settings.lang = str(settings.lang)
 	settings.screen = int(settings.screen)
 	settings.speed = clampi(int(settings.speed), 1, 2)

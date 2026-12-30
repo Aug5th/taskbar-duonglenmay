@@ -47,6 +47,7 @@ func _initialize() -> void:
 		_test_sounds()
 		_test_refine()
 		_test_auto_merge()
+		_test_auto_sell()
 		_test_worn_merge()
 		_test_dress_first()
 		_test_auto_train()
@@ -149,6 +150,94 @@ func _test_sell_items() -> void:
 	s.sell_items(picks)
 	check(s.bag.size() == 3 and is_same(s.bag[0], keep), "Bán đúng những món đã chọn, kể cả khi có món giống hệt")
 	check(is_equal_approx(s.gold, price * 3.0), "Chỉ trả tiền cho món còn trong túi")
+
+
+## Selling gear below a chosen tier as it drops.
+func _test_auto_sell() -> void:
+	var s := State.new()
+	s.save_path = "user://save_autosell.json"
+	var piece := func(slot: String, rarity: int, tier: int) -> Dictionary:
+		return s.make_item(slot, rarity, Data.tier_level(tier), tier)
+	s.turn_auto_sell(1)
+	check(s.top_tier() == 0 and s.settings.auto_sell == 0, "mới có Bậc 1 thì chưa có gì để tự bán")
+	s.best_depth = Data.depth(Data.LAST_NIGHT, 1)
+	s.turn_auto_sell(-1)
+	check(s.settings.auto_sell == Data.TIERS - 1, "lùi từ Tắt thì tới bậc cao nhất")
+	s.turn_auto_sell(1)
+	check(s.settings.auto_sell == 0, "tiến tiếp thì quay về Tắt")
+	for i in s.heroes.size():
+		s.heroes[i].train = 200
+		for slot in Data.SLOTS:
+			s.heroes[i].equip[slot] = piece.call(slot, 4, Data.TIERS - 1)
+	s.gold = 0.0
+	s.gain_item(piece.call("weapon", 0, 0))
+	check(s.bag.size() == 1 and s.gold == 0.0, "đang tắt thì không bán gì")
+	s.turn_auto_sell(-1)
+	check(s.bag.size() == 1, "chọn bậc không đụng tới đồ đã có trong túi")
+	var notes: Array[String] = []
+	s.notice.connect(func(text: String) -> void: notes.append(text))
+	var low: Array[Dictionary] = []
+	var price := 0.0
+	for tier in Data.TIERS:
+		for rarity in Data.RARITY_NAMES.size():
+			var item: Dictionary = piece.call("armor", rarity, tier)
+			if tier < Data.TIERS - 1:
+				low.append(item)
+				price += Data.sell_price(item)
+			s.gain_item(item)
+	check(s.bag.size() == 1 + Data.RARITY_NAMES.size() and s.bag.slice(1).all(func(item: Dictionary) -> bool: return Data.tier_of(item) == Data.TIERS - 1), "chọn Bậc 12: bán hết từ Bậc 11 trở xuống, giữ Bậc 12")
+	check(is_equal_approx(s.gold, minf(price, s.purse())) and s.gold > 0.0, "bán đúng giá: %s" % s.gold)
+	s.report_auto_sold()
+	s.report_auto_sold()
+	check(notes.size() == 1 and notes[0].contains(str(low.size())), "báo gộp một lần: %s" % [notes])
+	check(s.low_tier_items().size() == 1, "món cũ trong túi chờ bấm bán luôn")
+	s.sell_items(s.low_tier_items())
+	check(s.low_tier_items().is_empty() and s.bag.size() == Data.RARITY_NAMES.size(), "bấm thì bán nốt")
+
+	# What the player took off by hand can always be put back on.
+	s.settings.auto_equip = false
+	s.bag.clear()
+	var old: Dictionary = piece.call("weapon", 4, 3)
+	var fresh: Dictionary = piece.call("weapon", 4, Data.TIERS - 1)
+	s.heroes[s.team[0]].equip.weapon = old
+	s.bag.append(fresh)
+	s.equip_from_bag(s.team[0], 0)
+	s.gain_item(piece.call("charm", 0, 0))
+	check(s.bag.size() == 1 and is_same(s.bag[0], old), "món tháo bằng tay không bị tự bán")
+	s.bag.clear()
+	s.heroes[s.team[0]].equip.erase("charm")
+	s.gain_item(piece.call("charm", 0, 0))
+	check(s.bag.size() == 1, "món giúp đội mạnh hơn thì giữ lại")
+
+	# With auto-equip on, the worn-out piece is sold once a better one takes its place.
+	s.settings.auto_equip = true
+	s.bag.clear()
+	for i in s.team:
+		s.heroes[i].equip.charm = piece.call("charm", 4, Data.TIERS - 1)
+	s.heroes[s.team[0]].equip.charm = piece.call("charm", 0, 2)
+	s.gain_item(piece.call("charm", 4, Data.TIERS - 1))
+	check(s.bag.is_empty() and Data.tier_of(s.heroes[s.team[0]].equip.charm) == Data.TIERS - 1, "đồ bậc cũ vừa được thay thì bán luôn")
+
+	s.save()
+	var t := State.new()
+	t.save_path = s.save_path
+	t.load_game()
+	check(t.settings.auto_sell == Data.TIERS - 1, "lưu lại bậc đã chọn")
+	for bad: Variant in ["a", null, -3, 99]:
+		var data := s.to_dict().duplicate(true)
+		data.settings.auto_sell = bad
+		_write(s.save_path, data)
+		t.load_game()
+		check(t.settings.auto_sell == (Data.TIERS - 1 if bad is int and bad > 0 else 0), "lựa chọn hỏng %s thành %s" % [bad, t.settings.auto_sell])
+	var before := s.to_dict().duplicate(true)
+	before.settings.erase("auto_sell")
+	_write(s.save_path, before)
+	t.settings.auto_sell = 0
+	t.load_game()
+	check(t.settings.auto_sell == 0, "bản lưu cũ thì đang tắt")
+	s.reset()
+	check(s.settings.auto_sell == 0, "chơi lại từ đầu thì tắt, để không bán hết đồ đầu game")
+	DirAccess.remove_absolute(s.save_path)
 
 
 func _test_auto_merge() -> void:

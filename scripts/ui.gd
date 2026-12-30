@@ -1680,7 +1680,7 @@ func _build_bag() -> void:
 	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_content.add_child(columns)
 	var left := VBoxContainer.new()
-	left.add_theme_constant_override("separation", 6)
+	left.add_theme_constant_override("separation", 5)
 	columns.add_child(left)
 
 	var head := _pocket_row(left)
@@ -1704,7 +1704,7 @@ func _build_bag() -> void:
 	grid.columns = 8
 	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	grid.add_theme_constant_override("h_separation", 3)
-	grid.add_theme_constant_override("v_separation", 4)
+	grid.add_theme_constant_override("v_separation", 3)
 	left.add_child(grid)
 	var pinned := _bag_index(_picked)
 	for i in Data.BAG_SIZE:
@@ -1727,6 +1727,7 @@ func _build_bag() -> void:
 		if not item.is_empty():
 			_hover.append({"node": button, "item": item, "slot": item.slot, "index": i, "note": ""})
 
+	left.add_child(_auto_sell_row())
 	var actions := HBoxContainer.new()
 	actions.add_theme_constant_override("separation", 1)
 	left.add_child(actions)
@@ -1888,6 +1889,63 @@ func _fill_sell_side() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_side.add_child(hint)
+
+
+## Picks the tier below which new gear is sold by itself. Changing it never touches what is already in the bag:
+## that has a button of its own.
+func _auto_sell_row() -> Control:
+	var row := HBoxContainer.new()
+	row.name = "auto_sell"
+	row.add_theme_constant_override("separation", 3)
+	row.custom_minimum_size.y = 20
+	if _selling:
+		return row
+	var limit := int(state.settings.auto_sell)
+	var locked := state.top_tier() == 0
+	var tip: Array[Array] = [[Loc.t("UI_AUTO_SELL_ON") % limit if limit > 0 else Loc.t("UI_AUTO_SELL_OFF"), GOLD if limit > 0 else Color.WHITE]]
+	tip.append_array(_wrap(Loc.t("UI_AUTO_SELL_RULE")) + _wrap(Loc.t("UI_AUTO_SELL_KEEP"), DIM))
+	if locked:
+		tip.append([Loc.t("UI_AUTO_SELL_LOCKED"), BAD])
+	var title := _label(Loc.t("UI_AUTO_SELL"), 11, INK)
+	title.mouse_filter = Control.MOUSE_FILTER_PASS
+	row.add_child(title)
+	_hover.append({"node": title, "index": -1, "tip": tip})
+	for step: int in [-1, 1]:
+		var turn := _small_button("‹" if step < 0 else "›", "")
+		turn.name = "auto_sell_down" if step < 0 else "auto_sell_up"
+		turn.custom_minimum_size = Vector2(20, 20)
+		turn.disabled = locked
+		_squeeze(turn)
+		turn.pressed.connect(func() -> void:
+			state.turn_auto_sell(step)
+			state.save())
+		_hover.append({"node": turn, "index": -1, "tip": tip})
+		row.add_child(turn)
+		if step < 0:
+			var value := _label(Loc.t("UI_TIER") % (limit + 1) if limit > 0 else Loc.t("UI_OFF"), 11, GOLD if limit > 0 else DIM)
+			value.name = "auto_sell_value"
+			value.custom_minimum_size.x = 46
+			value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			row.add_child(value)
+	var stock := state.low_tier_items()
+	if not stock.is_empty():
+		var gap := Control.new()
+		gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(gap)
+		var total := 0.0
+		for item in stock:
+			total += Data.sell_price(item)
+		var clear := _small_button(Loc.t("UI_AUTO_SELL_NOW") % stock.size(), "")
+		clear.name = "auto_sell_now"
+		clear.custom_minimum_size.y = 20
+		_squeeze(clear)
+		clear.pressed.connect(func() -> void:
+			state.sell_items(state.low_tier_items())
+			state.save())
+		_hover.append({"node": clear, "index": -1, "tip": [
+			[Loc.t("UI_AUTO_SELL_NOW_TIP") % [stock.size(), limit], Color.WHITE], [Loc.t("UI_SELL_PRICE") % Data.fmt(total), GOLD]]})
+		row.add_child(clear)
+	return row
 
 
 ## Rarity icon; click to toggle auto-merge. When on, a light runs around its border.

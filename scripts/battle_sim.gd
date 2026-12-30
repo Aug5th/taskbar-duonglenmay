@@ -776,6 +776,7 @@ func claim_box() -> void:
 			state.gain_loot(item)
 		else:
 			state.gain_item(item)
+	state.report_auto_sold()
 	if state.place_key() == _stage_key:
 		state.on_stage_cleared()
 	elif _stage_key <= State.TOWER_KEY:
