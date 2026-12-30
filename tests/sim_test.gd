@@ -4343,7 +4343,7 @@ func _test_bloods() -> void:
 	# In battle.
 	for blood: int in [0, 1, 2]:
 		var sim := _mated("ca", 2, 0)
-		sim.state.companions[0].blood = blood
+		sim.state.companions[0].merge({"blood": blood, "level": 60}, true)
 		var foe := _foe(sim, "soi", 300.0)
 		foe.bark = 0.0
 		sim._mate_wait = 1e12
@@ -4507,15 +4507,38 @@ func _test_pet_growth() -> void:
 	check(pet.level == 60 and not s.form_open(0) and not s.can_evolve(0) and not s.feed(0), "cấp 60 là cao nhất")
 	# Same numbers as the measured set.
 	check(is_equal_approx(Companions.bite(pet), 180.0) and is_equal_approx(Companions.bite(Companions.newborn(0, [4, 0, 0])), 105.0), "cú cắn 70% tới 180% Công")
-	check(is_equal_approx(Companions.skill_power(pet), 1.6) and is_equal_approx(Companions.aura(pet), 15.0), "Thánh thể: kỹ năng ×1.6, bị động đủ mức")
+	check(is_equal_approx(Companions.skill_power(pet), 2.4) and is_equal_approx(Companions.aura(pet), 23.0), "Thánh thể cấp 60: kỹ năng ×2.4, bị động +50%")
+	_test_pet_late()
 	check(is_equal_approx(Companions.aura(Companions.newborn(2, [0, 4, 0])), 18.0), "Ấu thể được 40% bị động, tư chất Thiên ×1.5")
-	check(Companions.skill_text(pet).contains("1.3 giây") and Companions.aura_text(pet).contains("15%"), "chữ kỹ năng theo sức hiện tại: %s" % Companions.skill_text(pet))
+	check(Companions.skill_text(pet).contains("1.9 giây") and Companions.aura_text(pet).contains("23%"), "chữ kỹ năng theo sức hiện tại: %s" % Companions.skill_text(pet))
 	for kind in Companions.SPECIES.size():
 		for form in 3:
 			var one := Companions.newborn(kind, [1, 1, 1])
 			one.form = form
 			for text: String in [Companions.skill_text(one), Companions.aura_text(one), Companions.talent_text(one, 0), Companions.talent_text(one, 1)]:
 				check(not text.contains("{") and not text.begins_with("MATE_"), "chữ đủ số: %s" % text)
+
+
+## In the last form every level raises the skill and the passive; the first two forms only bite harder.
+func _test_pet_late() -> void:
+	for kind in Companions.SPECIES.size():
+		for blood in 3:
+			var pet := Companions.newborn(kind, [0, 0, 0], blood)
+			for form in 3:
+				pet.form = form
+				pet.level = 1 if form == 0 else Companions.CAPS[form - 1] + 1
+				var skill := Companions.skill_power(pet)
+				var aura := Companions.aura(pet)
+				var last := skill
+				while pet.level < Companions.CAPS[form]:
+					var before := Companions.aura(pet)
+					pet.level += 1
+					check(Companions.aura(pet) >= before and (Companions.skill_power(pet) > last if form == 2 else Companions.skill_power(pet) == last), "dạng %d cấp %d: kỹ năng, bị động đúng theo cấp" % [form + 1, pet.level])
+					last = Companions.skill_power(pet)
+				check(is_equal_approx(last, skill * (1.5 if form == 2 else 1.0)) and (Companions.aura(pet) > aura if form == 2 else Companions.aura(pet) == aura), "%s dạng %d: cả dạng tăng kỹ năng ×%.2f, bị động %s lên %s" % [Companions.SPECIES[kind].id, form + 1, last / skill, aura, Companions.aura(pet)])
+	var best := Companions.newborn(2, [4, 4, 4], Companions.Blood.RARE)
+	best.merge({"form": 2, "level": 60}, true)
+	check(Companions.skill_text(best).contains("80%"), "chữ Dương Sa không vượt mức trần: %s" % Companions.skill_text(best))
 
 
 ## Washing never makes a pet worse, and improves it within WASH_PITY tries.
@@ -4630,7 +4653,7 @@ func _mated(species: String, form: int, talent := -1, owner := 1, line: Array[in
 	s.night = 28
 	s.best_depth = Data.depth(28, 1)
 	var pet := Companions.newborn(Companions.find(species), [0, 0, 0])
-	pet.merge({"form": form, "level": [20, 40, 60][form], "talent": talent}, true)
+	pet.merge({"form": form, "level": [20, 40, 41][form], "talent": talent}, true)
 	s.companions.append(pet)
 	s.set_mate(0, owner)
 	var sim := Sim.new(s)

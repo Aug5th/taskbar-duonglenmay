@@ -19,12 +19,16 @@ const FORM_CHAPTERS: Array[int] = [1, 3, 5]
 ## How much of its passive each form gives, and how much stronger the skill is.
 const AURA_GROWTH: Array[float] = [0.4, 0.7, 1.0]
 const SKILL_GROWTH: Array[float] = [1.0, 1.0, 1.6]
+## In the last form the skill and the passive also grow with every level, by this share at the last level.
+const LATE_GROWTH := 0.5
 ## Bite damage at level 1 and at the last level, in % of the owner's attack.
 const BITE: Array[float] = [70.0, 180.0]
 ## Seconds between bites at the lowest aptitude.
 const BITE_TIME := 1.4
 ## Drawing scale of each form in battle.
 const SIZES: Array[float] = [2.0, 1.8, 1.6]
+## The most Sand Toss can weaken an enemy, in %.
+const SAND_CAP := 80.0
 
 ## A pet's experience is simply how many enemies it helped to defeat, whatever their strength: this many for level 1,
 ## rising evenly to this many for the last level.
@@ -205,13 +209,20 @@ static func bite(pet: Dictionary) -> float:
 	return lerpf(BITE[0], BITE[1], (int(pet.level) - 1) / float(CAPS[-1] - 1)) * GRADES[pet.apt[Line.MIGHT]] * _blood_power(pet)
 
 
+## Multiplier of skill and passive from the levels gained in the last form.
+static func late_growth(pet: Dictionary) -> float:
+	if int(pet.form) < FORMS.size() - 1:
+		return 1.0
+	return 1.0 + LATE_GROWTH * clampf(inverse_lerp(CAPS[-2] + 1, CAPS[-1], int(pet.level)), 0.0, 1.0)
+
+
 static func skill_power(pet: Dictionary) -> float:
-	return SKILL_GROWTH[pet.form] * GRADES[pet.apt[Line.SPIRIT]] * _blood_power(pet)
+	return SKILL_GROWTH[pet.form] * late_growth(pet) * GRADES[pet.apt[Line.SPIRIT]] * _blood_power(pet)
 
 
 ## Strength of the passive, in whole %. Each bloodline adds at least one point, or rounding would hide it on small passives.
 static func aura(pet: Dictionary) -> float:
-	var base := float(SPECIES[pet.kind].aura) * AURA_GROWTH[pet.form] * GRADES[pet.apt[Line.SPIRIT]]
+	var base := float(SPECIES[pet.kind].aura) * AURA_GROWTH[pet.form] * late_growth(pet) * GRADES[pet.apt[Line.SPIRIT]]
 	var result := roundf(base)
 	for blood in range(1, int(pet.blood) + 1):
 		result = maxf(result + 1.0, roundf(base * (1.0 + AURA_BONUS[blood] / 100.0)))
@@ -239,7 +250,8 @@ static func _fill(pet: Dictionary, id: String) -> String:
 	var info: Dictionary = SPECIES[pet.kind]
 	var texts := {}
 	for key: String in info.v:
-		texts[key] = _short(float(info.v[key]) * (skill_power(pet) if key in info.grow else 1.0))
+		var value := float(info.v[key]) * (skill_power(pet) if key in info.grow else 1.0)
+		texts[key] = _short(minf(SAND_CAP, value) if key == "weak" else value)
 	if is_rare(pet) and texts.has("keep_rare"):
 		texts.keep = texts.keep_rare
 	return Loc.t(id).format(texts)

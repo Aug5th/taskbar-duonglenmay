@@ -3374,6 +3374,8 @@ func _growth_button(index: int) -> Button:
 			button.add_theme_color_override("font_color", GOLD))
 		button.pressed.connect(func() -> void: _pen_do(state.feed.bind(index)))
 		var tip: Array[Array] = [[Loc.t("UI_PET_FEED_TIP"), Color.WHITE]]
+		if pet.form == Companions.FORMS.size() - 1:
+			tip.append([_late_text(), GOOD])
 		if core < 0:
 			tip.append([Loc.t("UI_PET_FEED_NONE"), BAD])
 		else:
@@ -3399,12 +3401,21 @@ func _growth_button(index: int) -> Button:
 	if not button.disabled:
 		button.add_theme_color_override("font_color", GOLD)
 		_glow(button)
-	_hover.append({"node": button, "index": -1, "tip": [
+	var tip: Array[Array] = [
 		[Loc.t("UI_PET_EVOLVE_TIP") % Loc.t(Companions.FORMS[int(pet.form) + 1]), Color.WHITE],
-		[Loc.t("UI_PET_EVOLVE_SKILL") if pet.form == 0 else Loc.t("UI_PET_EVOLVE_TALENT"), GOOD],
+		[Loc.t("UI_PET_EVOLVE_SKILL") if pet.form == 0 else Loc.t("UI_PET_EVOLVE_TALENT"), GOOD]]
+	if pet.form == Companions.FORMS.size() - 2:
+		tip.append([_late_text(), GOOD])
+	tip.append_array([
 		[Loc.t("UI_PET_EVOLVE_CORES") % [state.core_count(), Companions.EVOLVE_CORES], INK if state.core_count() >= Companions.EVOLVE_CORES else BAD],
-		_herb_cost(Companions.EVOLVE_HERBS)]})
+		_herb_cost(Companions.EVOLVE_HERBS)])
+	_hover.append({"node": button, "index": -1, "tip": tip})
 	return button
+
+
+## What levels give in the last form.
+func _late_text() -> String:
+	return Loc.t("UI_PET_LATE") % [roundi(Companions.LATE_GROWTH * 100.0), Companions.CAPS[-1]]
 
 
 func _apt_row(index: int, line: int) -> Control:

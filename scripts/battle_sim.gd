@@ -117,9 +117,8 @@ const MATE_HOME := 72.0
 const MATE_FIRST_WAIT := 3.0
 ## Flying Bamboo waits until the first enemy is this close to the left edge.
 const BAMBOO_REACH := 440.0
-## Sand Toss: enemies with at least this range count as ranged; the most it can weaken, in %.
+## Sand Toss: enemies with at least this range count as ranged.
 const SAND_RANGED := 130.0
-const SAND_CAP := 80.0
 ## Clear Spring heals someone who is not afflicted only below this share of health.
 const WASH_BELOW := 0.8
 ## Dragon Breath's damage is split over this many puffs.
@@ -4665,7 +4664,7 @@ func _toss_sand(near: Array[Unit]) -> void:
 		targets = targets.slice(0, int(_mate_value("count")))
 	_mate_skill(targets)
 	for foe: Unit in targets:
-		foe.add_buff("sand", minf(SAND_CAP, _mate_value("weak") * part * (0.5 if foe.is_boss() else 1.0)), _mate_value("time"))
+		foe.add_buff("sand", minf(Companions.SAND_CAP, _mate_value("weak") * part * (0.5 if foe.is_boss() else 1.0)), _mate_value("time"))
 		if _mate_talent(1):
 			foe.add_buff("slow", _mate_value("slow"), _mate_value("time"))
 
