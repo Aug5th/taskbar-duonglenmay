@@ -250,15 +250,6 @@ func purse() -> float:
 	return Data.purse(top)
 
 
-## Pieces worn by the fielded team that withstand Dragon's Awe, and pieces required: {have, need}.
-func heaven_gear() -> Dictionary:
-	var have := 0
-	for i in team:
-		for slot: String in heroes[i].equip:
-			have += int(Data.is_heaven_gear(heroes[i].equip[slot]))
-	return {"have": have, "need": team.size() * Data.SLOTS.size()}
-
-
 ## The last chapter's great boss has been killed.
 func has_finished() -> bool:
 	return best_depth > Data.depth(Data.LAST_NIGHT, Data.STAGES_PER_NIGHT)
@@ -1790,17 +1781,7 @@ func best_target(item: Dictionary, skip := -1) -> int:
 	for i in team:
 		if i == skip:
 			continue
-		# A last-tier Heaven piece is not automatically replaced by a piece of another kind, even a stronger new one:
-		# only it can be refined far enough to withstand Dragon's Awe, and taking it off would make the fire dragon unbeatable again.
-		var steady := Data.is_last_heaven(heroes[i].equip.get(item.slot, {}))
-		if steady and not Data.is_last_heaven(item):
-			continue
 		var gain := equip_gain(i, item)
-		if not steady and Data.is_last_heaven(item):
-			# Conversely, it is always worn first, even when the Earth piece currently worn has better sub-stats or an
-			# old-tier Heaven piece has been refined higher: otherwise an idle team would be stuck forever at 8/9 pieces
-			# while the missing one sits in the bag.
-			gain += 100.0
 		if gain > 0.0 and not heroes[i].equip.has(item.slot):
 			gain += 1000.0
 		if gain > best_gain:

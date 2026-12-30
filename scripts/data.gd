@@ -129,14 +129,6 @@ const HP_START := 30.0
 const ATK_START := 6.0
 const HP_STEP: Array[float] = [1.165, 1.115, 1.117, 1.118, 1.117, 1.126]
 const ATK_STEP: Array[float] = [1.143, 1.114, 1.118, 1.1205, 1.1175, 1.074]
-## Dragon's Awe of the fire dragon: the fielded team must wear only top-rarity gear picked up in the scene
-## right before it (or newer). Missing even one piece, it takes AWE_GUARD % less damage, regenerates
-## AWE_REGEN % HP per second and hits AWE_FURY % harder; each missing piece makes it hit AWE_RAGE % harder
-## from the very start. With the full set there is none of that.
-const AWE_GUARD := 60.0
-const AWE_REGEN := 1.0
-const AWE_FURY := 3.0
-const AWE_RAGE := 25.0
 ## From this level on, each level needs less extra XP.
 const SOFT_LEVEL := 60
 const SOFT_XP := 1.16
@@ -220,34 +212,34 @@ const PETS: Dictionary = {
 
 ## Boss skills. minion: what it calls in to help, count: how many at a time. How they fight is in battle_sim.gd, _cast_boss.
 const BOSS_SKILLS: Dictionary = {
-	"taisinh": {"name": "BOSS_SKILL_TAISINH"},
-	"goibay": {"name": "BOSS_SKILL_GOIBAY", "minion": "soi", "count": 2},
-	"hutmau": {"name": "BOSS_SKILL_HUTMAU"},
-	"muadoc": {"name": "BOSS_SKILL_MUADOC"},
-	"diachan": {"name": "BOSS_SKILL_DIACHAN"},
-	"goithi": {"name": "BOSS_SKILL_GOITHI", "minion": "thi", "count": 1},
-	"khoalinh": {"name": "BOSS_SKILL_KHOALINH"},
-	"oankhoc": {"name": "BOSS_SKILL_OANKHOC"},
-	"docham": {"name": "BOSS_SKILL_DOCHAM"},
-	"lannghien": {"name": "BOSS_SKILL_LANNGHIEN"},
-	"vanthu": {"name": "BOSS_SKILL_VANTHU"},
-	"cuongsa": {"name": "BOSS_SKILL_CUONGSA"},
-	"trungtrieu": {"name": "BOSS_SKILL_TRUNGTRIEU", "minion": "bohung", "count": 3},
-	"khihai": {"name": "BOSS_SKILL_KHIHAI"},
-	"kiemtoa": {"name": "BOSS_SKILL_KIEMTOA"},
-	"loiphat": {"name": "BOSS_SKILL_LOIPHAT"},
-	"machai": {"name": "BOSS_SKILL_MACHAI"},
-	"dungu": {"name": "BOSS_SKILL_DUNGU", "minion": "nhangu", "count": 3},
-	"sinhsinh": {"name": "BOSS_SKILL_SINHSINH"},
-	"mehon": {"name": "BOSS_SKILL_MEHON"},
-	"mihoac": {"name": "BOSS_SKILL_MIHOAC"},
-	"truyhon": {"name": "BOSS_SKILL_TRUYHON"},
-	"gieomam": {"name": "BOSS_SKILL_GIEOMAM", "minion": "mocdong", "count": 2},
-	"cuuvi": {"name": "BOSS_SKILL_CUUVI"},
-	"lietdia": {"name": "BOSS_SKILL_LIETDIA"},
-	"phanvu": {"name": "BOSS_SKILL_PHANVU"},
-	"daphoa": {"name": "BOSS_SKILL_DAPHOA"},
-	"phuntrao": {"name": "BOSS_SKILL_PHUNTRAO"},
+	"taisinh": {"name": "BOSS_SKILL_TAISINH", "text": "BOSS_SKILL_TAISINH_TEXT"},
+	"goibay": {"name": "BOSS_SKILL_GOIBAY", "text": "BOSS_SKILL_GOIBAY_TEXT", "minion": "soi", "count": 2},
+	"hutmau": {"name": "BOSS_SKILL_HUTMAU", "text": "BOSS_SKILL_HUTMAU_TEXT"},
+	"muadoc": {"name": "BOSS_SKILL_MUADOC", "text": "BOSS_SKILL_MUADOC_TEXT"},
+	"diachan": {"name": "BOSS_SKILL_DIACHAN", "text": "BOSS_SKILL_DIACHAN_TEXT"},
+	"goithi": {"name": "BOSS_SKILL_GOITHI", "text": "BOSS_SKILL_GOITHI_TEXT", "minion": "thi", "count": 1},
+	"khoalinh": {"name": "BOSS_SKILL_KHOALINH", "text": "BOSS_SKILL_KHOALINH_TEXT"},
+	"oankhoc": {"name": "BOSS_SKILL_OANKHOC", "text": "BOSS_SKILL_OANKHOC_TEXT"},
+	"docham": {"name": "BOSS_SKILL_DOCHAM", "text": "BOSS_SKILL_DOCHAM_TEXT"},
+	"lannghien": {"name": "BOSS_SKILL_LANNGHIEN", "text": "BOSS_SKILL_LANNGHIEN_TEXT"},
+	"vanthu": {"name": "BOSS_SKILL_VANTHU", "text": "BOSS_SKILL_VANTHU_TEXT"},
+	"cuongsa": {"name": "BOSS_SKILL_CUONGSA", "text": "BOSS_SKILL_CUONGSA_TEXT"},
+	"trungtrieu": {"name": "BOSS_SKILL_TRUNGTRIEU", "text": "BOSS_SKILL_TRUNGTRIEU_TEXT", "minion": "bohung", "count": 3},
+	"khihai": {"name": "BOSS_SKILL_KHIHAI", "text": "BOSS_SKILL_KHIHAI_TEXT"},
+	"kiemtoa": {"name": "BOSS_SKILL_KIEMTOA", "text": "BOSS_SKILL_KIEMTOA_TEXT"},
+	"loiphat": {"name": "BOSS_SKILL_LOIPHAT", "text": "BOSS_SKILL_LOIPHAT_TEXT"},
+	"machai": {"name": "BOSS_SKILL_MACHAI", "text": "BOSS_SKILL_MACHAI_TEXT"},
+	"dungu": {"name": "BOSS_SKILL_DUNGU", "text": "BOSS_SKILL_DUNGU_TEXT", "minion": "nhangu", "count": 3},
+	"sinhsinh": {"name": "BOSS_SKILL_SINHSINH", "text": "BOSS_SKILL_SINHSINH_TEXT"},
+	"mehon": {"name": "BOSS_SKILL_MEHON", "text": "BOSS_SKILL_MEHON_TEXT"},
+	"mihoac": {"name": "BOSS_SKILL_MIHOAC", "text": "BOSS_SKILL_MIHOAC_TEXT"},
+	"truyhon": {"name": "BOSS_SKILL_TRUYHON", "text": "BOSS_SKILL_TRUYHON_TEXT"},
+	"gieomam": {"name": "BOSS_SKILL_GIEOMAM", "text": "BOSS_SKILL_GIEOMAM_TEXT", "minion": "mocdong", "count": 2},
+	"cuuvi": {"name": "BOSS_SKILL_CUUVI", "text": "BOSS_SKILL_CUUVI_TEXT"},
+	"lietdia": {"name": "BOSS_SKILL_LIETDIA", "text": "BOSS_SKILL_LIETDIA_TEXT"},
+	"phanvu": {"name": "BOSS_SKILL_PHANVU", "text": "BOSS_SKILL_PHANVU_TEXT"},
+	"daphoa": {"name": "BOSS_SKILL_DAPHOA", "text": "BOSS_SKILL_DAPHOA_TEXT"},
+	"phuntrao": {"name": "BOSS_SKILL_PHUNTRAO", "text": "BOSS_SKILL_PHUNTRAO_TEXT"},
 	# The Sand Sea Dragon King's own move, cast once at half HP.
 	"saobao": {"name": "BOSS_SKILL_SAOBAO"},
 	# The Sea-Warding Black Tortoise's own move, cast once at half HP.
@@ -274,6 +266,322 @@ const BOSS_SKILLS: Dictionary = {
 const BOSS_SKILL_CD := 9.0
 const GIANT_SKILL_CD := 5.0
 
+## What a boss of the main road does when its health falls to a mark (see BOSS_STAGES). text: how it plays out,
+## shown on the Map. How they fight is in battle_sim.gd, _begin_act.
+const BOSS_ACTS: Dictionary = {
+	"phanthan": {"name": "BOSS_ACT_PHANTHAN", "text": "BOSS_ACT_PHANTHAN_TEXT"},
+	"huyetnguyet": {"name": "BOSS_ACT_HUYETNGUYET", "text": "BOSS_ACT_HUYETNGUYET_TEXT"},
+	"huyetken": {"name": "BOSS_ACT_HUYETKEN", "text": "BOSS_ACT_HUYETKEN_TEXT"},
+	"lotxac": {"name": "BOSS_ACT_LOTXAC", "text": "BOSS_ACT_LOTXAC_TEXT"},
+	"xungtran": {"name": "BOSS_ACT_XUNGTRAN", "text": "BOSS_ACT_XUNGTRAN_TEXT"},
+	"matranh": {"name": "BOSS_ACT_MATRANH", "text": "BOSS_ACT_MATRANH_TEXT"},
+	"hienhinh": {"name": "BOSS_ACT_HIENHINH", "text": "BOSS_ACT_HIENHINH_TEXT"},
+	"chienky": {"name": "BOSS_ACT_CHIENKY", "text": "BOSS_ACT_CHIENKY_TEXT"},
+	"tamphu": {"name": "BOSS_ACT_TAMPHU", "text": "BOSS_ACT_TAMPHU_TEXT"},
+	"oanniem": {"name": "BOSS_ACT_OANNIEM", "text": "BOSS_ACT_OANNIEM_TEXT"},
+	"quymon": {"name": "BOSS_ACT_QUYMON", "text": "BOSS_ACT_QUYMON_TEXT"},
+	"quyanh": {"name": "BOSS_ACT_QUYANH", "text": "BOSS_ACT_QUYANH_TEXT"},
+	"docbao": {"name": "BOSS_ACT_DOCBAO", "text": "BOSS_ACT_DOCBAO_TEXT"},
+	"vogiap": {"name": "BOSS_ACT_VOGIAP", "text": "BOSS_ACT_VOGIAP_TEXT"},
+	"khaihoa": {"name": "BOSS_ACT_KHAIHOA", "text": "BOSS_ACT_KHAIHOA_TEXT"},
+	"bonhao": {"name": "BOSS_ACT_BONHAO", "text": "BOSS_ACT_BONHAO_TEXT"},
+	"nuot": {"name": "BOSS_ACT_NUOT", "text": "BOSS_ACT_NUOT_TEXT"},
+	"satlong": {"name": "BOSS_ACT_SATLONG", "text": "BOSS_ACT_SATLONG_TEXT"},
+	"longcot": {"name": "BOSS_ACT_LONGCOT", "text": "BOSS_ACT_LONGCOT_TEXT"},
+	"lienhoan": {"name": "BOSS_ACT_LIENHOAN", "text": "BOSS_ACT_LIENHOAN_TEXT"},
+	"songkiem": {"name": "BOSS_ACT_SONGKIEM", "text": "BOSS_ACT_SONGKIEM_TEXT"},
+	"tichloi": {"name": "BOSS_ACT_TICHLOI", "text": "BOSS_ACT_TICHLOI_TEXT"},
+	"battrao": {"name": "BOSS_ACT_BATTRAO", "text": "BOSS_ACT_BATTRAO_TEXT"},
+	"tatden": {"name": "BOSS_ACT_TATDEN", "text": "BOSS_ACT_TATDEN_TEXT"},
+	"songthan": {"name": "BOSS_ACT_SONGTHAN", "text": "BOSS_ACT_SONGTHAN_TEXT"},
+	"phanthe": {"name": "BOSS_ACT_PHANTHE", "text": "BOSS_ACT_PHANTHE_TEXT"},
+	"camre": {"name": "BOSS_ACT_CAMRE", "text": "BOSS_ACT_CAMRE_TEXT"},
+	"nammoc": {"name": "BOSS_ACT_NAMMOC", "text": "BOSS_ACT_NAMMOC_TEXT"},
+	"khovinh": {"name": "BOSS_ACT_KHOVINH", "text": "BOSS_ACT_KHOVINH_TEXT"},
+	"liepan": {"name": "BOSS_ACT_LIEPAN", "text": "BOSS_ACT_LIEPAN_TEXT"},
+	"songtru": {"name": "BOSS_ACT_SONGTRU", "text": "BOSS_ACT_SONGTRU_TEXT"},
+	"ketqua": {"name": "BOSS_ACT_KETQUA", "text": "BOSS_ACT_KETQUA_TEXT"},
+	"khomoc": {"name": "BOSS_ACT_KHOMOC", "text": "BOSS_ACT_KHOMOC_TEXT"},
+	"doanvi": {"name": "BOSS_ACT_DOANVI", "text": "BOSS_ACT_DOANVI_TEXT"},
+	"toibinh": {"name": "BOSS_ACT_TOIBINH", "text": "BOSS_ACT_TOIBINH_TEXT"},
+	"hoadiem": {"name": "BOSS_ACT_HOADIEM", "text": "BOSS_ACT_HOADIEM_TEXT"},
+	"phanno": {"name": "BOSS_ACT_PHANNO", "text": "BOSS_ACT_PHANNO_TEXT"},
+	"lolo": {"name": "BOSS_ACT_LOLO", "text": "BOSS_ACT_LOLO_TEXT"},
+	"longphi": {"name": "BOSS_ACT_LONGPHI", "text": "BOSS_ACT_LONGPHI_TEXT"},
+	"nghichlan": {"name": "BOSS_ACT_NGHICHLAN", "text": "BOSS_ACT_NGHICHLAN_TEXT"},
+	"longhon": {"name": "BOSS_ACT_LONGHON", "text": "BOSS_ACT_LONGHON_TEXT"},
+	"cuongno": {"name": "BOSS_ACT_CUONGNO", "text": "BOSS_ACT_CUONGNO_TEXT"},
+}
+## Bosses that fight in stages, on the main road and in the tower: in secret realms the same kinds fight plainly.
+## hp, atk: multipliers on the numbers in ENEMIES. acts: [% HP left, id], from the top down; 0 = when it should have
+## died. Damage past a mark is lost, so even a very strong team sees every stage.
+const BOSS_STAGES: Dictionary = {
+	"nhayvuong": {"hp": 1.45, "atk": 1.0, "acts": [[50.0, "phanthan"]]},
+	"langvuong": {"hp": 1.45, "atk": 1.0, "acts": [[40.0, "huyetnguyet"]]},
+	"docvuong": {"hp": 1.5, "atk": 1.0, "acts": [[35.0, "huyetken"]]},
+	"xavuong": {"hp": 1.15, "atk": 1.0, "acts": [[0.0, "lotxac"]]},
+	"truvuong": {"hp": 1.1, "atk": 1.0, "acts": [[60.0, "xungtran"], [30.0, "xungtran"]]},
+	"sonquan": {"hp": 0.9, "atk": 1.0, "acts": [[60.0, "matranh"], [25.0, "hienhinh"]]},
+	"thituong": {"hp": 1.0, "atk": 1.0, "acts": [[0.0, "chienky"]]},
+	"truonglao": {"hp": 1.05, "atk": 0.95, "acts": [[50.0, "tamphu"]]},
+	"oannuong": {"hp": 1.1, "atk": 0.95, "acts": [[50.0, "oanniem"]]},
+	"quyvuong": {"hp": 0.8, "atk": 0.95, "acts": [[55.0, "quymon"], [0.0, "quyanh"]]},
+	"hatvuong": {"hp": 1.25, "atk": 1.0, "acts": [[50.0, "docbao"]]},
+	"giapvuong": {"hp": 1.0, "atk": 1.0, "acts": [[50.0, "vogiap"]]},
+	"thulao": {"hp": 1.0, "atk": 0.95, "acts": [[55.0, "khaihoa"]]},
+	"ungvuong": {"hp": 1.0, "atk": 1.0, "acts": [[60.0, "bonhao"], [25.0, "bonhao"]]},
+	"trungmau": {"hp": 0.95, "atk": 0.95, "acts": [[50.0, "nuot"]]},
+	"longvuong": {"hp": 0.85, "atk": 0.95, "acts": [[50.0, "satlong"], [0.0, "longcot"]]},
+	"donvuong": {"hp": 1.2, "atk": 1.0, "acts": [[50.0, "lienhoan"]]},
+	"giaivuong": {"hp": 0.8, "atk": 0.75, "acts": [[50.0, "songkiem"]]},
+	"suahau": {"hp": 1.6, "atk": 0.95, "acts": [[55.0, "tichloi"]]},
+	"muclao": {"hp": 1.4, "atk": 1.0, "acts": [[50.0, "battrao"]]},
+	"cauvuong": {"hp": 1.35, "atk": 0.95, "acts": [[50.0, "tatden"]]},
+	"huyenquy": {"hp": 0.85, "atk": 0.9, "acts": [[70.0, "songthan"], [40.0, "phanthe"]]},
+	"mocvuong": {"hp": 1.6, "atk": 1.15, "acts": [[50.0, "camre"], [25.0, "camre"]]},
+	"covuong": {"hp": 1.2, "atk": 1.1, "acts": [[0.0, "nammoc"]]},
+	"hoahau": {"hp": 1.55, "atk": 1.05, "acts": [[60.0, "khovinh"]]},
+	"tienvuong": {"hp": 1.5, "atk": 1.05, "acts": [[55.0, "liepan"]]},
+	"daivu": {"hp": 1.3, "atk": 1.1, "acts": [[60.0, "songtru"], [25.0, "songtru"]]},
+	"kienmoc": {"hp": 0.8, "atk": 0.92, "acts": [[50.0, "ketqua"], [0.0, "khomoc"]]},
+	"viemho": {"hp": 0.85, "atk": 0.95, "acts": [[0.0, "doanvi"], [0.0, "doanvi"]]},
+	"luyenkhi": {"hp": 1.2, "atk": 1.1, "acts": [[60.0, "toibinh"], [30.0, "toibinh"]]},
+	"tatphuong": {"hp": 1.45, "atk": 1.1, "acts": [[50.0, "hoadiem"]]},
+	"hoakylan": {"hp": 1.2, "atk": 1.1, "acts": [[60.0, "phanno"]]},
+	"nhamtam": {"hp": 1.15, "atk": 1.1, "acts": [[40.0, "lolo"]]},
+	"hoalong": {"hp": 0.6, "atk": 0.95, "acts": [[70.0, "longphi"], [40.0, "nghichlan"], [0.0, "longhon"]]},
+}
+## A scene boss met again later in its chapter also goes berserk at this % HP: attack speed and damage, in %.
+const FURY_AT := 20.0
+## Met a third time, it goes berserk at this % HP instead, and its other marks come this many points of % HP sooner.
+const FURY_AT_THIRD := 35.0
+const THIRD_SOONER := 15.0
+const FURY_HASTE := 25.0
+const FURY_POWER := 15.0
+## A boss changing stage stands still this many seconds and cannot be hurt.
+const TURN_TIME := 1.0
+## Scene bosses that fight in stages cast sooner: seconds before the first skill, then between skills.
+const STAGED_FIRST_CD := 3.5
+const STAGED_SKILL_CD := 7.0
+## Splitting Body: small slimes, % of the boss's max HP each carries away, seconds before the survivors crawl back,
+## and their attack compared to the boss's.
+const SPLIT_COUNT := 2
+const SPLIT_SHARE := 12.0
+const SPLIT_TIME := 8.0
+const SPLIT_ATK := 0.3
+## Blood Moon: attack speed, and damage for each living wolf up to this many, in %.
+const MOON_HASTE := 30.0
+const MOON_POWER := 10.0
+const MOON_WOLVES := 3
+## Blood Cocoon: seconds, shell in % of max HP, stun when broken in time, otherwise % HP healed.
+const COCOON_TIME := 5.0
+const COCOON_SHELL := 10.0
+const COCOON_DAZE := 3.0
+const COCOON_HEAL := 20.0
+## Shedding: % HP it crawls out with, and attack speed gained.
+const SHED_HP := 25.0
+const SHED_HASTE := 25.0
+## Frenzied Charge: pawing the ground, % of ATK, knockback, stun, then out of breath for this long, taking this %
+## more damage.
+const RUSH_PAW := 1.5
+const RUSH_HIT := 90.0
+const RUSH_PUSH := 30.0
+const RUSH_STUN := 0.8
+const RUSH_PANT := 3.0
+const RUSH_WEAK := 30.0
+## Tiger's Thralls: ghosts, HP in % of the boss's, attack compared to the boss's, longest time the tiger stays in the
+## mist, then the pounce: % of ATK and stun.
+const THRALL_COUNT := 3
+const THRALL_HP := 4.0
+const THRALL_ATK := 0.25
+const MIST_TIME := 8.0
+const POUNCE_HIT := 150.0
+const POUNCE_STUN := 1.0
+## The Mountain Lord Rises: attack speed and damage, in %.
+const RISE_HASTE := 30.0
+const RISE_POWER := 20.0
+## Deathless Banner: its HP in % of the boss's, seconds the general kneels, % HP he stands up with.
+const BANNER_HP := 8.0
+const KNEEL_TIME := 5.0
+const KNEEL_HP := 35.0
+## Three Wards: how many, % damage each takes off, and the stun when the last one falls.
+const WARD_COUNT := 3
+const WARD_GUARD := 20.0
+const WARD_DAZE := 3.0
+## Grudge: seconds between marks, seconds until it bursts, the health below which it does, % max HP lost and healed.
+const GRUDGE_EVERY := 10.0
+const GRUDGE_TIME := 5.0
+const GRUDGE_BELOW := 60.0
+const GRUDGE_HIT := 25.0
+const GRUDGE_HEAL := 5.0
+## Ghost Gate: its HP in % of the boss's, seconds between ghosts, most enemies on the field for one more to come out.
+const GATE_HP := 8.0
+const GATE_EVERY := 4.0
+const GATE_CROWD := 6
+## Demon Shade: % HP it rises with, attack speed, and the share of a blow that also lands on a second target, in %.
+const SHADE_HP := 30.0
+const SHADE_HASTE := 15.0
+const SHADE_SECOND := 70.0
+## Venom Burst: seconds between bursts and % of ATK for each layer of poison.
+const VENOM_BURST_EVERY := 9.0
+const VENOM_BURST_HIT := 25.0
+## Broken Armor: while whole it takes this % less damage; when it bursts every hero is hit for this % of ATK; bare, it
+## takes this % more damage, attacks this % faster and rests this many seconds between rolls.
+const PLATE_GUARD := 30.0
+const PLATE_SHARDS := 60.0
+const PLATE_WEAK := 25.0
+const PLATE_HASTE := 50.0
+const PLATE_SKILL_CD := 4.5
+## Desert Bloom: flowers, % HP each heals per second, and direct hits to knock one off.
+const BLOOM_COUNT := 3
+const BLOOM_HEAL := 1.0
+const BLOOM_HITS := 8
+## Skyfall: seconds up in the air, % HP of damage from afar that brings it down, stun then; otherwise the dive: % of
+## ATK and stun.
+const SOAR_TIME := 3.0
+const SOAR_DROP := 4.0
+const SOAR_DAZE := 3.0
+const SOAR_HIT := 160.0
+const SOAR_STUN := 0.8
+## Swallow: seconds between meals, longest time inside, % max HP lost per second, % HP of damage that sets them free.
+const SWALLOW_EVERY := 14.0
+const SWALLOW_TIME := 4.0
+const SWALLOW_DRAIN := 6.0
+const SWALLOW_FREE := 5.0
+## The dragon of the sand sea dives during its storm: seconds under the sand, then % of ATK and stun as it comes up.
+const DIVE_TIME := 1.6
+const DIVE_HIT := 120.0
+const DIVE_STUN := 0.8
+## Dragon Bones: % HP they rise with, damage gained, and % HP they lose by themselves every second.
+const BONES_HP := 30.0
+const BONES_POWER := 35.0
+const BONES_DECAY := 2.0
+## Chained Blasts: how many swells in a row at most, how much stronger each is than the last, stun when one is broken.
+const CHAIN_MAX := 3
+const CHAIN_GROWTH := 40.0
+const CHAIN_DAZE := 3.0
+## Twin Claws: heroes held, longest time, % HP of damage that opens the claws, and how long the shell stays off then.
+const CLAMP_COUNT := 2
+const CLAMP_TIME := 4.0
+const CLAMP_FREE := 4.0
+const CLAMP_BARE := 4.0
+## Gathering Thunder: direct hits to charge it fully, % of ATK on the first hero and % kept at each leap, then how long
+## it is drained and how much more damage it takes.
+const THUNDER_HITS := 15
+const THUNDER_HIT := 80.0
+const THUNDER_KEEP := 75.0
+const THUNDER_REST := 4.0
+const THUNDER_WEAK := 30.0
+## Eight Arms: each arm's HP in % of the boss's, longest time it holds on, and % of ATK it squeezes for per second.
+const ARM_HP := 3.0
+const ARM_TIME := 6.0
+const ARM_CRUSH := 15.0
+## Lights Out: seconds between lures, longest walk, walking pace, bite in % of ATK, % HP of damage that breaks the lamp
+## and the stun then.
+const LURE_EVERY := 12.0
+const LURE_TIME := 6.0
+const LURE_PACE := 62.0
+const LURE_BITE := 180.0
+const LURE_BREAK := 4.0
+const LURE_DAZE := 1.5
+## Turtle and Snake Part: the snake's HP and attack compared to the turtle's, and % damage the turtle's shell stops
+## for as long as the snake lives.
+const SNAKE_HP := 15.0
+const SNAKE_ATK := 0.45
+const SHELL_COVER := 50.0
+## Taking Root: seconds, % HP healed per second, % HP of damage that tears it out, and the stun then.
+const ROOT_TIME := 6.0
+const ROOT_HEAL := 2.0
+const ROOT_BREAK := 7.0
+const ROOT_DAZE := 3.0
+## Mother Mushroom: small mushrooms, HP of each in % of the boss's, their attack, seconds they have, and % HP the
+## boss comes back with for each one left.
+const SPORE_COUNT := 4
+const SPORE_HP := 4.0
+const SPORE_ATK := 0.2
+const SPORE_TIME := 7.0
+const SPORE_BACK := 12.0
+## Bloom and Wither: seconds each season lasts, % HP healed per second in bloom, % more damage dealt when withered.
+const SEASON_TIME := 7.0
+const SEASON_HEAL := 1.0
+const SEASON_POWER := 40.0
+## Hunter's Mark: seconds between marks, seconds to the arrow, % of ATK; the hero in front takes it instead, at this %,
+## while above this % HP.
+const HUNT_EVERY := 11.0
+const HUNT_TIME := 4.0
+const HUNT_HIT := 220.0
+const HUNT_BLOCK := 50.0
+const HUNT_BLOCK_ABOVE := 50.0
+## Ancestor Totems: HP of each in % of the boss's, % HP one heals per second, % damage the other adds, and % damage
+## stopped while any stands.
+const TOTEM_HP := 5.0
+const TOTEM_HEAL := 1.5
+const TOTEM_POWER := 30.0
+const TOTEM_COVER := 25.0
+## Spring From Dead Wood: the heart's HP in % of the tree's, seconds it lies bare, % HP the tree comes back with, and
+## % of ATK its roots lash everyone for.
+const HEART_HP := 8.0
+const HEART_TIME := 6.0
+const HEART_BACK := 30.0
+const HEART_LASH := 80.0
+## Severed Tails: % HP the fox comes back with, tails burned each time, and how much heavier all its fireballs
+## together get each time, in %.
+const TAILS_HP := 20.0
+const TAILS_LOST := 3
+const TAILS_FORCE := 15.0
+## Tempering: longest time at the anvil, seconds for each heat, % damage gained for each, % HP of damage that stops it.
+const FORGE_TIME := 5.0
+const FORGE_EVERY := 1.6
+const FORGE_POWER := 12.0
+const FORGE_STOP := 5.0
+## Fire Omen: seconds until the sky falls, % of ATK, and seconds it is put off for every this many % HP lost.
+const OMEN_TIME := 12.0
+const OMEN_HIT := 130.0
+const OMEN_DELAY := 4.0
+const OMEN_STEP := 5.0
+## Wrath of the Qilin: seconds for each flame, % attack speed for each, at most this many, and flames lost to a stun.
+const WRATH_EVERY := 4.0
+const WRATH_HASTE := 10.0
+const WRATH_MAX := 5
+const WRATH_LOST := 2
+## Bare Core: % more damage taken; % max HP the heat drains from everyone per second, and how much more every this
+## many seconds.
+const CORE_WEAK := 35.0
+const CORE_DRAIN := 1.0
+const CORE_RISE := 0.5
+const CORE_EVERY := 5.0
+## Dragon Flight: passes over the field, seconds for each, % of ATK, then the fire strip left behind: % of ATK, time.
+const FLIGHT_PASSES := 3
+const FLIGHT_TIME := 1.5
+const FLIGHT_HIT := 35.0
+const FLIGHT_BURN := 10.0
+const FLIGHT_BURN_TIME := 3.0
+## At 6-10 the flight sets the dragon's lair on fire: everyone loses this % of max HP every second until the battle is
+## over, and LAIR_RISE more every LAIR_EVERY seconds. Gear does not help against it, only healing does: a team that
+## cannot heal is not meant to pass, and one that heals still has to be strong enough to finish in time.
+const LAIR_BURN := 4.0
+const LAIR_RISE := 0.6
+const LAIR_EVERY := 10.0
+## Reverse Scale: % HP of damage while it inhales that chokes the breath, down to this %.
+const SCALE_BREAK := 6.0
+const SCALE_LEFT := 50.0
+## Dragon Soul: % HP it rises with. Over and over it draws breath, breathes blue fire (pulses, seconds between them, % of
+## ATK each), rests, dives through the whole team and back (seconds, % of ATK) and rests again; and all of it gets this %
+## stronger every this many seconds.
+const SOUL_HP := 20.0
+const SOUL_DRAW := 0.7
+const SOUL_PUFFS := 6
+const SOUL_TICK := 0.4
+const SOUL_HIT := 10.0
+const SOUL_REST := 0.6
+const SOUL_DIVE := 1.6
+const SOUL_DIVE_HIT := 34.0
+const SOUL_RISE := 10.0
+const SOUL_EVERY := 5.0
+## HP and attack of ordinary enemies on the main road, chapter by chapter: where bosses got harder the way there got
+## easier, so that a chapter still takes as long.
+const ROAD_EASE: Array[float] = [1.0, 1.0, 1.0, 0.94, 0.91, 0.94]
+
 ## skill: a normal boss has one skill of its own; a great boss (giant) reuses the skills of the bosses before it.
 ## shot: the style of the boss's normal attack.
 ## Every scene's boss has its own sprite and an attack pose (boss_art.gd for chapters 1 to 5, volcano_art.gd for chapter 6).
@@ -297,14 +605,27 @@ const ENEMIES: Dictionary = {
 	"quyento": {"name": "ENEMY_QUYENTO", "hp": 1.0, "atk": 1.0, "interval": 1.1, "range": 60.0, "speed": 52.0, "scale": 4.0, "fly": 0.0, "backline": false, "shot": "fist", "mirror": true},
 	# The Beastcaller Sage's giant beast, same sprite as Qing Luan's fused spirit beast.
 	"cuthu": {"name": "SKILL_TRIEU_ULT_1_NAME", "hp": 1.0, "atk": 1.0, "interval": 1.4, "range": 50.0, "speed": 90.0, "scale": 2.4, "fly": 0.0, "backline": false},
-	"sonquan": {"name": "ENEMY_SONQUAN", "hp": 26.0, "atk": 2.9, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 4.2, "fly": 0.0, "backline": false, "giant": true, "shot": "claw"},
+	# Called up only by the stages of a boss; their HP and attack come from the boss.
+	"nhaycon": {"name": "ENEMY_NHAYCON", "hp": 1.0, "atk": 1.0, "interval": 1.4, "range": 28.0, "speed": 52.0, "scale": 2.3, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true},
+	"matranh": {"name": "ENEMY_MATRANH", "hp": 1.0, "atk": 1.0, "interval": 1.5, "range": 30.0, "speed": 46.0, "scale": 2.3, "fly": 8.0, "backline": false, "beat": 3.0, "idle": true},
+	# still: never moves nor attacks. gate: ghosts come out of it.
+	"chienky": {"name": "ENEMY_CHIENKY", "hp": 1.0, "atk": 0.0, "interval": 9.0, "range": 0.0, "speed": 0.0, "scale": 2.3, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true, "still": true},
+	"quymon": {"name": "ENEMY_QUYMON", "hp": 1.0, "atk": 0.0, "interval": 9.0, "range": 0.0, "speed": 0.0, "scale": 1.6, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true, "still": true, "gate": true},
+	# coil: holds one hero. totem: helps the boss that planted it.
+	"xuctu": {"name": "ENEMY_XUCTU", "hp": 1.0, "atk": 0.0, "scale": 2.0, "interval": 9.0, "range": 0.0, "speed": 0.0, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true, "still": true, "coil": true},
+	"trusinh": {"name": "ENEMY_TRUSINH", "hp": 1.0, "atk": 0.0, "scale": 2.0, "interval": 9.0, "range": 0.0, "speed": 0.0, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true, "still": true},
+	"truchien": {"name": "ENEMY_TRUCHIEN", "hp": 1.0, "atk": 0.0, "scale": 2.0, "interval": 9.0, "range": 0.0, "speed": 0.0, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true, "still": true},
+	"moctam": {"name": "ENEMY_MOCTAM", "hp": 1.0, "atk": 0.0, "scale": 2.3, "interval": 9.0, "range": 0.0, "speed": 0.0, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true, "still": true},
+	"huyenxa": {"name": "ENEMY_HUYENXA", "hp": 1.0, "atk": 1.0, "interval": 1.5, "range": 46.0, "speed": 44.0, "scale": 2.1, "fly": 0.0, "backline": false, "beat": 3.0, "idle": true},
+	"namcon": {"name": "ENEMY_NAMCON", "hp": 1.0, "atk": 1.0, "interval": 1.4, "range": 26.0, "speed": 40.0, "scale": 2.0, "fly": 0.0, "backline": false, "beat": 4.0, "idle": true},
+	"sonquan": {"name": "ENEMY_SONQUAN", "hp": 26.0, "atk": 2.9, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 2.3, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "beat": 2.0, "idle": true},
 	"thi": {"name": "ENEMY_THI", "hp": 1.9, "atk": 1.0, "interval": 1.7, "range": 30.0, "speed": 32.0, "scale": 3.0, "fly": 0.0, "backline": false},
 	"matu": {"name": "ENEMY_MATU", "hp": 0.9, "atk": 1.2, "interval": 2.0, "range": 130.0, "speed": 38.0, "scale": 3.0, "fly": 0.0, "backline": false},
 	"oan": {"name": "ENEMY_OAN", "hp": 0.6, "atk": 0.85, "interval": 1.0, "range": 26.0, "speed": 74.0, "scale": 2.8, "fly": 22.0, "backline": true},
 	"thituong": {"name": "ENEMY_THITUONG", "hp": 14.0, "atk": 2.4, "interval": 1.9, "range": 70.0, "speed": 30.0, "scale": 2.1, "fly": 0.0, "backline": false, "skill": "goithi", "shot": "claw", "beat": 1.5, "idle": true},
 	"truonglao": {"name": "ENEMY_TRUONGLAO", "hp": 12.5, "atk": 2.4, "interval": 1.9, "range": 70.0, "speed": 30.0, "scale": 2.1, "fly": 0.0, "backline": false, "skill": "khoalinh", "shot": "hex", "beat": 1.5, "idle": true, "muzzle": [-34.0, 62.0]},
 	"oannuong": {"name": "ENEMY_OANNUONG", "hp": 12.0, "atk": 2.3, "interval": 1.7, "range": 70.0, "speed": 34.0, "scale": 2.0, "fly": 18.0, "backline": false, "skill": "oankhoc", "shot": "claw", "beat": 2.5},
-	"quyvuong": {"name": "ENEMY_QUYVUONG", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 3.7, "fly": 0.0, "backline": false, "giant": true, "shot": "claw"},
+	"quyvuong": {"name": "ENEMY_QUYVUONG", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 2.3, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "beat": 2.0, "idle": true},
 	# --- Desert chapter: each kind has its own role ---
 	# venom: each hit adds a poison layer, each layer drains this % of its ATK per second.
 	# curl: below half HP, curls up once and takes this % less damage.
@@ -327,7 +648,7 @@ const ENEMIES: Dictionary = {
 	"ungvuong": {"name": "ENEMY_UNGVUONG", "hp": 11.5, "atk": 2.3, "interval": 1.7, "range": 70.0, "speed": 34.0, "scale": 2.0, "fly": 26.0, "backline": false, "skill": "cuongsa", "shot": "claw", "beat": 4.0},
 	"trungmau": {"name": "ENEMY_TRUNGMAU", "hp": 13.0, "atk": 2.3, "interval": 1.9, "range": 70.0, "speed": 30.0, "scale": 2.1, "fly": 0.0, "backline": false, "skill": "trungtrieu", "shot": "claw", "beat": 2.0, "idle": true},
 	# rage: own move, cast once at half HP.
-	"longvuong": {"name": "ENEMY_LONGVUONG", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 3.6, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "rage": "saobao"},
+	"longvuong": {"name": "ENEMY_LONGVUONG", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 2.3, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "rage": "saobao", "beat": 2.0, "idle": true},
 	# --- Ocean chapter: each kind has its own role ---
 	# blast: explodes on death, dealing this % of its ATK to heroes standing nearby.
 	# shell: hard shell blocks this % of ranged attack damage.
@@ -349,7 +670,7 @@ const ENEMIES: Dictionary = {
 	"suahau": {"name": "ENEMY_SUAHAU", "hp": 11.5, "atk": 2.3, "interval": 1.7, "range": 70.0, "speed": 34.0, "scale": 1.9, "fly": 24.0, "backline": false, "skill": "loiphat", "shot": "spark", "numb": 15.0, "beat": 2.5, "muzzle": [-34.0, 34.0]},
 	"muclao": {"name": "ENEMY_MUCLAO", "hp": 12.0, "atk": 2.3, "interval": 1.9, "range": 130.0, "speed": 30.0, "scale": 2.1, "fly": 8.0, "backline": false, "skill": "machai", "shot": "ink", "ink": 12.0, "beat": 2.5, "muzzle": [-38.0, 48.0]},
 	"cauvuong": {"name": "ENEMY_CAUVUONG", "hp": 12.0, "atk": 2.3, "interval": 1.9, "range": 70.0, "speed": 30.0, "scale": 2.1, "fly": 8.0, "backline": false, "skill": "dungu", "shot": "claw", "hook": 9.0, "beat": 3.0},
-	"huyenquy": {"name": "ENEMY_HUYENQUY", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 3.4, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "rage": "haikhieu"},
+	"huyenquy": {"name": "ENEMY_HUYENQUY", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 2.3, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "rage": "haikhieu", "beat": 2.0, "idle": true},
 	# --- Old forest chapter: the forest peoples (wood, fungus, flower, wood elf, shaman), each kind with a role ---
 	# grow: every few seconds grows bigger, ATK up by this % of the starting value (stacks up to GROW_MAX times).
 	# bark: bark subtracts from every direct hit a flat amount equal to this % of the HP of a normal one of its kind.
@@ -372,7 +693,7 @@ const ENEMIES: Dictionary = {
 	"hoahau": {"name": "ENEMY_HOAHAU", "hp": 11.5, "atk": 2.3, "interval": 1.7, "range": 70.0, "speed": 34.0, "scale": 1.9, "fly": 22.0, "backline": false, "skill": "mihoac", "shot": "claw", "sap": 0.5, "beat": 5.0},
 	"tienvuong": {"name": "ENEMY_TIENVUONG", "hp": 12.0, "atk": 2.4, "interval": 1.9, "range": 130.0, "speed": 30.0, "scale": 2.0, "fly": 0.0, "backline": false, "skill": "truyhon", "shot": "arrow", "muzzle": [-46.0, 66.0]},
 	"daivu": {"name": "ENEMY_DAIVU", "hp": 11.0, "atk": 2.3, "interval": 1.9, "range": 130.0, "speed": 30.0, "scale": 1.9, "fly": 0.0, "backline": false, "skill": "gieomam", "shot": "leaf", "beat": 1.5, "idle": true, "muzzle": [-36.0, 66.0]},
-	"kienmoc": {"name": "ENEMY_KIENMOC", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 3.2, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "rage": "ketqua"},
+	"kienmoc": {"name": "ENEMY_KIENMOC", "hp": 27.0, "atk": 3.0, "interval": 1.8, "range": 70.0, "speed": 30.0, "scale": 2.3, "fly": 0.0, "backline": false, "giant": true, "shot": "claw", "rage": "ketqua", "beat": 1.5, "idle": true},
 	# The World Tree's spirit fruit: does not attack or walk, just hangs there waiting to ripen.
 	"linhqua": {"name": "ENEMY_LINHQUA", "hp": 0.6, "atk": 0.0, "interval": 9.0, "range": 0.0, "speed": 0.0, "scale": 2.4, "fly": 30.0, "backline": false, "ripen": 8.0, "fruit": 15.0},
 	# --- Volcano chapter: fire beasts, each kind has its own role. Sprites are in volcano_art.gd ---
@@ -540,10 +861,12 @@ const GEYSER_GAP := 0.45
 const GEYSER_HIT := 75.0
 const GEYSER_STUN := 0.6
 ## World-Ending Dragonfire: the dragon inhales for this many seconds (exposing its reverse scale, taking this %
-## more damage), then breathes fire in this many pulses, each hitting the whole team for this % of ATK;
+## more damage), then breathes fire: the stream takes this long to reach the team, and hits all of it in this many
+## pulses, each for this % of ATK;
 ## afterwards the ground keeps burning: % of ATK per second, duration.
 const INHALE_TIME := 2.0
 const INHALE_WEAK := 25.0
+const BREATH_REACH := 0.35
 const BREATH_COUNT := 6
 const BREATH_TICK := 0.4
 const BREATH_HIT := 18.0
@@ -719,6 +1042,32 @@ static func boss_skills(night: int) -> Array[String]:
 	return result
 
 
+## Which meeting with this scene's boss this is, counted from 1: scene bosses come around more than once in a chapter.
+static func boss_meeting(night: int) -> int:
+	if is_finale(night):
+		return 1
+	var before := 0
+	for scene in range(night - scene_of(night) + 1, night + 1):
+		before += int(boss_kind(scene) == boss_kind(night))
+	return before
+
+
+## Stages of this scene's boss, first one first: {at (% HP left), id}. Empty for a boss that fights plainly.
+static func boss_acts(night: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	var info: Dictionary = BOSS_STAGES.get(boss_kind(night), {})
+	for act: Array in info.get("acts", []):
+		result.append({"at": act[0], "id": act[1]})
+	var meeting := boss_meeting(night)
+	if meeting > 2:
+		for act in result:
+			act.at += THIRD_SOONER if act.at > 0.0 else 0.0
+	if not result.is_empty() and meeting > 1:
+		result.append({"at": FURY_AT if meeting == 2 else FURY_AT_THIRD, "id": "cuongno"})
+	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.at > b.at)
+	return result
+
+
 ## A realm's highest level, which is also when the hero is at Peak.
 static func level_cap(realm: int) -> int:
 	return (realm + 1) * LEVELS_PER_REALM
@@ -820,17 +1169,6 @@ static func tier_of(item: Dictionary) -> int:
 static func plus_of(item: Dictionary) -> int:
 	@warning_ignore("integer_division")
 	return clampi((int(item.get("ilvl", 0)) + 1 - tier_of(item) * TIER_LEVELS) / STAGES_PER_NIGHT, 0, MAX_PLUS + OVER_PLUS)
-
-
-## Heaven gear of the last tier, which withstands Dragon's Awe once refined to +4.
-static func is_last_heaven(item: Dictionary) -> bool:
-	return int(item.get("rarity", 0)) == RARITY_NAMES.size() - 1 and tier_of(item) == TIERS - 1
-
-
-## Top-rarity gear at least as strong as that of the scene right before the final great boss: the only thing
-## that withstands Dragon's Awe.
-static func is_heaven_gear(item: Dictionary) -> bool:
-	return int(item.get("rarity", 0)) == RARITY_NAMES.size() - 1 and int(item.get("ilvl", 0)) >= depth(LAST_NIGHT - 1, 1)
 
 
 ## One name per tier. When the set of names runs out, it starts over and appends the round number.

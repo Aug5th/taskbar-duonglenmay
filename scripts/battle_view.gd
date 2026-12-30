@@ -108,6 +108,22 @@ var _flares: Array[Dictionary] = []
 ## Small layer-up panels, one per hero: {title, hp, atk, color, pos, t}.
 var _notes: Dictionary = {}
 const TITLE_SCENE := 3.4
+## A skin shed by the snake king lies there this long.
+const HUSK_TIME := 7.0
+## How long the name of a boss's new stage shows.
+const ALERT_TIME := 2.6
+## How long the dragon soul takes to fade into the dawn: the end of the last battle.
+const ASCEND_TIME := 5.0
+const ACT_COLORS := {
+	"phanthan": "ffc85a", "huyetnguyet": "ff4a4a", "huyetken": "ff5a72", "lotxac": "7fe8c8", "xungtran": "d8b07a", "matranh": "cfe6f4", "hienhinh": "ffd75e",
+	"chienky": "ff6a5a", "tamphu": "ffd75e", "oanniem": "d08af0", "quymon": "5ff0c8", "quyanh": "8f6ad8", "docbao": "8affc0", "vogiap": "ffc85a",
+	"lienhoan": "ffd070", "songkiem": "ff8a5a", "tichloi": "d08af0", "battrao": "8aa0f0", "tatden": "8affe0", "songthan": "8fe0ff", "phanthe": "b48aea",
+	"camre": "b8f07a", "nammoc": "ff7a6a", "khovinh": "ff9ac8", "liepan": "ff6a5a", "songtru": "ffc85a", "ketqua": "ffe27a", "khomoc": "9affc0",
+	"doanvi": "ff8a2a", "toibinh": "ffb03a", "hoadiem": "ff5a3a", "phanno": "ff7a2a", "lolo": "ffd95a", "longphi": "ff8a3a", "nghichlan": "ffd75e", "longhon": "8fdcff",
+	"khaihoa": "ff9a6a", "bonhao": "ffe6b0", "nuot": "ff7a6a", "satlong": "ffd070", "longcot": "7ff0e0",
+}
+## Acts that give the boss another body, drawn with the "_2" pictures.
+const NEW_FORMS: Array[String] = ["hienhinh", "quyanh", "vogiap", "longcot", "khomoc", "phanthe", "lolo", "longhon"]
 const TITLE_STAGE := 1.9
 
 var _banner := ""
@@ -150,13 +166,35 @@ var _spore := 0.0
 var _fire := 0.0
 ## Altitude on the mountain being shown, 0 = foot, 1 = dragon's lair; drifts along with the scenes.
 var _climb := 0.0
-## Visibility of the dragon's fire breath.
+## A stream of dragon fire: {unit, t, cut (when the mouth closed, -1 before that)}, and the tint it gives the screen.
+var _jet: Dictionary = {}
 var _breath := 0.0
+## How much of the dragon's lair is on fire (0 to 1), how far from the left edge the fire has come, how high it
+## burns, and the time until the next number showing what it costs.
+var _lair := 0.0
+var _lair_edge := 0.0
+var _lair_heat := 0.0
+var _lair_tick := 0.0
 ## Time left holding the boss's attack pose after it casts: {Unit: seconds}.
 var _poses: Dictionary = {}
 ## Thickness of the blowing sand: the great boss's sandstorm, or a gust from the vulture boss.
 var _storm := 0.0
 var _gust := 0.0
+## Bosses that fight in stages: how red the sky is under the Blood Moon, how thick the tiger's mist is, and the empty
+## skins left behind: {kind, x, size, flip, t}.
+var _moon := 0.0
+var _mist := 0.0
+## How dark it is around the Demon King's shade.
+var _gloom := 0.0
+## How dark the abyss is while the angler lures someone.
+var _dark := 0.0
+## How red the sky is before the heavenly fire, how blue around the dragon soul, and the soul fading away: {x, t}.
+var _omen := 0.0
+var _soul := 0.0
+var _ascend: Dictionary = {}
+var _husks: Array[Dictionary] = []
+## The name of the stage a boss has just begun: {name, color, x, t}.
+var _alert: Dictionary = {}
 var _shake := 0.0
 ## Whether the descending Stele has hit the ground.
 var _stele_down := false
@@ -375,7 +413,8 @@ func advance(dt: float, real_dt: float) -> void:
 		_poses[unit] -= dt
 		if _poses[unit] <= 0.0:
 			_poses.erase(unit)
-	_breath = move_toward(_breath, 1.0 if dragon != null and dragon.breath > 0.0 and dragon.puffs > 0 else 0.0, dt * 5.0)
+	_step_jet(dt)
+	_step_lair(dragon, dt)
 	_storm = move_toward(_storm, 1.0 if sim.storm > 0.0 else 0.0, real_dt * 1.6)
 	_gust = maxf(0.0, _gust - dt / 4.0)
 	if sim.state.secret >= 0:
@@ -397,6 +436,32 @@ func advance(dt: float, real_dt: float) -> void:
 		_bloom_x = _bloom_goal() if _bloom <= 0.0 else move_toward(_bloom_x, _bloom_goal(), real_dt * 60.0)
 	_bloom = move_toward(_bloom, 0.0 if sim.lotus.is_empty() else 1.0, real_dt * 1.8)
 	_dusk = move_toward(_dusk, 1.0 if (sim.enemies + sim.friends()).any(func(unit: Sim.Unit) -> bool: return unit.dream > 0.0) else 0.0, real_dt * 2.0)
+	_moon = move_toward(_moon, 1.0 if sim.enemies.any(func(foe: Sim.Unit) -> bool: return foe.turn == "huyetnguyet" or "huyetnguyet" in foe.begun) else 0.0, real_dt * 1.2)
+	_mist = move_toward(_mist, 1.0 if sim.enemies.any(func(foe: Sim.Unit) -> bool: return foe.stance == "gone" or (foe.turning > 0.0 and foe.turn == "matranh")) else 0.0, real_dt * 1.6)
+	_gloom = move_toward(_gloom, 1.0 if sim.enemies.any(func(foe: Sim.Unit) -> bool: return foe.turn == "quyanh") else 0.0, real_dt * 1.2)
+	_dark = move_toward(_dark, 1.0 if sim.enemies.any(func(foe: Sim.Unit) -> bool: return (foe.victim != null and foe.victim.stance == "lured") or (foe.turning > 0.0 and foe.turn == "tatden")) else 0.0, real_dt * 2.0)
+	var red := 0.0
+	for foe in sim.enemies:
+		if "hoadiem" in foe.begun:
+			red = 0.2 + 0.8 * (1.0 - clampf(foe.again / Data.OMEN_TIME, 0.0, 1.0))
+		elif "lolo" in foe.begun:
+			red = minf(0.8, 0.25 + foe.lasted * 0.02)
+		elif "longphi" in foe.begun and sim.state.on_road():
+			# The lair is burning.
+			red = 0.45
+	_omen = move_toward(_omen, red, real_dt * 0.8)
+	_soul = move_toward(_soul, 1.0 if sim.enemies.any(func(foe: Sim.Unit) -> bool: return foe.turn == "longhon") else 0.0, real_dt * 1.2)
+	if not _ascend.is_empty():
+		_ascend.t += real_dt
+		if _ascend.t >= ASCEND_TIME:
+			_ascend = {}
+	if not _alert.is_empty():
+		_alert.t += real_dt
+		if _alert.t >= ALERT_TIME:
+			_alert = {}
+	for husk in _husks:
+		husk.t += dt
+	_husks = _husks.filter(func(husk: Dictionary) -> bool: return husk.t < HUSK_TIME)
 	_shake = maxf(0.0, _shake - real_dt * 2.5)
 	_watch_stele()
 	for popup in _popups:
@@ -439,6 +504,15 @@ func _spray(dt: float) -> void:
 		if unit.buried or unit.rolling:
 			# Sand kicked up along the path of a burrowing sandworm below, and behind a rolling armored beast.
 			_sparks.append({"pos": Vector2(unit.x + randf_range(-10, 10) + (16.0 if unit.rolling else 0.0), -4), "vel": Vector2(randf_range(-30, 30) + (90.0 if unit.rolling else 0.0), -70), "color": SAND, "t": 0.0, "life": 0.4, "gravity": 300.0})
+			continue
+		if unit.is_absent():
+			if unit.stance == "dive":
+				_sparks.append({"pos": Vector2(unit.x + randf_range(-26, 26), -4), "vel": Vector2(randf_range(-60, 60), -140), "color": SAND, "t": 0.0, "life": 0.5, "gravity": 320.0})
+			continue
+		if unit.stance in ["paw", "rush"]:
+			# The boar tears up the ground.
+			for i in 3 if unit.stance == "rush" else 1:
+				_sparks.append({"pos": Vector2(unit.x + randf_range(-10, 46), -4), "vel": Vector2(randf_range(60, 170), -randf_range(50, 110)), "color": [Color("c9a25a"), Color("8a6a40")][randi() % 2], "t": 0.0, "life": 0.45, "gravity": 320.0})
 			continue
 		if unit.charging and unit.moving:
 			# The fire buffalo's hooves leave a trail of fire.
@@ -483,7 +557,7 @@ func _on_event(kind: String, info: Dictionary) -> void:
 	var unit: Sim.Unit = info.get("unit")
 	var head := Vector2.ZERO
 	if unit != null:
-		head = Vector2(unit.x + _shift(unit) * 0.5, -unit.fly - unit.size * (Sprites.frames(unit.kind)[0].get_height() - 1.0))
+		head = Vector2(unit.x + _shift(unit) * 0.5, -unit.fly - unit.size * (Sprites.frames(_look(unit) if unit.staged else unit.kind)[0].get_height() - 1.0))
 	match kind:
 		"hit":
 			if info.tag != "":
@@ -794,6 +868,182 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			_burst(Vector2(unit.x, -unit.fly - 12.0), Color("ffd75e"), 16, 150.0)
 		"spores":
 			_spore = 1.0
+		"turn":
+			_play_turn(unit, str(info.id))
+		"merge":
+			_streaks.append({"from": float(info.from), "to": unit.x, "t": 0.0, "color": Color("ffc85a")})
+			_popup(head, "+" + Data.fmt(info.amount), Color("8fe388"), 12, 0.9)
+			_ring(unit.x, Color("ffd94a"), 60.0, 0.6)
+			_burst(Vector2(unit.x, -24), Color("ffc85a"), 16, 130.0)
+		"shell":
+			_flares.append({"kind": "shatter", "x": unit.x, "y": -unit.fly - 34.0, "t": 0.0, "life": 0.55, "seed": 12})
+			_burst(Vector2(unit.x, -unit.fly - 34.0), Color("ff5a72"), 34, 210.0)
+			_ring(unit.x, Color("ff5a72"), 90.0, 0.6)
+			if info.broken:
+				_popup(head + Vector2(0, 4), Loc.t("BATTLE_SHELL_BROKEN"), Color("9be7ff"), 13, 1.2)
+		"pounce":
+			var caught: Sim.Unit = info.target
+			_streaks.append({"from": float(info.from), "to": unit.x, "t": 0.0, "color": Color("dfe8f4")})
+			_flares.append({"kind": "reap", "x": caught.x, "y": -26.0, "t": 0.0, "life": 0.6, "seed": 0})
+			_burst(Vector2(caught.x, -26), Color("ff6a5a"), 26, 210.0)
+			_poses[unit] = 0.8
+			_shake = 1.0
+		"kneel":
+			_ring(unit.x, Color("ff6a5a"), 60.0, 0.7)
+			_burst(Vector2(unit.x, -6), Color("8a8498"), 16, 110.0)
+		"stand":
+			_shake = 0.8
+			_popup(head, Loc.t("BATTLE_REGROW"), Color("ff9a8a"), 13, 1.2)
+			_flares.append({"kind": "pillar", "x": unit.x, "t": 0.0, "life": 1.2, "seed": 0})
+			_burst(Vector2(unit.x, -30), Color("ff6a5a"), 34, 200.0)
+		"ward":
+			_burst(Vector2(unit.x, -46.0), GOLD, 14, 150.0)
+			if info.left == 0:
+				_flares.append({"kind": "shatter", "x": unit.x, "y": -46.0, "t": 0.0, "life": 0.55, "seed": 10})
+				_ring(unit.x, GOLD, 100.0, 0.6)
+		"mark":
+			_popup(Vector2(unit.x, -66.0), Loc.t("BATTLE_GRUDGE"), Color("e0a8ff"), 12, 1.0)
+			_ring(unit.x, Color("c06af0"), 40.0, 0.8)
+		"curse":
+			_burst(Vector2(unit.x, -30.0), Color("c06af0") if info.landed else Color("d8d0e8"), 30 if info.landed else 10, 200.0 if info.landed else 90.0)
+			if info.landed:
+				_flares.append({"kind": "shatter", "x": unit.x, "y": -30.0, "t": 0.0, "life": 0.5, "seed": 9})
+				_shake = maxf(_shake, 0.5)
+		"venomburst":
+			_ring(unit.x, Color("8affc0"), 26.0 + 10.0 * int(info.layers), 0.45)
+			_burst(Vector2(unit.x, -unit.fly - 22.0), Color("8affc0"), 8 + 5 * int(info.layers), 180.0)
+		"shards":
+			_shake = 1.0
+			_flares.append({"kind": "spikes", "x": unit.x, "y": -40.0, "reach": 260.0, "t": 0.0, "life": 0.5, "seed": 18})
+			for i in 2:
+				_burst(Vector2(unit.x, -40.0), [Color("d09a38"), Color("ffe08a")][i], 26, 280.0)
+		"petal":
+			_burst(head + Vector2(randf_range(-20, 20), 10), Color("ff9a6a"), 12, 100.0)
+		"soar":
+			_gust = maxf(_gust, 0.6)
+			_burst(Vector2(unit.x, -10.0), SAND, 24, 170.0)
+		"drop":
+			_shake = 0.6
+			_ring(unit.x, SAND, 90.0, 0.5)
+			_burst(Vector2(unit.x, -8.0), SAND, 30, 190.0)
+		"swoop":
+			var struck: Sim.Unit = info.target
+			_streaks.append({"from": float(info.from), "to": unit.x, "t": 0.0, "color": Color("ffe6b0")})
+			_ring(struck.x, Color("ffd9a0"), 80.0, 0.5)
+			_burst(Vector2(struck.x, -10.0), SAND, 30, 230.0)
+			_poses[unit] = 0.7
+			_shake = 0.9
+		"swallow":
+			_popup(head + Vector2(0, 4), Loc.t("BATTLE_SWALLOW"), Color("ff9a8a"), 13, 1.2)
+			_streaks.append({"from": info.target.x, "to": unit.x, "t": 0.0, "color": Color("ff8a7a")})
+			_burst(Vector2(info.target.x, -24.0), Color("ff8a7a"), 20, 150.0)
+			_poses[unit] = 0.7
+		"spit":
+			_burst(Vector2(info.target.x, -24.0), Color("c8f07a"), 24, 170.0)
+			_poses[unit] = 0.5
+		"unclamp":
+			_burst(Vector2(unit.x - 30.0, -24.0), Color("ff8a5a"), 20, 170.0)
+			_ring(unit.x - 30.0, Color("ff8a5a"), 60.0, 0.4)
+		"discharge":
+			_shake = 1.0
+			_poses[unit] = 0.7
+			for i in 3:
+				_ring(unit.x, Color("fff3a0"), 90.0 + i * 80.0, 0.4 + i * 0.15)
+			_burst(head + Vector2(0, 26), Color("fff3a0"), 34, 230.0)
+		"coil":
+			_ring(info.target.x, Color("5a6ad0"), 40.0, 0.6)
+			_burst(Vector2(info.target.x, -8.0), Color("2a1c48"), 18, 150.0)
+		"uncoil":
+			_burst(Vector2(unit.x, -16.0), Color("2a1c48"), 14, 120.0)
+		"surface":
+			_murk = maxf(_murk, 0.4)
+			_burst(Vector2(unit.x, -30.0), Color("2a1c48"), 34, 190.0)
+			_ring(unit.x, Color("5a6ad0"), 90.0, 0.6)
+		"lamp":
+			_flares.append({"kind": "shatter", "x": unit.x - 44.0, "y": -76.0, "t": 0.0, "life": 0.55, "seed": 12})
+			_burst(Vector2(unit.x - 44.0, -76.0), Color("8affe0"), 30, 210.0)
+		"chomp":
+			_shake = 0.9
+			_poses[unit] = 0.7
+			_flares.append({"kind": "reap", "x": info.target.x, "y": -26.0, "t": 0.0, "life": 0.6, "seed": 0})
+			_burst(Vector2(info.target.x, -24.0), Color("ff5a5a"), 26, 210.0)
+		"part":
+			_burst(Vector2(unit.x, -30.0), Color("b48aea"), 30, 190.0)
+			_ring(unit.x, Color("b48aea"), 80.0, 0.6)
+		"root":
+			_burst(Vector2(unit.x, -6.0), Color("94603a"), 26, 150.0)
+			_ring(unit.x, LEAF, 90.0, 0.8)
+		"uproot":
+			_shake = 0.8
+			_burst(Vector2(unit.x, -8.0), Color("94603a"), 36, 220.0)
+			_ring(unit.x, Color("d8a868"), 90.0, 0.5)
+		"season":
+			var petal := Color("ffb0d8") if info.id == "bloom" else Color("a8825a")
+			for i in 2:
+				_burst(head + Vector2(0, 24 + i * 16), petal, 22, 150.0)
+			_ring(unit.x, petal, 80.0, 0.8)
+		"hunt":
+			_ring(unit.x, Color("ff6a5a"), 44.0, 0.4)
+			if info.blocked:
+				_popup(Vector2(unit.x, -66.0), Loc.t("BATTLE_BLOCK"), Color("9be7ff"), 12, 0.9)
+		"whip":
+			_shake = 1.0
+			for ally in sim.friends():
+				if not ally.dead:
+					_flares.append({"kind": "spikes", "x": ally.x, "y": -8.0, "reach": 46.0, "t": 0.0, "life": 0.4, "seed": 7})
+					_burst(Vector2(ally.x, -8.0), Color("94603a"), 12, 170.0)
+		"tails":
+			_shake = 0.6
+			for i in 3:
+				_burst(Vector2(unit.x + 40.0, -30.0 - i * 16.0), [Color("ff5a2a"), FIRE, Color("ffe27a")][i], 16, 200.0)
+			_ring(unit.x, FIRE, 100.0, 0.6)
+		"heat":
+			_burst(Vector2(unit.x - 30.0, -50.0), Color("ffe27a"), 18, 190.0)
+			_ring(unit.x, Color("ffb03a"), 40.0 + 12.0 * int(info.count), 0.5)
+			_shake = maxf(_shake, 0.3)
+		"quench":
+			_burst(Vector2(unit.x - 30.0, -50.0), Color("c8d0dc"), 26, 120.0)
+			_popup(head + Vector2(0, 4), Loc.t("BATTLE_QUENCH"), Color("9be7ff"), 12, 1.1)
+		"omen":
+			_shake = 1.2
+			for ally in sim.friends():
+				if not ally.dead:
+					_flares.append({"kind": "pillar", "x": ally.x, "t": 0.0, "life": 0.7, "seed": 0})
+					_flares.append({"kind": "geyser", "x": ally.x, "t": 0.0, "life": 0.5, "seed": 1})
+					_burst(Vector2(ally.x, -20.0), FIRE, 16, 220.0)
+		"calm":
+			_burst(head + Vector2(0, 20), Color("c8d0dc"), 16, 120.0)
+		"fly":
+			_gust = maxf(_gust, 0.6)
+			_burst(Vector2(unit.x + _shift(unit), -20.0), FIRE, 30, 200.0)
+		"pass":
+			_shake = maxf(_shake, 0.7)
+		"souldive":
+			_shake = maxf(_shake, 0.8)
+			_ring(unit.x, SOUL_FIRE[1], 130.0, 0.5)
+		"soulhit":
+			_shake = maxf(_shake, 0.6)
+			_burst(head + Vector2(0, 26), SOUL_FIRE[2], 16, 220.0)
+			_burst(head + Vector2(0, 30), SOUL_FIRE[1], 12, 170.0)
+		"choke":
+			_popup(head + Vector2(0, 18), Loc.t("BATTLE_CHOKE"), Color("9be7ff"), 13, 1.4)
+			_burst(head + Vector2(-20, 40), Color("8a8a9a"), 24, 140.0)
+		"soulfire":
+			_jet = {"unit": unit, "t": 0.0, "cut": -1.0}
+			_shake = maxf(_shake, 0.7)
+			for i in 3:
+				_ring(unit.x - 60.0, SOUL_FIRE[1], 110.0 + i * 90.0, 0.6 + i * 0.25)
+		"ascend":
+			_ascend = {"x": unit.x + _shift(unit), "fly": unit.fly, "size": unit.size, "t": 0.0}
+			_shake = 1.2
+			for i in 4:
+				_ring(unit.x, Color("ffe9a0"), 120.0 + i * 110.0, 0.8 + i * 0.3)
+			_burst(Vector2(unit.x, -50.0), Color("d8f8ff"), 60, 260.0)
+		"crumble":
+			_shake = 0.7
+			_burst(Vector2(unit.x + _shift(unit), -40.0), Color("f0e8d4"), 50, 200.0)
+		"pant":
+			_popup(head + Vector2(0, 8), Loc.t("BATTLE_PANT"), Color("8ff0ff"), 12, 1.8)
 		"ram":
 			var rammed: Sim.Unit = info.target
 			_popup(Vector2(rammed.x, -62.0), Loc.t("BATTLE_RAM"), Color("ffb06a"), 12, 0.9)
@@ -838,6 +1088,7 @@ func _on_event(kind: String, info: Dictionary) -> void:
 		"inhale":
 			_popup(head + Vector2(0, 18), Loc.t("BATTLE_WEAKPOINT"), Color("8ff0ff"), 12, 1.8)
 		"breath":
+			_jet = {"unit": unit, "t": 0.0, "cut": -1.0}
 			_shake = 1.0
 			for i in 4:
 				_ring(unit.x - 70.0, FIRE, 120.0 + i * 90.0, 0.6 + i * 0.25)
@@ -859,7 +1110,9 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			_ring(unit.x, Color("8ff0dc"), 40.0, 0.8)
 			_burst(Vector2(unit.x, -18 - unit.fly), Color("8ff0dc"), 14, 90.0)
 		"death":
-			_corpses.append({"flip": _flipped(unit), "kind": unit.kind, "x": unit.x + _shift(unit), "fly": unit.fly, "size": unit.size, "t": 0.0})
+			if not _ascend.is_empty() and "longhon" in unit.begun:
+				return
+			_corpses.append({"flip": _flipped(unit), "kind": _look(unit) if unit.staged else unit.kind, "x": unit.x + _shift(unit), "fly": unit.fly, "size": unit.size, "t": 0.0})
 			_burst(head + Vector2(0, 28), Color("cfd8c4"), 8, 80.0)
 		"coin":
 			_popup(head + Vector2(0, 16), "+%s" % Data.fmt(info.amount), Color("ffd75e"), 11, 1.0)
@@ -895,6 +1148,7 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			banner(Loc.t("BATTLE_TOWER_FURY"))
 		"boss_intro", "stele":
 			_title = {}
+			_alert = {}
 			_banner_time = 0.0
 		"box_open":
 			_shake = 1.0
@@ -915,6 +1169,22 @@ func _on_event(kind: String, info: Dictionary) -> void:
 				banner(Loc.t("BATTLE_WIPE_SECRET") % [info.scene - 1, name] if info.scene > 1 else Loc.t("BATTLE_WIPE_LEAVE") % name)
 				return
 			banner(Loc.t("BATTLE_WIPE") % Data.scene_label(lost - 1) if lost > 1 else Loc.t("BATTLE_WIPE_FIRST"))
+
+
+## A boss changes stage: the name of the stage shows beside it.
+func _play_turn(unit: Sim.Unit, id: String) -> void:
+	_shake = 1.0
+	_poses[unit] = Data.TURN_TIME + 0.3
+	var tone := Color(ACT_COLORS.get(id, "ff5a3a"))
+	# Beside the boss, on the side it is not about to run to.
+	_alert = {"name": Loc.t(Data.BOSS_ACTS[id].name), "color": tone, "x": 172.0 if id == "xungtran" else 590.0, "t": 0.0}
+	for i in 3:
+		_ring(unit.x, tone, 70.0 + i * 60.0, 0.6 + i * 0.25)
+	_burst(Vector2(unit.x + _shift(unit), -unit.fly - 36.0), tone, 34, 210.0)
+	if id == "lotxac":
+		_husks.append({"kind": unit.kind, "x": unit.x, "size": unit.size, "flip": _flipped(unit), "t": 0.0})
+	if id in NEW_FORMS:
+		_flares.append({"kind": "pillar", "x": unit.x + _shift(unit), "t": 0.0, "life": 1.6, "seed": 0})
 
 
 func _popup(pos: Vector2, text: String, color: Color, size: int, life: float) -> void:
@@ -977,6 +1247,12 @@ func _draw() -> void:
 	if backdrop:
 		_draw_backdrop()
 	_draw_scenery()
+	_draw_blood_moon()
+	_draw_omen()
+	if _soul > 0.0:
+		_shroud(Color("0c1440"), 0.62 * _soul)
+	if _gloom > 0.0:
+		_shroud(Color("0a0618"), 0.6 * _gloom)
 	_draw_domain()
 	_draw_lotus()
 	_draw_dusk()
@@ -996,11 +1272,19 @@ func _draw() -> void:
 		_draw_corpse(corpse)
 	for streak in _streaks:
 		_draw_streak(streak)
+	_draw_lair()
 	for zone in sim.zones:
 		_draw_zone(zone)
 	_draw_mirror()
+	for husk in _husks:
+		_draw_husk(husk)
+	_draw_jet(1.0)
 	_draw_units()
+	_draw_lair_front()
+	_draw_mist()
+	_draw_abyss()
 	_draw_lotus_front()
+	_draw_ascend()
 	for flare in _flares:
 		_draw_flare(flare)
 	_draw_phoenix()
@@ -1026,6 +1310,7 @@ func _draw() -> void:
 	_draw_notes()
 	if sim.phase == Sim.Phase.BOX:
 		_draw_cards(sim.scene_time())
+	_draw_alert()
 	_draw_title()
 	if _banner_time > 0.0:
 		_text(Vector2(Sim.WIDTH * 0.5, -HEIGHT + 20.0), _banner, 17, Color("ffe9a0", minf(1.0, _banner_time * 2.0)))
@@ -1067,9 +1352,180 @@ func _draw_units() -> void:
 			_draw_unit(sim.heroes[i])
 	for pet in sim.pets:
 		_draw_unit(pet)
+	_draw_grudge()
 	if ahead:
 		# Out biting: in front of everyone.
 		_draw_mate()
+
+
+## Under the Blood Moon the sky turns dark red, with a huge moon behind the pack.
+func _draw_blood_moon() -> void:
+	if _moon <= 0.0:
+		return
+	_shroud(Color("3a0612"), 0.62 * _moon)
+	var at := Vector2(560.0, -HEIGHT + 38.0 + 30.0 * (1.0 - _moon))
+	draw_circle(at, 36.0 + sin(_time * 1.6) * 2.0, Color("ff3a2a", 0.16 * _moon))
+	draw_circle(at, 26.0, Color("8a1420", _moon))
+	draw_circle(at, 24.0, Color("d8323a", _moon))
+	for spot: Array in [[-8.0, -6.0, 5.0], [7.0, 4.0, 6.0], [-3.0, 11.0, 3.5], [10.0, -10.0, 3.0]]:
+		draw_circle(at + Vector2(spot[0], spot[1]), spot[2], Color("a81e2c", _moon))
+
+
+## The tiger's mist: banks of fog drifting in front of everyone, with its eyes wandering inside.
+func _draw_mist() -> void:
+	if _mist <= 0.0:
+		return
+	_shroud(Color("c8d8e4"), 0.34 * _mist)
+	for i in 16:
+		var at := Vector2(fposmod(i * 97.0 + _time * (14.0 + i % 4 * 7.0), Sim.WIDTH + 160.0) - 80.0, -12.0 - float((i * 37) % 74))
+		draw_set_transform(at, 0.0, Vector2(1.0, 0.36))
+		draw_circle(Vector2.ZERO, 58.0 + i % 3 * 16.0, Color("eef4fa", 0.2 * _mist))
+		draw_set_transform(Vector2.ZERO)
+	var gaze := Vector2(470.0 + sin(_time * 0.7) * 130.0, -62.0 + sin(_time * 1.9) * 8.0)
+	var wide := 0.0 if fposmod(_time, 2.6) < 0.16 else 1.0
+	for way: float in [-1.0, 1.0]:
+		var eye := gaze + Vector2(way * 13.0, 0)
+		draw_circle(eye, 11.0, Color("ffb020", 0.18 * _mist))
+		draw_colored_polygon([eye + Vector2(-7, -way * 2.0), eye + Vector2(0, -4.0 * wide - 0.5), eye + Vector2(7, way * 2.0), eye + Vector2(0, 4.0 * wide + 0.5)], Color("ffb020", _mist))
+		draw_rect(Rect2(eye - Vector2(1, 3.0 * wide), Vector2(2, 6.0 * wide)), Color("23253a", _mist))
+
+
+## The skin the snake king crawled out of: pale, empty, sinking to the ground.
+func _draw_husk(husk: Dictionary) -> void:
+	var texture := Sprites.frames(husk.kind)[0]
+	var fade := clampf((HUSK_TIME - husk.t) * 0.6, 0.0, 1.0)
+	var size: Vector2 = texture.get_size() * husk.size * Vector2(1.0 + minf(husk.t, 2.0) * 0.06, 1.0 - minf(husk.t, 2.0) * 0.24)
+	var rect := Rect2((Vector2(husk.x + 46.0 - size.x * 0.5, husk.size - size.y)).round(), size)
+	if husk.flip:
+		rect.size.x = -size.x
+	draw_texture_rect(texture, rect, false, Color(0.62, 0.66, 0.6, 0.75 * fade))
+	draw_texture_rect(Sprites.frames(husk.kind, true)[0], rect, false, Color(0.93, 0.95, 0.85, 0.5 * fade))
+
+
+## The name of the boss's new stage.
+func _draw_alert() -> void:
+	if _alert.is_empty():
+		return
+	var fade := clampf(minf(_alert.t * 5.0, (ALERT_TIME - _alert.t) * 2.0), 0.0, 1.0)
+	var at := Vector2(_alert.x, -HEIGHT + 16.0)
+	_text(at, str(_alert.name).to_upper(), 14, Color(Color(_alert.color).lightened(0.25), fade))
+
+
+## The cactus elder in bloom: a flower for each one left, swaying on its head and arms.
+func _draw_blooms(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
+	for i in unit.blooms:
+		var at: Vector2 = foot + size * [Vector2(-0.02, -0.98), Vector2(0.4, -0.78), Vector2(-0.36, -0.6)][i] + Vector2(sin(_time * 2.0 + i) * 1.5, 0)
+		var wide := 9.0 + sin(_time * 3.0 + i * 2.0)
+		draw_circle(at, wide + 5.0, Color("ffb070", 0.2))
+		for petal in 6:
+			var out := Vector2.from_angle(petal * TAU / 6.0 + _time * 0.3) * wide * 0.62
+			draw_circle(at + out, wide * 0.5 + 1.0, INK)
+		for petal in 6:
+			var out := Vector2.from_angle(petal * TAU / 6.0 + _time * 0.3) * wide * 0.62
+			draw_circle(at + out, wide * 0.5, Color("ff7a5a") if petal % 2 == 0 else Color("ffa07a"))
+		draw_circle(at, wide * 0.36, Color("ffe27a"))
+
+
+## The elder's paper wards, circling him.
+func _draw_wards(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
+	for i in unit.wards:
+		var angle := _time * 1.8 + i * TAU / unit.wards
+		var at := foot + Vector2(cos(angle) * size.x * 0.62, -size.y * 0.5 + sin(angle) * size.y * 0.16)
+		var lit := 0.72 + 0.28 * sin(angle)
+		var paper := Rect2(at + Vector2(-6, -13), Vector2(12, 26))
+		draw_circle(at, 17.0, Color("ffd75e", 0.14))
+		draw_rect(paper.grow(1.0), INK)
+		draw_rect(paper, Color("ffe08a") * Color(lit, lit, lit))
+		for row: Array in [[-9, 6], [-5, 2], [-2, 8], [2, 2], [5, 6], [9, 2]]:
+			draw_rect(Rect2(at + Vector2(-row[1] * 0.5, row[0]), Vector2(row[1], 2)), Color("c0281e"))
+
+
+## Grudge: a violet eye over whoever is cursed, its ring closing as time runs out.
+func _draw_grudge() -> void:
+	for foe in sim.enemies:
+		for caught in foe.held:
+			_draw_pincer(caught)
+		if foe.info.has("coil") or foe.victim == null or foe.dead or foe.victim.stance in ["eaten", "lured"]:
+			continue
+		if "liepan" in foe.begun:
+			_draw_reticle(foe)
+			continue
+		var at := Vector2(foe.victim.x, -76.0 + sin(_time * 4.0) * 1.5)
+		var left := clampf(foe.victim_left / Data.GRUDGE_TIME, 0.0, 1.0)
+		draw_circle(at, 11.0, Color("2a0c3a", 0.85))
+		draw_arc(at, 11.0, -PI * 0.5, -PI * 0.5 + TAU * left, 28, Color("d08af0"), 2.5)
+		draw_colored_polygon([at + Vector2(-7, 0), at + Vector2(0, -4), at + Vector2(7, 0), at + Vector2(0, 4)], Color("f0d8ff"))
+		draw_circle(at, 2.5, Color("8a1ab0"))
+
+
+## The crab's claw closed around a hero.
+func _draw_pincer(caught: Sim.Unit) -> void:
+	var at := Vector2(caught.x, -26.0 + sin(_time * 18.0))
+	for way: float in [-1.0, 1.0]:
+		var turn := PI * 0.5 + way * PI * 0.5
+		draw_arc(at, 27.0, turn - 1.25, turn + 1.25, 18, INK, 11.0)
+		draw_arc(at, 27.0, turn - 1.2, turn + 1.2, 18, Color("e0a030"), 7.0)
+		draw_arc(at, 28.5, turn - 1.1, turn + 0.2, 12, Color("ffd97a"), 2.0)
+
+
+## The elf king's mark: a red sight closing on its prey.
+func _draw_reticle(hunter: Sim.Unit) -> void:
+	var left := clampf(hunter.victim_left / Data.HUNT_TIME, 0.0, 1.0)
+	var at := Vector2(hunter.victim.x, -28.0)
+	var wide := 15.0 + 26.0 * left
+	draw_arc(at, wide, _time * 1.5, _time * 1.5 + TAU, 32, INK, 4.5)
+	draw_arc(at, wide, _time * 1.5, _time * 1.5 + TAU, 32, Color("ff5a4a"), 2.0)
+	for i in 4:
+		var out := Vector2.from_angle(_time * 1.5 + i * PI * 0.5)
+		draw_line(at + out * (wide - 7.0), at + out * (wide + 6.0), INK, 5.0)
+		draw_line(at + out * (wide - 6.0), at + out * (wide + 5.0), Color("ff5a4a"), 2.5)
+
+
+## Thunder gathering around the jellyfish queen; grey smoke while she is drained.
+func _draw_thunder(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
+	var middle := foot + Vector2(0, -size.y * 0.55)
+	if unit.buff("drained") > 0.0:
+		for i in 5:
+			var k := fposmod(_time * 0.7 + i * 0.2, 1.0)
+			draw_circle(middle + Vector2((i - 2) * 12.0, -size.y * 0.3 - k * 26.0), 4.0 + k * 5.0, Color("8a8a9a", 0.45 * (1.0 - k)))
+		return
+	var part := minf(1.0, float(unit.charge) / Data.THUNDER_HITS)
+	for i in int(part * 9.0) + 1:
+		var angle := i * TAU / 9.0 + floorf(_time * 14.0) * 1.7
+		var from := middle + Vector2.from_angle(angle) * size * 0.36
+		var bend := middle + Vector2.from_angle(angle + 0.25) * size * 0.5
+		var to := middle + Vector2.from_angle(angle - 0.1) * size * 0.66
+		draw_polyline([from, bend, to], Color("d08af0", 0.7), 3.5)
+		draw_polyline([from, bend, to], Color("fff8c8"), 1.5)
+	draw_arc(middle, size.y * 0.62, -PI * 0.5, -PI * 0.5 + TAU * part, 40, Color("fff3a0", 0.5 + 0.4 * part), 2.0)
+
+
+## Lights out: only the angler's lamp is left, and what stands in its light.
+func _draw_abyss() -> void:
+	if _dark <= 0.0:
+		return
+	var chief := sim.boss()
+	var lamp := Vector2(420.0, -76.0)
+	if chief != null:
+		lamp = Vector2(chief.x - 44.0, -chief.fly - 82.0)
+	const CELL := 12.0
+	for row in ceili(HEIGHT / CELL):
+		for column in ceili(Sim.WIDTH / CELL):
+			var at := Vector2(column * CELL, -HEIGHT + row * CELL)
+			var far := ((at + Vector2(CELL, CELL) * 0.5 - lamp) * Vector2(1.0, 1.15)).length()
+			var shade := smoothstep(46.0, 190.0, far + sin(_time * 3.0) * 5.0)
+			draw_rect(Rect2(at, Vector2(CELL, minf(CELL, -at.y))), Color(0.01, 0.03, 0.07, 0.9 * shade * _dark))
+	for i in 3:
+		draw_circle(lamp, 12.0 + i * 12.0 + sin(_time * 4.0) * 2.0, Color("8affe0", 0.13 * _dark))
+
+
+## Tongues of flame behind a boss gone berserk, or behind the Mountain Lord on two legs.
+func _draw_fury(unit: Sim.Unit, foot: Vector2, size: Vector2, colors: Array[Color]) -> void:
+	for i in 18:
+		var k := fposmod(_time * 1.3 + i * 0.377, 1.0)
+		var x := (fposmod(i * 0.618, 1.0) - 0.5) * size.x * 0.94 * (1.0 - k * 0.3)
+		var wide := 7.0 * (1.0 - k) + 2.0
+		draw_rect(Rect2((foot + Vector2(x - wide * 0.5 + sin(_time * 7.0 + i) * 2.0, -4.0 - k * size.y * 1.12)).round(), Vector2(wide, wide + 4.0)), Color(colors[i % colors.size()], 0.75 * (1.0 - k)))
 
 
 ## Blood Pact: whenever someone has a hit taken for them, a thread of blood links them to the body cultivator.
@@ -1297,10 +1753,6 @@ func _draw_boss_intro(t: float) -> void:
 		rank_name = Loc.t(sim._master().title)
 		place = Loc.t("UI_TRIAL_PLACE")
 	_text(Vector2(middle, -24), "%s · %s" % [rank_name, place], 13, Color("ffd9b0", late))
-	if giant and night == Data.LAST_NIGHT and sim.state.on_road():
-		var gear := sim.state.heaven_gear()
-		var ready: bool = gear.have >= gear.need
-		_text(Vector2(middle, -8), Loc.t("UI_AWE_READY") if ready else Loc.t("UI_AWE") % [gear.have, gear.need], 12, Color("a8f0a0" if ready else "ff9d86", late))
 
 
 # --- The Mystic Heaven Stele descends -----------------------------------------
@@ -2641,43 +3093,202 @@ func _draw_ash() -> void:
 		draw_rect(Rect2(at.round(), Vector2(2, 2)), Color(Color("ffd75e").lerp(Color("ff5a2a"), rise), _fire * sin(rise * PI)))
 
 
-## The dragon inhales (fire swirling into its mouth), then breathes a stream of fire over where the team stands.
+## Layers of a stream of fire, from the outer flames to the hot core, and the glow of the whole.
+const DRAGON_FIRE: Array[Color] = [Color("d8321a"), Color("ff8a2a"), Color("ffe88a"), Color("ff6a1a")]
+const SOUL_FIRE: Array[Color] = [Color("3a4ad8"), Color("4ab0ff"), Color("d8f8ff"), Color("3a7aff")]
+## The head of the stream takes this long to cross the whole team; once the mouth closes its tail follows as fast.
+const JET_TIME := 0.6
+
+
+func _step_jet(dt: float) -> void:
+	if not _jet.is_empty():
+		var unit: Sim.Unit = _jet.unit
+		var gone := unit.dead or unit.turning > 0.0 or not unit in sim.enemies
+		if gone or unit.stun <= 0.0:
+			_jet.t += dt
+		if _jet.cut < 0.0 and (gone or _jet.t >= Data.BREATH_REACH + Data.BREATH_COUNT * Data.BREATH_TICK - 0.1):
+			_jet.cut = _jet.t
+		if _jet.cut >= 0.0 and _jet.t >= _jet.cut + JET_TIME:
+			_jet = {}
+	_breath = move_toward(_breath, 0.0 if _jet.is_empty() or _jet.cut >= 0.0 else 1.0, dt * 4.0)
+
+
+## The dragon's lair catches fire behind the dragon on its first pass, and from then on burns until the battle is over.
+func _step_lair(dragon: Sim.Unit, dt: float) -> void:
+	var burning := dragon != null and not dragon.dead and "longphi" in dragon.begun and sim.state.on_road()
+	_lair = move_toward(_lair, 1.0 if burning else 0.0, dt * (3.0 if burning else 0.8))
+	if not burning:
+		return
+	_lair_edge = dragon.x if dragon.stance == "flight" and dragon.lasted < Data.FLIGHT_TIME else -40.0
+	_lair_heat = Sim.lair_heat(dragon) / Data.LAIR_BURN
+	_lair_tick -= dt
+	if _lair_tick > 0.0:
+		return
+	_lair_tick = 1.0
+	for ally in sim.friends():
+		if not ally.dead and not ally.is_absent() and ally.buff("immortal") <= 0.0:
+			_popup(Vector2(ally.x - 18.0, -20.0), Data.fmt(ally.max_hp * Sim.lair_heat(dragon) / 100.0), Color("ff7a3a"), 11, 0.8)
+			_burst(Vector2(ally.x, -8.0), Color("ffb03a"), 5, 90.0)
+
+
+## Tongues of fire standing on the ground from one place to another, each one flickering on its own.
+func _draw_flames(from: float, to: float, gap: float, tall: float, show: float, shift: float) -> void:
+	for i in range(ceili((from - shift) / gap), floori((to - shift) / gap) + 1):
+		var x := i * gap + shift
+		var beat := 0.5 + 0.5 * sin(_time * (6.0 + absi(i * 5 % 4)) + i * 2.3)
+		var high := tall * (0.5 + 0.17 * absi(i * 7 % 4)) * (0.72 + 0.28 * beat) * (0.3 + 0.7 * show)
+		var lean := sin(_time * 5.0 + i * 1.7) * gap * 0.35
+		for layer: Array in [[0.95, 1.0, Color("d8321a", 0.8)], [0.62, 0.7, Color("ff8a2a", 0.9)], [0.32, 0.4, Color("ffe88a", 0.95)]]:
+			var half: float = gap * layer[0]
+			var top: float = high * layer[1]
+			draw_colored_polygon([Vector2(x - half, 0), Vector2(x - half * 0.75 + lean * 0.2, -top * 0.42), Vector2(x + lean, -top), Vector2(x + half * 0.7 + lean * 0.2, -top * 0.36), Vector2(x + half, 0)], Color(layer[2], layer[2].a * show))
+
+
+## The burning lair: a wall of fire behind everyone, higher as it gets hotter, and low flames in front of their feet.
+func _draw_lair() -> void:
+	if _lair <= 0.0:
+		return
+	_draw_flames(_lair_edge, Sim.WIDTH + 20.0, 25.0, minf(88.0, 62.0 * _lair_heat), _lair * 0.85, 9.0)
+	for i in 30:
+		var rise := fposmod(_time * (0.5 + i % 4 * 0.12) + i * 0.173, 1.0)
+		var at := Vector2(fposmod(i * 71.0 + sin(_time * 2.0 + i) * 12.0, Sim.WIDTH), -10.0 - rise * 100.0)
+		if at.x > _lair_edge:
+			draw_rect(Rect2(at.round(), Vector2(3, 3)), Color("ffd75e" if i % 2 else "ff8a2a", _lair * (1.0 - rise)))
+
+
+func _draw_lair_front() -> void:
+	if _lair > 0.0:
+		_draw_flames(_lair_edge, Sim.WIDTH + 20.0, 21.0, 20.0, _lair * 0.85, 0.0)
+
+
+## Where the open mouth of the dragon, or of its soul, is.
+func _maw(unit: Sim.Unit) -> Vector2:
+	if "longhon" in unit.begun:
+		return Vector2(unit.x - 14.0, -44.0 - unit.fly) + _soul_sway(unit)
+	return Vector2(unit.x - float(unit.info.muzzle[0]) * unit.facing, -float(unit.info.muzzle[1]) - unit.fly)
+
+
+## The dragon inhales (fire swirling into its mouth), then breathes a stream of fire that rolls out over the team.
 func _draw_breath() -> void:
 	var dragon := sim.boss()
-	if dragon == null or not dragon.info.has("rage") or dragon.info.rage != "longviem":
+	if dragon != null and dragon.info.get("rage", "") == "longviem" and dragon.turning <= 0.0:
+		if dragon.breath > 0.0 and not dragon.blown:
+			_draw_inhale(_maw(dragon), 1.0 - clampf((dragon.breath - Data.BREATH_REACH - Data.BREATH_COUNT * Data.BREATH_TICK) / Data.INHALE_TIME, 0.0, 1.0), DRAGON_FIRE)
+			# The reverse scale under its neck lights up: this is when it takes extra damage.
+			var scale_at := _maw(dragon) + Vector2(58.0, 26.0)
+			draw_circle(scale_at, 10.0 + sin(_time * 12.0) * 2.0, Color("8ff0ff", 0.35))
+			draw_colored_polygon([scale_at + Vector2(-5, -4), scale_at + Vector2(0, -7), scale_at + Vector2(5, -4), scale_at + Vector2(0, 7)], Color("e0ffff"))
+		elif "longhon" in dragon.begun and dragon.pulse < Data.SOUL_DRAW:
+			_draw_inhale(_maw(dragon), dragon.pulse / Data.SOUL_DRAW, SOUL_FIRE)
+		elif dragon.stance == "flight":
+			# On the wing it pours fire on the ground under it.
+			var mouth := _maw(dragon)
+			_draw_stream(mouth, Vector2(mouth.x + dragon.facing * 26.0, 0.0), 1.0, 0.0, 26.0, DRAGON_FIRE)
+	# The stream itself rolls behind the team; only a veil of it passes in front, so everyone can still be seen.
+	_draw_jet(0.4)
+
+
+func _draw_jet(show: float) -> void:
+	if _jet.is_empty():
 		return
-	var mouth := Vector2(dragon.x + float(dragon.info.muzzle[0]), -float(dragon.info.muzzle[1]) - dragon.fly)
-	if dragon.breath > 0.0 and dragon.puffs == 0:
-		var full := 1.0 - clampf((dragon.breath - Data.BREATH_COUNT * Data.BREATH_TICK) / Data.INHALE_TIME, 0.0, 1.0)
-		for i in 26:
-			var t := fposmod(_time * 1.5 + i * 0.137, 1.0)
-			var from := mouth + Vector2.from_angle(PI * 0.55 + i * 2.4) * Vector2(150.0, 74.0) * (1.0 - t)
-			draw_rect(Rect2(from.round(), Vector2(3, 3)), Color("ffd75e" if i % 2 else "ff6a2a", t))
-		draw_circle(mouth, 8.0 + full * 16.0, Color("ff7a2a", 0.35))
-		draw_circle(mouth, 4.0 + full * 9.0 + sin(_time * 30.0), Color("ffe27a", 0.9))
-		# The reverse scale under its neck lights up: this is when it takes extra damage.
-		var scale_at := mouth + Vector2(58.0, 26.0)
-		draw_circle(scale_at, 10.0 + sin(_time * 12.0) * 2.0, Color("8ff0ff", 0.35))
-		draw_colored_polygon([scale_at + Vector2(-5, -4), scale_at + Vector2(0, -7), scale_at + Vector2(5, -4), scale_at + Vector2(0, 7)], Color("e0ffff"))
-	if _breath <= 0.0:
+	var colors := SOUL_FIRE if "longhon" in _jet.unit.begun else DRAGON_FIRE
+	var tail: float = 0.0 if _jet.cut < 0.0 else (_jet.t - _jet.cut) / JET_TIME
+	_draw_stream(_maw(_jet.unit), Vector2(-30.0, -30.0), minf(1.0, _jet.t / JET_TIME), tail, 58.0 * (0.6 if _jet.unit.choked and colors == DRAGON_FIRE else 1.0), colors, show)
+	if show < 1.0:
+		draw_rect(Rect2(0, -HEIGHT, Sim.WIDTH, HEIGHT), Color(colors[3], 0.12 * _breath))
+
+
+func _draw_inhale(mouth: Vector2, full: float, colors: Array[Color]) -> void:
+	for i in 26:
+		var t := fposmod(_time * 1.5 + i * 0.137, 1.0)
+		var from := mouth + Vector2.from_angle(PI * 0.55 + i * 2.4) * Vector2(150.0, 74.0) * (1.0 - t)
+		draw_rect(Rect2(from.round(), Vector2(3, 3)), Color(colors[2] if i % 2 else colors[1], t))
+	draw_circle(mouth, 8.0 + full * 16.0, Color(colors[1], 0.35))
+	draw_circle(mouth, 4.0 + full * 9.0 + sin(_time * 30.0), Color(colors[2], 0.9))
+
+
+## A stream of fire flaring from a mouth toward goal. Only the part between tail and head (0 at the mouth, 1 at the
+## goal) is there: the head rolls outward when the breath starts, and the tail leaves the mouth when it ends.
+func _draw_stream(mouth: Vector2, goal: Vector2, head: float, tail: float, wide: float, colors: Array[Color], show := 1.0) -> void:
+	if head - tail < 0.02:
 		return
-	# Fire stream: three layers flaring from the dragon's mouth down to the ground, edges rippling constantly.
-	for layer: Array in [[Color("d8321a", 0.5), 1.0, 0.0], [Color("ff8a2a", 0.5), 0.68, 1.7], [Color("ffe88a", 0.6), 0.3, 3.1]]:
+	var girth := func(t: float) -> float:
+		var tip := 1.0 if head >= 1.0 else sqrt(clampf((head - t) / 0.16, 0.0, 1.0))
+		var end := 1.0 if tail <= 0.0 else sqrt(clampf((t - tail) / 0.22, 0.0, 1.0))
+		return (4.0 + wide * pow(t, 0.8)) * tip * end
+	for layer: Array in [[Color(colors[0], 0.7 * show), 1.0, 0.0], [Color(colors[1], 0.7 * show), 0.68, 1.7], [Color(colors[2], 0.75 * show), 0.3, 3.1]]:
 		var above := PackedVector2Array()
 		var below := PackedVector2Array()
-		for k in 15:
-			var t := k / 14.0
-			var spine := mouth.lerp(Vector2(-30.0, -30.0), t)
-			var half := (4.0 + 58.0 * pow(t, 0.8)) * float(layer[1]) * _breath
+		for k in 21:
+			var t := lerpf(tail, head, k / 20.0)
+			var spine := mouth.lerp(goal, t)
+			var half: float = girth.call(t) * float(layer[1])
 			above.append(spine + Vector2(0, -half + sin(_time * 26.0 - t * 16.0 + layer[2]) * 5.0 * t))
 			below.append(Vector2(spine.x, minf(0.0, spine.y + half * 0.8 + sin(_time * 23.0 - t * 14.0 + layer[2]) * 4.0 * t)))
-		for k in 14:
-			draw_primitive([above[k], above[k + 1], below[k + 1], below[k]], [Color(layer[0], layer[0].a * _breath)], [])
-	for i in 24:
-		var t := fposmod(_time * 1.9 + i * 0.0417, 1.0)
-		var at := mouth.lerp(Vector2(-30.0, -30.0), t) + Vector2(0, sin(i * 2.7) * 52.0 * t)
-		draw_circle(at, 2.0 + 5.0 * t, Color("fff0a8" if i % 3 else "ff5a2a", 0.7 * _breath * (1.0 - t * 0.5)))
-	draw_rect(Rect2(0, -HEIGHT, Sim.WIDTH, HEIGHT), Color("ff6a1a", 0.12 * _breath))
+		for k in 20:
+			draw_primitive([above[k], above[k + 1], below[k + 1], below[k]], [layer[0]], [])
+	if head < 1.0:
+		# The rolling front: a ball of fire that grows on its way.
+		var front := mouth.lerp(goal, head)
+		var ball: float = 7.0 + wide * 0.62 * pow(head, 0.8)
+		for i in 7:
+			var puff := front + Vector2.from_angle(i * TAU / 7.0 + _time * 9.0) * ball * 0.55
+			draw_circle(Vector2(puff.x, minf(puff.y, -ball * 0.3)), ball * 0.5, Color(colors[i % 2], 0.75 * show))
+		draw_circle(front, ball * 0.5, Color(colors[2], 0.9 * show))
+	# Clots of fire carried along by the stream, so the eye can follow it outward.
+	for i in 30:
+		var t := fposmod(_time * 1.6 + i * 0.0333 + 0.21 * (i % 3), 1.0)
+		if t < tail or t > head:
+			continue
+		var at := mouth.lerp(goal, t) + Vector2(0, sin(i * 2.7) * girth.call(t) * 0.75)
+		var long := 6.0 + 16.0 * t
+		var along := (goal - mouth).normalized() * long
+		draw_line(at - along, at, Color(colors[2] if i % 3 else colors[0], 0.55 * show), 2.0 + 3.0 * t)
+		draw_circle(at, 2.0 + 4.0 * t, Color(colors[2] if i % 3 else colors[1], 0.8 * show))
+
+
+# --- The dragon soul ------------------------------------------------------------
+
+## Whether the soul has its mouth open: drawing breath, breathing fire, or diving.
+func _soul_gapes(unit: Sim.Unit) -> bool:
+	return "longhon" in unit.begun and (unit.pulse < Sim.SOUL_BLOWN or Sim.soul_dive(unit) >= 0.0)
+
+
+## The soul never holds still: it weaves in the air, rears back while drawing breath and leans into its fire.
+func _soul_sway(unit: Sim.Unit) -> Vector2:
+	var sway := Vector2(sin(_time * 2.1) * 7.0, -7.0 + sin(_time * 3.3) * 5.0)
+	if unit.pulse < Data.SOUL_DRAW:
+		sway += Vector2(18.0, -4.0) * smoothstep(0.0, 1.0, unit.pulse / Data.SOUL_DRAW)
+	elif unit.pulse < Sim.SOUL_BLOWN:
+		sway += Vector2(18.0, -4.0).lerp(Vector2(-10.0 + sin(_time * 40.0) * 1.5, 2.0), minf(1.0, (unit.pulse - Data.SOUL_DRAW) * 6.0))
+	return sway
+
+
+## The soul dives through the team and out of sight, then comes back higher up. A pale shape stays where it stood,
+## because that is where the team keeps aiming.
+func _draw_soul_dive(unit: Sim.Unit) -> void:
+	var dive := Sim.soul_dive(unit)
+	var arts := Sprites.frames("hoalong_2_danh")
+	var art := arts[int(_time * 10.0) % arts.size()]
+	var size := art.get_size() * unit.size
+	var still := Sprites.frames("hoalong_2")[0]
+	draw_texture_rect(still, Rect2((Vector2(unit.x + _shift(unit), 0.0) + _soul_sway(unit) - Vector2(size.x * 0.5, size.y - unit.size)).round(), still.get_size() * unit.size), false, Color(0.6, 0.8, 1.0, 0.28))
+	for i in range(5, -1, -1):
+		var then := dive - i * 0.028
+		if then < 0.0 or (then < 0.5) != (dive < 0.5):
+			continue
+		var out := then < 0.5
+		var foot := Vector2(Sim.soul_x(unit, then) + 40.0, 0.0 if out else -22.0 * sin((then - 0.5) * TAU))
+		var rect := Rect2((foot - Vector2(size.x * 0.5, size.y - unit.size)).round(), size)
+		if not out:
+			rect.size.x = -size.x
+		draw_texture_rect(art, rect, false, Color.WHITE if i == 0 else Color(0.45, 0.75, 1.0, 0.34 - i * 0.05))
+		if i == 0:
+			# Blue fire streaming off its body.
+			for k in 26:
+				var drift := fposmod(_time * 2.2 + k * 0.137, 1.0)
+				var at := foot + Vector2((drift * 150.0 - 40.0) * (1.0 if out else -1.0), -size.y * (0.15 + 0.7 * fposmod(k * 0.618, 1.0)))
+				draw_circle(at, 7.0 * (1.0 - drift) + 1.0, Color(SOUL_FIRE[k % 3], 0.6 * (1.0 - drift)))
 
 
 # --- Spirit pet of the team ---------------------------------------------------
@@ -3147,6 +3758,16 @@ func _draw_zone(zone: Sim.Zone) -> void:
 					var top := Vector2(ally.x - 18.0 + i * 12.0, -84.0 + fall * 78.0)
 					draw_line(top, top + Vector2(0, 9), Color("9ff5c8", fade * (1.0 - fall * 0.6)), 2.0)
 		return
+	if zone.blaze:
+		# Laid by the dragon: a wall of fire, only as far as it has flown.
+		var from := zone.x - zone.radius
+		var to := zone.x + zone.radius
+		if zone.way < 0.0:
+			from = maxf(from, zone.edge)
+		elif zone.way > 0.0:
+			to = minf(to, zone.edge)
+		_draw_flames(from, to, 17.0, 62.0, fade, 0.0)
+		return
 	var color: Color = {"sword": Color("8fe0ff"), "fire": Color("ff7a3a"), "poison": Color("9fd84a"), "lava": Color("ff5a1a")}[zone.style]
 	draw_set_transform(Vector2(zone.x, -3), 0.0, Vector2(1.0, 0.2))
 	draw_circle(Vector2.ZERO, zone.radius, Color(color, 0.2 * fade))
@@ -3407,15 +4028,43 @@ func _draw_slash(unit: Sim.Unit, foot: Vector2) -> void:
 func _look(unit: Sim.Unit) -> String:
 	if unit.kind in ["quyen", "quyento"]:
 		return _fist_look(unit)
-	if (unit.rolling or unit.buff("guard") > 0.0) and Sprites.has(unit.kind + "_cuon"):
+	var changed: bool = unit.staged and NEW_FORMS.any(func(id: String) -> bool: return id in unit.begun)
+	if (unit.rolling or unit.buff("guard") > 0.0) and not changed and Sprites.has(unit.kind + "_cuon"):
 		return unit.kind + "_cuon"
+	if unit.stance == "cocoon":
+		return unit.kind + "_ken"
+	if unit.kind == "kienmoc" and (unit.stance == "kneel" or unit.turn == "khomoc" and unit.turning > 0.0 and fposmod(_time * 9.0, 1.0) > unit.turning / Data.TURN_TIME):
+		return "kienmoc_kho"
+	if unit.kind == "viemho" and "doanvi" in unit.begun:
+		return "viemho_%d" % (unit.begun.count("doanvi") + 1) + ("_danh" if unit.lunge > 0.05 or _poses.has(unit) else "")
+	if unit.season == "wither":
+		return "hoahau_2" + ("_danh" if unit.lunge > 0.05 or _poses.has(unit) else "")
+	# A new body; while changing it flickers between the two.
+	var kind := unit.kind
+	if changed or (unit.turning > 0.0 and unit.turn in NEW_FORMS and unit.kind != "kienmoc" and fposmod(_time * 9.0, 1.0) > unit.turning / Data.TURN_TIME):
+		kind += "_2"
 	# Bosses have their own attack pose, and the dragon keeps its mouth open throughout inhaling and breathing fire.
-	if (unit.lunge > 0.05 or unit.breath > 0.0 or _poses.has(unit)) and Sprites.has(unit.kind + "_danh"):
-		return unit.kind + "_danh"
-	return unit.kind
+	if (unit.lunge > 0.05 or unit.breath > 0.0 or _poses.has(unit) or unit.stance in ["rush", "flight"] or _soul_gapes(unit)) and Sprites.has(kind + "_danh"):
+		return kind + "_danh"
+	return kind
 
 
 func _draw_unit(unit: Sim.Unit) -> void:
+	if unit.stance == "dive":
+		# The dragon runs under the sand.
+		var hump := Sprites.frames("satrung_lan")[0]
+		var spread := hump.get_size() * unit.size * 1.9
+		draw_texture_rect(hump, Rect2((Vector2(unit.x, unit.size) - Vector2(spread.x * 0.5, spread.y)).round(), spread), false, unit.tint)
+		return
+	if unit.stance in ["gone", "eaten", "ink"] or (unit.stance == "kneel" and unit.pledge == "namcon"):
+		return
+	if Sim.soul_dive(unit) >= 0.0:
+		_draw_soul_dive(unit)
+		return
+	if unit.stance == "soar":
+		draw_set_transform(Vector2(unit.x, -2.0), 0.0, Vector2(1.0, 0.22))
+		draw_circle(Vector2.ZERO, 34.0, Color(0, 0, 0, 0.3))
+		draw_set_transform(Vector2.ZERO)
 	if unit.kind == "hoakylan" and _flares.any(func(f: Dictionary) -> bool: return f.kind == "gallop" and f.unit == unit):
 		# While galloping across the field, its image is drawn by the fire trail.
 		return
@@ -3469,6 +4118,21 @@ func _draw_unit(unit: Sim.Unit) -> void:
 	var swell := 1.0 - unit.fuse / Data.SWELL_TIME if unit.fuse > 0.0 else 0.0
 	if unit.fuse > 0.0:
 		stretch *= 1.0 + 0.3 * swell + 0.03 * sin(_time * (12.0 + swell * 30.0))
+	if unit.turning > 0.0:
+		# Changing stage: it swells and trembles; the snake rises again out of its old skin.
+		var k := 1.0 - unit.turning / Data.TURN_TIME
+		stretch *= Vector2(1.3 - 0.3 * k, 0.35 + 0.65 * k) if unit.turn == "lotxac" else Vector2.ONE * (1.0 + 0.1 * sin(k * PI))
+	elif unit.stance == "root":
+		stretch *= Vector2(1.0 + 0.02 * sin(_time * 5.0), 1.0 + 0.03 * sin(_time * 5.0))
+	elif unit.stance == "kneel" and unit.pledge == "chienky":
+		stretch *= Vector2(1.05, 0.8)
+	elif unit.victim != null and unit.victim.stance == "eaten":
+		# Someone is struggling inside.
+		stretch *= Vector2(1.1 + 0.04 * sin(_time * 15.0), 1.0 + 0.03 * sin(_time * 19.0))
+	elif unit.stance == "pant":
+		stretch *= Vector2(1.0, 0.95 + 0.05 * sin(_time * 11.0))
+	elif unit.stance == "paw":
+		stretch *= Vector2(1.04, 0.94 + 0.03 * sin(_time * 24.0))
 	# The two ranged heroes cast from where they stand; only melee fighters lunge.
 	var thrust := 3.0 if unit.kind in ["kiem", "phap"] else 10.0
 	if unit.kind == "trieu":
@@ -3480,8 +4144,24 @@ func _draw_unit(unit: Sim.Unit) -> void:
 		# Lunge right up to the prey, then fall back.
 		thrust = clampf(unit.strike - 34.0, 10.0, 90.0)
 	var foot := Vector2(unit.x + _shift(unit) + unit.facing * sin(unit.lunge * PI) * thrust, -lift)
+	if "longhon" in unit.begun:
+		foot += _soul_sway(unit)
 	var big := _body_scale(unit)
 	var size := texture.get_size() * unit.size * stretch * big
+	if unit.turning > 0.0:
+		foot.x += sin(_time * 60.0) * 2.0
+	if "cuongno" in unit.begun:
+		_draw_fury(unit, foot, size, [Color("ff3a2a"), Color("ff7a2a"), Color("a81420")])
+	elif "hienhinh" in unit.begun:
+		_draw_fury(unit, foot, size, [Color("8fd8ff"), Color("ffd75e"), Color("f4fbff")])
+	if "quyanh" in unit.begun:
+		_draw_fury(unit, foot, size, [Color("50347a"), Color("2fd0a0"), Color("1c1430")])
+	elif "longhon" in unit.begun:
+		_draw_fury(unit, foot, size, [Color("4a9af0"), Color("d8f8ff"), Color("8a6af0")])
+	elif "phanno" in unit.begun and unit.heat > 0:
+		_draw_fury(unit, foot, size * Vector2(1.0, 0.5 + 0.14 * unit.heat), [Color("ff5a2a"), FIRE, Color("ffe27a")])
+	elif "longcot" in unit.begun:
+		_draw_fury(unit, foot, size, [Color("35c8b8"), Color("a8fff0"), Color("f0e8d4")])
 	if unit.kind in ["quyen", "quyento"]:
 		# The straight-punch sprite is wider toward the front; shift it so the body stays in place.
 		foot.x += (texture.get_width() - Sprites.frames(unit.kind)[0].get_width()) * 0.5 * unit.size * big * unit.facing
@@ -3508,6 +4188,21 @@ func _draw_unit(unit: Sim.Unit) -> void:
 		draw_texture_rect(texture, rect, false, tone)
 	if huge and unit.flash > 0.0:
 		draw_texture_rect(Sprites.frames(look, true)[frames.find(texture)], rect, false, Color(1, 1, 1, unit.flash * 0.28))
+	if unit.turning > 0.0:
+		draw_texture_rect(Sprites.frames(look, true)[frames.find(texture)], rect, false, Color(1, 1, 1, 0.35 + 0.35 * sin(_time * 26.0)))
+	if unit.charge > 0 or unit.buff("drained") > 0.0:
+		_draw_thunder(unit, foot, size)
+	if "toibinh" in unit.begun:
+		_draw_forge_work(unit, foot, size)
+	if unit.stance == "root":
+		for i in 7:
+			var out := (i - 3) * 13.0
+			draw_polyline([foot + Vector2(out * 0.5, -8), foot + Vector2(out, -3 - i % 2 * 3), foot + Vector2(out * 1.7, 0)], INK, 6.0)
+			draw_polyline([foot + Vector2(out * 0.5, -8), foot + Vector2(out, -3 - i % 2 * 3), foot + Vector2(out * 1.7, 0)], Color("94603a"), 3.5)
+	if unit.blooms > 0:
+		_draw_blooms(unit, foot, size)
+	if unit.wards > 0:
+		_draw_wards(unit, foot, size)
 	if unit.buff("spikes") > 0.0:
 		# Spiked armor: spikes circling the body.
 		var middle := foot + Vector2(0, -size.y * 0.5)
@@ -3525,7 +4220,7 @@ func _draw_unit(unit: Sim.Unit) -> void:
 		var core := foot + Vector2(0, -size.y * 0.5)
 		draw_circle(core, size.y * 0.62, Color("b6ffe8", 0.22 + 0.08 * sin(_time * 9.0)))
 		draw_arc(core, size.y * 0.62, 0, TAU, 32, Color("f0fffa", 0.9), 2.5)
-	if unit.shield > 0.0:
+	if unit.shield > 0.0 and unit.stance != "cocoon":
 		var middle := foot + Vector2(0, -size.y * 0.5)
 		var strength := 0.35 + 0.15 * sin(_time * 6.0)
 		draw_set_transform(middle, 0.0, Vector2(1.0, 1.25))
@@ -3563,6 +4258,8 @@ func _draw_unit(unit: Sim.Unit) -> void:
 
 func _draw_bar(unit: Sim.Unit, y: float) -> void:
 	var width := 34.0 + unit.rank * 18.0 if unit.owner == null else 24.0
+	if unit.staged:
+		width += 26.0
 	var ratio := clampf(unit.hp / unit.max_hp, 0.0, 1.0)
 	if not unit.is_ally() and unit.rank == 0 and ratio >= 1.0:
 		return
@@ -3577,6 +4274,10 @@ func _draw_bar(unit: Sim.Unit, y: float) -> void:
 	draw_rect(Rect2(at, Vector2(width * ratio, 4)), color)
 	if unit.shield > 0.0:
 		draw_rect(Rect2(at, Vector2(width * minf(1.0, unit.shield / unit.max_hp), 2)), Color("d8f6ff"))
+	if unit.stance in ["split", "cocoon", "paw", "pant", "kneel", "soar", "root", "forge"] and unit.clock > 0.0:
+		# How long what the boss is doing still lasts.
+		draw_rect(Rect2(at + Vector2(-1, 6), Vector2(width + 2, 5)), Color("1a1f2b"))
+		draw_rect(Rect2(at + Vector2(0, 7), Vector2(width * clampf(unit.clock / unit.clock_full, 0.0, 1.0), 3)), Color("8ff0ff") if unit.stance == "pant" else Color("ffb04a"))
 	if not unit.is_hero():
 		return
 	if unit.ult != "":
@@ -3598,6 +4299,55 @@ func _draw_bar(unit: Sim.Unit, y: float) -> void:
 	for i in used.size():
 		var charge := 1.0 - clampf(unit.waits[used[i]] / sim.skill_cd(unit, used[i]), 0.0, 1.0)
 		draw_rect(Rect2(at + Vector2(i * (part + 2.0), 5), Vector2(part * charge, 2)), Color("9be7ff") if used[i] == 0 else Color("ffc46a"))
+
+
+## The smith at his anvil, and the hammer hotter with every heat.
+func _draw_forge_work(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
+	var hammer := foot + Vector2(-size.x * 0.4, -size.y * 0.86)
+	if unit.heat > 0:
+		var hot := minf(1.0, unit.heat / 4.0)
+		draw_circle(hammer, 18.0 + 5.0 * hot + sin(_time * 8.0) * 2.0, Color("ff7a2a", 0.2 + 0.25 * hot))
+		draw_circle(hammer, 9.0 + 3.0 * hot, Color("ffe27a", 0.25 + 0.35 * hot))
+	if unit.stance != "forge":
+		return
+	var at := foot + Vector2(-size.x * 0.62, 0)
+	draw_colored_polygon([at + Vector2(-17, -21), at + Vector2(16, -21), at + Vector2(12, -13), at + Vector2(6, -11), at + Vector2(10, 1), at + Vector2(-10, 1), at + Vector2(-6, -11), at + Vector2(-10, -13)], INK)
+	draw_colored_polygon([at + Vector2(-14, -19), at + Vector2(13, -19), at + Vector2(10, -15), at + Vector2(4, -12), at + Vector2(7, -1), at + Vector2(-7, -1), at + Vector2(-4, -12), at + Vector2(-8, -15)], Color("5a5668"))
+	draw_rect(Rect2(at + Vector2(-9, -23), Vector2(18, 4)), Color("ffb03a").lerp(Color("fff3a0"), 0.5 + 0.5 * sin(_time * 12.0)))
+
+
+## The heavenly fire gathering, or the heat of a bare core: the sky glows red and embers fall.
+func _draw_omen() -> void:
+	if _omen <= 0.0:
+		return
+	_shroud(Color("d8301a"), 0.42 * _omen)
+	for i in int(34 * _omen):
+		var fall := fposmod(_time * (0.35 + i % 4 * 0.1) + i * 0.173, 1.0)
+		var at := Vector2(fposmod(i * 67.0 - fall * 60.0, Sim.WIDTH), -HEIGHT + fall * HEIGHT)
+		draw_line(at, at + Vector2(5, -10), Color("ffb04a", 0.7 * _omen), 2.0)
+		draw_rect(Rect2(at.round(), Vector2(3, 3)), Color("ffe27a", 0.9 * _omen))
+
+
+## The end of the last battle: the soul lets go of the world and rises into the first light.
+func _draw_ascend() -> void:
+	if _ascend.is_empty():
+		return
+	var k: float = _ascend.t / ASCEND_TIME
+	var show := clampf(minf(k * 5.0, (1.0 - k) * 2.5), 0.0, 1.0)
+	_shroud(Color("ffd98a"), 0.5 * show)
+	var heart := Vector2(_ascend.x, -HEIGHT * 0.45 - k * 30.0)
+	for i in 12:
+		var angle := i * TAU / 12.0 + k * 0.6
+		var wide := 0.07 + 0.03 * sin(_time * 2.0 + i)
+		draw_colored_polygon([heart, heart + Vector2.from_angle(angle - wide) * 420.0, heart + Vector2.from_angle(angle + wide) * 420.0], Color("fff6d0", 0.16 * show))
+	var texture := Sprites.frames("hoalong_2")[int(_time * 5.0) % 2]
+	var size: Vector2 = texture.get_size() * _ascend.size * (1.0 + k * 0.25)
+	var foot := Vector2(_ascend.x + sin(k * 5.0) * 26.0, -float(_ascend.fly) - k * 110.0)
+	draw_texture_rect(texture, Rect2((foot - Vector2(size.x * 0.5, size.y)).round(), size), false, Color(1.0, 0.96, 0.86, 0.9 * (1.0 - k)))
+	for i in 40:
+		var rise := fposmod(k * 1.6 + i * 0.137, 1.0)
+		var at := Vector2(_ascend.x + sin(i * 2.4) * (30.0 + 150.0 * rise), -10.0 - rise * HEIGHT)
+		draw_rect(Rect2(at.round(), Vector2(3, 3)), Color([Color("d8f8ff"), Color("ffe9a0"), Color("ffffff")][i % 3], show * (1.0 - rise)))
 
 
 func _draw_corpse(corpse: Dictionary) -> void:

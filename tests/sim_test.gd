@@ -58,6 +58,14 @@ func _initialize() -> void:
 		_test_stages()
 		_test_chapters()
 		_test_boss_skills()
+		_test_stage_plans()
+		_test_boss_stages()
+		_test_tiger_stages()
+		_test_night_stages()
+		_test_sand_stages()
+		_test_sea_stages()
+		_test_wood_stages()
+		_test_fire_stages()
 		_test_box()
 		_test_reach()
 		_test_team()
@@ -155,6 +163,8 @@ func _test_sell_items() -> void:
 ## Selling gear below a chosen tier as it drops.
 func _test_auto_sell() -> void:
 	var s := State.new()
+	# A lucky piece of the top tier would be put on instead of kept, so the luck is fixed.
+	s.rng.seed = 7
 	s.save_path = "user://save_autosell.json"
 	var piece := func(slot: String, rarity: int, tier: int) -> Dictionary:
 		return s.make_item(slot, rarity, Data.tier_level(tier), tier)
@@ -676,6 +686,816 @@ func _test_chapters() -> void:
 	check(Data.boss_skills(30).size() == 5 and Data.boss_skills(40).size() == 5 and Data.boss_skills(50).size() == 5 and Data.boss_skills(60).size() == 5 and Data.boss_skills(70).size() == 28, "đại trùm màn 3, 4, 5, 6 có 5 kỹ năng, màn 7 có 28")
 	for id: String in Data.BOSS_SKILLS:
 		check(id in Data.boss_skills(70) or id in RAGES or id in MASTER_SKILLS, "kỹ năng %s có trùm dùng" % id)
+
+
+## Every boss of the main road fights in stages, and so do those of the tower; secret realms keep plain bosses.
+func _test_stage_plans() -> void:
+	var ids := func(night: int) -> Array: return Data.boss_acts(night).map(func(act: Dictionary) -> String: return act.id)
+	check(range(1, 11).map(ids) == [["phanthan"], ["huyetnguyet"], ["huyetken"], ["lotxac"], ["xungtran", "xungtran"], ["phanthan", "cuongno"], ["huyetnguyet", "cuongno"], ["huyetken", "cuongno"], ["cuongno", "lotxac"], ["matranh", "hienhinh"]], "giai đoạn của mười trùm màn 1: %s" % [range(1, 11).map(ids)])
+	check([1, 6, 9, 10, 11, 14, 17].map(Data.boss_meeting) == [1, 2, 2, 1, 1, 2, 3], "đếm đúng lần gặp trùm")
+	check(range(11, 21).map(ids) == [["chienky"], ["tamphu"], ["oanniem"], ["cuongno", "chienky"], ["tamphu", "cuongno"], ["oanniem", "cuongno"], ["cuongno", "chienky"], ["tamphu", "cuongno"], ["oanniem", "cuongno"], ["quymon", "quyanh"]], "giai đoạn của mười trùm màn 2: %s" % [range(11, 21).map(ids)])
+	check(range(21, 31).map(ids) == [["docbao"], ["vogiap"], ["khaihoa"], ["bonhao", "bonhao"], ["nuot"], ["docbao", "cuongno"], ["vogiap", "cuongno"], ["khaihoa", "cuongno"], ["bonhao", "bonhao", "cuongno"], ["satlong", "longcot"]], "giai đoạn của mười trùm màn 3: %s" % [range(21, 31).map(ids)])
+	check(Data.boss_acts(18).map(func(act: Dictionary) -> float: return act.at) == [65.0, 35.0] and Data.boss_acts(15).map(func(act: Dictionary) -> float: return act.at) == [50.0, 20.0], "gặp lần thứ ba thì mốc đến sớm hơn")
+	check(range(31, 41).map(ids) == [["lienhoan"], ["songkiem"], ["tichloi"], ["battrao"], ["tatden"], ["lienhoan", "cuongno"], ["songkiem", "cuongno"], ["tichloi", "cuongno"], ["battrao", "cuongno"], ["songthan", "phanthe"]], "giai đoạn của mười trùm màn 4: %s" % [range(31, 41).map(ids)])
+	check(range(41, 51).map(ids) == [["camre", "camre"], ["nammoc"], ["khovinh"], ["liepan"], ["songtru", "songtru"], ["camre", "camre", "cuongno"], ["cuongno", "nammoc"], ["khovinh", "cuongno"], ["liepan", "cuongno"], ["ketqua", "khomoc"]], "giai đoạn của mười trùm màn 5: %s" % [range(41, 51).map(ids)])
+	check(range(51, 61).map(ids) == [["doanvi", "doanvi"], ["toibinh", "toibinh"], ["hoadiem"], ["phanno"], ["lolo"], ["cuongno", "doanvi", "doanvi"], ["toibinh", "toibinh", "cuongno"], ["hoadiem", "cuongno"], ["phanno", "cuongno"], ["longphi", "nghichlan", "longhon"]], "giai đoạn của mười trùm màn 6: %s" % [range(51, 61).map(ids)])
+	check(range(1, 61).all(func(night: int) -> bool: return Data.BOSS_STAGES.has(Data.boss_kind(night))) and Data.BOSS_STAGES.size() == 34, "đủ 34 trùm đường chính")
+	for kind: String in Data.BOSS_STAGES:
+		for act: Array in Data.BOSS_STAGES[kind].acts:
+			check(Data.BOSS_ACTS.has(act[1]), "%s có trong danh sách giai đoạn" % act[1])
+	var realm := State.new()
+	realm.best_depth = 400
+	realm.secret = 0
+	var plain := Sim.new(realm)._enemy({"kind": "nhayvuong", "rank": 2})
+	check(plain.acts.is_empty() and not plain.staged and plain.skill_left == 6.0, "trùm Bí Cảnh không có giai đoạn")
+	var climber := State.new()
+	climber.best_depth = 400
+	climber.tower = 5
+	plain = Sim.new(climber)._enemy({"kind": "truvuong", "rank": 2})
+	check(plain.staged and plain.acts.size() == 2, "trùm Thông Thiên Tháp cũng đánh theo giai đoạn")
+	climber.tower = 60
+	var peak := Sim.new(climber)._enemy({"kind": "hoalong", "rank": 3})
+	check(peak.acts.size() == 3, "Hỏa Long trong tháp đủ ba giai đoạn")
+	for look in ["sonquan", "sonquan_2", "quyvuong", "quyvuong_2", "longvuong", "longvuong_2", "giapvuong_2", "huyenquy", "huyenquy_2", "huyenxa", "hoahau_2", "kienmoc", "kienmoc_2", "viemho_2", "viemho_3", "nhamtam_2", "hoalong_2"]:
+		check(Sprites.frames(look).size() >= 2 and Sprites.frames(look)[0].get_size() == Sprites.frames(look + "_danh")[0].get_size(), "%s có dáng ra đòn cùng khổ" % look)
+	check(Sprites.has("docvuong_ken"), "Huyết Dực Vương có hình kén")
+	check(Sprites.frames("kienmoc_kho")[0].get_size() == Sprites.frames("kienmoc")[0].get_size(), "Kiến Mộc có hình lúc trơ cành")
+	# Ordinary enemies get easier only on the road of chapters whose bosses got harder; leaders and bosses called by name stay as they are.
+	var road := State.new()
+	road.best_depth = 400
+	road.go_to(41)
+	var walker := Sim.new(road)._enemy({"kind": "mocdong", "rank": 0})
+	var ease := Data.ROAD_EASE[4]
+	check(ease < 1.0 and is_equal_approx(walker.max_hp, road.foe_hp() * float(Data.ENEMIES.mocdong.hp) * ease) and is_equal_approx(walker.atk, road.foe_atk() * float(Data.ENEMIES.mocdong.atk) * ease), "quái thường màn 5 nhẹ đi %d%%" % roundi(100.0 - ease * 100.0))
+	road.secret = 0
+	walker = Sim.new(road)._enemy({"kind": "mocdong", "rank": 0})
+	check(is_equal_approx(walker.max_hp, road.foe_hp() * float(Data.ENEMIES.mocdong.hp)), "Bí Cảnh thì không nhẹ đi")
+
+
+## The boss of a scene, already fighting a team that cannot die.
+func _duel_boss(night: int, seen: Dictionary = {}) -> Sim:
+	var s := State.new()
+	s.rng.seed = 11
+	s.best_depth = 400
+	s.go_to(night)
+	s.stage = Data.STAGES_PER_NIGHT
+	var sim := Sim.new(s)
+	sim.wave = Data.WAVES_PER_STAGE
+	sim.event.connect(func(kind: String, info: Dictionary) -> void:
+		var key: String = "turn_" + str(info.id) if kind == "turn" else kind
+		seen[key] = int(seen.get(key, 0)) + 1)
+	_run_arena(sim, Sim.NIGHT_TITLE_TIME + 0.5)
+	for hero in sim.heroes:
+		hero.max_hp = 1e12
+		hero.hp = 1e12
+		hero.atk = 0.001
+	_run_arena(sim, Sim.INTRO_TIME)
+	var king := sim.boss()
+	sim.enemies.assign([king])
+	king.max_hp = 1e6
+	king.hp = 1e6
+	# Later chapters hit so hard that even this team would fall.
+	king.atk = minf(king.atk, 1e9)
+	king.skill_left = 999.0
+	return sim
+
+
+## A blow far too heavy, to push the boss to its next mark.
+func _smite(sim: Sim) -> void:
+	sim._hit(sim.heroes[0], sim.boss(), 1e15, false)
+
+
+func _test_boss_stages() -> void:
+	# Marks: damage past one is lost, the boss cannot be hurt while changing, and a second blow finds the next mark.
+	var seen := {}
+	var sim := _duel_boss(1, seen)
+	var king := sim.boss()
+	check(king.staged and king.acts.size() == 1, "trùm 1-1 có một giai đoạn")
+	_smite(sim)
+	check(is_equal_approx(king.hp, 5e5) and king.turning > 0.0 and seen.get("turn_phanthan", 0) == 1, "đòn mạnh cỡ nào cũng dừng ở mốc 50%%: %.0f" % king.hp)
+	_smite(sim)
+	check(is_equal_approx(king.hp, 5e5) and not king.dead, "đang đổi giai đoạn thì không mất máu")
+	# Splitting Body: health moves into the slimelets; the one left alive brings its share back.
+	_run_arena(sim, Data.TURN_TIME + 0.1)
+	var parts := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "nhaycon")
+	check(parts.size() == Data.SPLIT_COUNT and is_equal_approx(king.hp, 5e5 - 1e4 * Data.SPLIT_SHARE * Data.SPLIT_COUNT) and parts.all(func(part: Sim.Unit) -> bool: return is_equal_approx(part.max_hp, 1e4 * Data.SPLIT_SHARE)), "tách hai con, máu chia ra chứ không thêm: %.0f" % king.hp)
+	var before := king.hp
+	parts[0].dead = true
+	parts[1].hp = 5e4
+	_run_arena(sim, Data.SPLIT_TIME + 0.2)
+	check(absf(king.hp - before - 5e4) < 100.0 and parts[1].dead and king.stance == "" and seen.get("merge", 0) == 1, "con còn sống chui lại, trả đúng phần máu nó còn: %.0f" % (king.hp - before))
+	_smite(sim)
+	check(king.dead, "hết giai đoạn thì chết như thường")
+	# Killing both early ends the act at once.
+	sim = _duel_boss(1)
+	king = sim.boss()
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.1)
+	for foe in sim.enemies:
+		if foe.master == king:
+			foe.dead = true
+	before = king.hp
+	_run_arena(sim, 0.2)
+	check(king.stance == "" and king.hp <= before, "diệt cả hai con thì trùm không hồi gì")
+
+	# Blood Moon: faster, and stronger for each wolf alive.
+	sim = _duel_boss(2)
+	king = sim.boss()
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.1)
+	var wolves := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "soi" and foe.master == king)
+	check(wolves.size() == 2 and king.buff("haste") == Data.MOON_HASTE and king.buff("power") == Data.MOON_POWER * 2, "trăng đỏ: hai con sói cho thêm 20%% sát thương: %.0f" % king.buff("power"))
+	var hurt := func() -> float:
+		var hero: Sim.Unit = sim.heroes[0]
+		hero.hp = hero.max_hp
+		hero.shield = 0.0
+		hero.buffs.clear()
+		sim._hit(king, hero, 1000.0, false)
+		return hero.max_hp - hero.hp
+	var strong: float = hurt.call()
+	for wolf: Sim.Unit in wolves:
+		wolf.dead = true
+	_run_arena(sim, 0.1)
+	var weak: float = hurt.call()
+	check(king.buff("power") == 0.0 and is_equal_approx(strong / weak, 1.0 + Data.MOON_POWER * 2 / 100.0), "hết sói thì trùm yếu lại: %.3f" % (strong / weak))
+
+	# Blood Cocoon: broken in time it is stunned, otherwise it heals.
+	for broken: bool in [true, false]:
+		sim = _duel_boss(3)
+		king = sim.boss()
+		_smite(sim)
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		check(king.stance == "cocoon" and absf(king.shield - 1e4 * Data.COCOON_SHELL) < 100.0, "dơi quấn kén")
+		before = king.hp
+		if broken:
+			king.shield = 0.0
+			_run_arena(sim, 0.1)
+			check(king.stun > Data.COCOON_DAZE - 0.2 and king.hp <= before and king.stance == "", "phá kén kịp thì trùm choáng, không hồi máu")
+		else:
+			_run_arena(sim, Data.COCOON_TIME)
+			check(absf(king.hp - before - 1e4 * Data.COCOON_HEAL) < 100.0 and king.shield == 0.0 and king.stance == "", "để hết giờ thì hồi máu: %.0f" % (king.hp - before))
+
+	# Shedding: one life more, clean of everything bad.
+	sim = _duel_boss(4)
+	king = sim.boss()
+	sim._add_dot(sim.heroes[0], king, "poison", 10.0, 99.0, 3)
+	king.add_buff("slow", 30.0, 99.0)
+	_smite(sim)
+	check(not king.dead and king.hp == 1.0, "hết máu lần đầu thì chưa chết")
+	_run_arena(sim, Data.TURN_TIME + 0.05)
+	check(absf(king.hp - 1e4 * Data.SHED_HP) < 100.0 and king.dots.is_empty() and not king.buffs.has("slow") and king.buff("haste") == Data.SHED_HASTE, "lột xác: sống lại với 25%% máu, sạch độc: %.0f" % king.hp)
+	_smite(sim)
+	check(king.dead, "chỉ lột xác một lần")
+
+	# Frenzied Charge: through everyone, then out of breath, then back in front of the team. Twice.
+	seen.clear()
+	sim = _duel_boss(5, seen)
+	king = sim.boss()
+	_smite(sim)
+	var homes := sim.heroes.map(func(hero: Sim.Unit) -> float: return hero.x)
+	_run_arena(sim, Data.TURN_TIME + 1.3)
+	check(king.stance == "paw" and king.x > 600.0 and seen.get("ram", 0) == 0, "lợn rừng lùi ra xa rồi cào đất: %.0f" % king.x)
+	_run_arena(sim, Data.RUSH_PAW + 1.0)
+	check(king.stance == "pant" and king.buff("vuln") == Data.RUSH_WEAK and seen.get("ram", 0) == 3, "húc trúng cả ba người rồi thở dốc: %s, %s" % [king.stance, seen])
+	check(range(3).all(func(i: int) -> bool: return sim.heroes[i].x < homes[i] or i == 0), "người bị húc văng lùi lại")
+	_run_arena(sim, Data.RUSH_PANT + 2.5)
+	check(king.stance == "" and king.x > sim.heroes[0].x, "thở xong thì về lại trước mặt đội: %.0f và %.0f" % [king.x, sim.heroes[0].x])
+	_smite(sim)
+	check(is_equal_approx(king.hp, 3e5) and seen.get("turn_xungtran", 0) == 2, "còn 30% thì húc lần nữa")
+
+	# Met again: berserk at 20%, on top of its own act.
+	sim = _duel_boss(6)
+	king = sim.boss()
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.1)
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.1)
+	check(king.begun == ["phanthan", "cuongno"] and king.buff("haste") == Data.FURY_HASTE and king.buff("power") == Data.FURY_POWER and king.stance == "split", "gặp lại thì cuồng nộ, nhầy con vẫn còn đó: %s" % [king.begun])
+
+	# Ultimates wait while the boss cannot be hurt.
+	sim = _duel_boss(1)
+	var hero := sim.heroes[0]
+	hero.ult = "thuan_son"
+	hero.chi = Sim.CHI_MAX
+	sim._ult_wait = 0.0
+	check(sim._ult_wanted(hero, sim.enemies), "có trùm thì tung tuyệt kỹ")
+	_smite(sim)
+	check(not sim._ult_wanted(hero, sim.enemies), "trùm đang đổi giai đoạn thì giữ tuyệt kỹ lại")
+
+
+## The White Tiger: into the mist behind its thralls, then up on two legs.
+func _test_tiger_stages() -> void:
+	for killed: bool in [true, false]:
+		var seen := {}
+		var sim := _duel_boss(10, seen)
+		var tiger := sim.boss()
+		var frail := sim.heroes[2]
+		_smite(sim)
+		check(is_equal_approx(tiger.hp, 6e5), "mốc đầu của Sơn Quân là 60%")
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		var ghosts := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "matranh")
+		check(ghosts.size() == Data.THRALL_COUNT and tiger.stance == "gone" and sim._pick_target(sim.heroes[0], sim.enemies) in ghosts and not tiger in sim._on_screen(sim.enemies), "hổ biến vào sương, cả đội đánh ma trành")
+		_smite(sim)
+		check(is_equal_approx(tiger.hp, 6e5), "không đánh được con hổ trong sương")
+		for ally in sim.heroes:
+			ally.hp = ally.max_hp
+		frail.hp = frail.max_hp * 0.5
+		if killed:
+			for ghost: Sim.Unit in ghosts:
+				ghost.dead = true
+			_run_arena(sim, 0.1)
+		else:
+			_run_arena(sim, Data.MIST_TIME - 0.6)
+			check(tiger.stance == "gone", "ma còn thì hổ chưa ra")
+			frail.hp = frail.max_hp * 0.3
+			_run_arena(sim, 0.7)
+		check(seen.get("pounce", 0) == 1 and frail.stun > 0.0 and tiger.stance == "home", "hổ vồ người yếu máu nhất")
+		_run_arena(sim, 3.0)
+		check(tiger.stance == "" and tiger.x > sim.heroes[0].x, "vồ xong thì về trước mặt đội")
+		_smite(sim)
+		check(is_equal_approx(tiger.hp, 2.5e5), "mốc sau là 25%")
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		check(tiger.buff("haste") == Data.RISE_HASTE and tiger.buff("power") == Data.RISE_POWER and not "goibay" in tiger.skills and tiger.skills.size() == 4, "đứng dậy: nhanh, mạnh hơn, thôi gọi sói: %s" % [tiger.skills])
+		_smite(sim)
+		check(tiger.dead, "không sống lại")
+
+
+## The boss's first act of this scene, begun and running.
+func _begun(night: int, seen: Dictionary = {}) -> Sim:
+	var sim := _duel_boss(night, seen)
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.05)
+	return sim
+
+
+func _test_night_stages() -> void:
+	# Deathless Banner: broken in time he stays down, otherwise he gets up once.
+	for broken: bool in [true, false]:
+		var seen := {}
+		var sim := _begun(11, seen)
+		var king := sim.boss()
+		var flags := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "chienky")
+		check(king.stance == "kneel" and flags.size() == 1 and is_equal_approx(flags[0].max_hp, 1e4 * Data.BANNER_HP) and sim._pick_target(sim.heroes[0], sim.enemies) == flags[0], "quỳ xuống thì cả đội đánh lá cờ")
+		_smite(sim)
+		check(not king.dead and king.hp <= 1.0, "đang quỳ thì không ai đánh được hắn")
+		if broken:
+			sim._hit(sim.heroes[0], flags[0], 1e15, false)
+			_run_arena(sim, 0.1)
+			check(king.dead, "gãy cờ là gục hẳn")
+			continue
+		_run_arena(sim, Data.KNEEL_TIME + 0.1)
+		check(is_equal_approx(king.hp, 1e4 * Data.KNEEL_HP) and flags[0].dead and seen.get("stand", 0) == 1, "cờ còn thì đứng dậy: %.0f" % king.hp)
+		_smite(sim)
+		check(king.dead, "chỉ đứng dậy một lần")
+
+	# Three Wards: every skill of the team takes one down.
+	var sim := _begun(12)
+	var elder := sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	var bite := func() -> float:
+		var before := elder.hp
+		sim._hit(sim.heroes[0], elder, 1e4, false)
+		return before - elder.hp
+	check(elder.wards == Data.WARD_COUNT, "ba lá bùa")
+	var guarded: float = bite.call()
+	for left in [2, 1, 0]:
+		sim._cast(sim.heroes[0], sim.enemies, 0)
+		check(elder.wards == left, "một kỹ năng làm rụng một lá: còn %d" % elder.wards)
+	var open: float = bite.call()
+	check(elder.stun >= Data.WARD_DAZE and is_equal_approx(guarded / open, 1.0 - Data.WARD_GUARD * Data.WARD_COUNT / 100.0), "rụng hết bùa thì choáng, chịu đủ sát thương: %.2f" % (guarded / open))
+
+	# Grudge: lands only on someone still badly hurt when it comes due.
+	for healed: bool in [true, false]:
+		var seen := {}
+		sim = _duel_boss(13, seen)
+		var bride := sim.boss()
+		var frail := sim.heroes[1]
+		_smite(sim)
+		frail.hp = frail.max_hp * 0.4
+		for hero in sim.heroes:
+			hero.stun = 99.0
+			hero.loadout.assign(["", ""])
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		check(bride.victim == frail and seen.get("mark", 0) == 1, "oán niệm bám người yếu máu nhất")
+		if healed:
+			frail.hp = frail.max_hp
+		var before := frail.hp
+		var health := bride.hp
+		_run_arena(sim, Data.GRUDGE_TIME)
+		var lost := (before - frail.hp) / frail.max_hp * 100.0
+		check(bride.victim == null and (lost < 1.0 if healed else lost > Data.GRUDGE_HIT * 0.6) and (bride.hp > health) == not healed, "đã hồi máu %s: mất %.1f%%" % [healed, lost])
+		_run_arena(sim, Data.GRUDGE_EVERY - Data.GRUDGE_TIME + 0.1)
+		check(seen.get("mark", 0) == 2, "rồi lại đánh dấu người khác")
+
+	# Demon King: a gate that keeps letting ghosts out, then a second body that hits two at once.
+	var seen := {}
+	sim = _begun(20, seen)
+	var demon := sim.boss()
+	var gate := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "quymon")[0] as Sim.Unit
+	demon.skill_left = 999.0
+	var ghosts := func() -> int: return sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "oan" and foe.master == gate).size()
+	_run_arena(sim, 1.1)
+	check(ghosts.call() == 1, "cổng nhả oán linh")
+	_run_arena(sim, Data.GATE_EVERY)
+	check(ghosts.call() == 2 and sim.enemies.all(func(foe: Sim.Unit) -> bool: return foe.kind != "oan" or foe.spoils == 0.0), "cứ 4 giây thêm một con, không cho thưởng")
+	gate.dead = true
+	_run_arena(sim, Data.GATE_EVERY + 0.2)
+	check(ghosts.call() == 2, "cổng sập thì thôi")
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.05)
+	check(absf(demon.hp - 1e4 * Data.SHADE_HP) < 200.0 and not demon.dead, "áo choàng rơi, bóng quỷ bay lên: %.0f" % demon.hp)
+	sim.shots.clear()
+	sim._attack(demon, sim.heroes[0])
+	check(sim.shots.size() == 2 and sim.shots[0].target != sim.shots[1].target, "một đòn trúng hai người")
+	_smite(sim)
+	check(demon.dead, "giết xong bóng là xong")
+
+
+func _test_sand_stages() -> void:
+	# Venom Burst: layers turn into damage and are gone.
+	var seen := {}
+	var sim := _duel_boss(21, seen)
+	var king := sim.boss()
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME - 0.1)
+	for hero in sim.heroes:
+		hero.dots.clear()
+		hero.hp = hero.max_hp
+	for i in 3:
+		sim._add_dot(king, sim.heroes[0], "poison", 0.0, 99.0, 3)
+	_run_arena(sim, 0.2)
+	check(seen.get("venomburst", 0) == 1 and sim.heroes[0].hp < sim.heroes[0].max_hp and sim.heroes[1].dotted("poison"), "độc nổ trên người có độc, người khác dính một tầng")
+
+	# Broken Armor.
+	sim = _duel_boss(22)
+	king = sim.boss()
+	var bite := func() -> float:
+		var before := king.hp
+		sim._hit(sim.heroes[0], king, 1e4, false)
+		return before - king.hp
+	king.rolling = false
+	var whole: float = bite.call()
+	_smite(sim)
+	for hero in sim.heroes:
+		hero.hp = hero.max_hp
+	_run_arena(sim, Data.TURN_TIME + 0.05)
+	king.buffs.erase("guard")
+	king.hp = 4e5
+	var bare: float = bite.call()
+	check(is_equal_approx(whole / bare, (1.0 - Data.PLATE_GUARD / 100.0) / (1.0 + Data.PLATE_WEAK / 100.0)) and king.buff("haste") == Data.PLATE_HASTE, "vỡ giáp thì mềm mà nhanh: %.3f" % (whole / bare))
+	check(sim.heroes.all(func(hero: Sim.Unit) -> bool: return hero.hp < hero.max_hp), "mảnh giáp văng trúng cả đội")
+	sim._cast(king, sim.friends())
+	check(king.skill_left == Data.PLATE_SKILL_CD, "mất giáp thì lăn dày hơn")
+
+	# Desert Bloom.
+	sim = _begun(23)
+	king = sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	var before := king.hp
+	_run_arena(sim, 2.1)
+	check(king.blooms == 3 and absf(king.hp - before - 1e4 * Data.BLOOM_HEAL * 3 * 2) < 500.0, "ba bông hồi máu mỗi giây: %.0f" % (king.hp - before))
+	for i in Data.BLOOM_HITS * 3:
+		sim._hit(sim.heroes[0], king, 1.0, false)
+	check(king.blooms == 0, "đủ đòn thì rụng hết hoa")
+
+	# Skyfall: melee cannot touch it; enough damage from afar brings it down.
+	for shot: bool in [true, false]:
+		seen.clear()
+		sim = _begun(24, seen)
+		king = sim.boss()
+		var fists := sim.heroes.filter(func(hero: Sim.Unit) -> bool: return hero.melee)[0] as Sim.Unit
+		var bow := sim.heroes.filter(func(hero: Sim.Unit) -> bool: return not hero.melee)[0] as Sim.Unit
+		before = king.hp
+		sim._hit(fists, king, 1e8, false)
+		check(king.stance == "soar" and king.hp == before and sim._pick_target(fists, [king] as Array[Sim.Unit]) == null and sim._pick_target(bow, [king] as Array[Sim.Unit]) == king, "đang bay thì cận chiến không với tới")
+		if shot:
+			sim._hit(bow, king, 6e4, false)
+			_run_arena(sim, 0.1)
+			check(king.stance == "" and king.stun > Data.SOAR_DAZE - 0.3 and seen.get("drop", 0) == 1, "bị bắn đủ đau thì rơi")
+			_run_arena(sim, 1.0)
+			check(king.fly == king.perch, "rơi về độ cao thường")
+		else:
+			_run_arena(sim, Data.SOAR_TIME + 0.1)
+			check(seen.get("swoop", 0) == 1 and sim.heroes[-1].stun > 0.0, "không thì bổ xuống người đứng cuối")
+			_run_arena(sim, 3.0)
+			check(king.stance == "" and king.x > sim.heroes[0].x, "rồi về trước mặt đội")
+
+	# Swallow Whole: spat out after enough damage or enough time, or when it dies; never the last one standing.
+	for way in ["time", "hurt", "death"]:
+		seen.clear()
+		sim = _duel_boss(25, seen)
+		king = sim.boss()
+		var meal := sim.heroes[2]
+		_smite(sim)
+		meal.hp = meal.max_hp * 0.5
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		check(king.victim == meal and meal.stance == "eaten" and sim._pick_target(king, sim.friends()) != meal, "nuốt người yếu máu nhất")
+		match way:
+			"time":
+				_run_arena(sim, Data.SWALLOW_TIME)
+			"hurt":
+				sim._hit(sim.heroes[0], king, 1e8, false)
+				king.hp = 2e5
+				_run_arena(sim, 0.1)
+			"death":
+				_smite(sim)
+		check(meal.stance == "" and seen.get("spit", 0) == 1 and not meal.dead, "được nhả ra (%s)" % way)
+	sim = _duel_boss(25)
+	for hero in sim.heroes.slice(1):
+		hero.dead = true
+		hero.revive = 99.0
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 1.0)
+	check(sim.heroes[0].stance == "" and sim.boss().victim == null, "còn một người thì không nuốt")
+
+	# Sand Sea Dragon King: dives in its storm, then the bones fight on and fall apart by themselves.
+	seen.clear()
+	sim = _begun(30, seen)
+	king = sim.boss()
+	check(sim.storm > 0.0 and king.stance == "dive" and king.is_untouchable(), "bão cát nổi lên, rồng lặn xuống")
+	_run_arena(sim, Data.DIVE_TIME + 0.1)
+	check(seen.get("swoop", 0) == 1 and sim.heroes[-1].stun > 0.0, "trồi lên dưới chân người đứng cuối")
+	_run_arena(sim, 3.0)
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.05)
+	check(absf(king.hp - 1e4 * Data.BONES_HP) < 3000.0 and king.buff("power") == Data.BONES_POWER, "bộ xương đứng dậy: %.0f" % king.hp)
+	before = king.hp
+	sim._heal(king, 1e5)
+	check(king.hp == before, "xương không hồi máu được")
+	_run_arena(sim, Data.BONES_HP / Data.BONES_DECAY + 0.5)
+	check(king.dead and seen.get("crumble", 0) == 1, "để yên thì xương tự rã")
+
+
+func _test_sea_stages() -> void:
+	# Chained Blasts: swells again right after an unbroken blast, harder each time; a broken shield ends it.
+	var seen := {}
+	var sim := _begun(31, seen)
+	var king := sim.boss()
+	check(king.fuse > 0.0 and king.shield > 0.0, "vừa vào giai đoạn là phồng")
+	var hurts: Array[float] = []
+	for i in Data.CHAIN_MAX:
+		for hero in sim.heroes:
+			hero.hp = hero.max_hp
+			hero.stun = 99.0
+			hero.shield = 0.0
+		_run_arena(sim, Data.SWELL_TIME + 0.05)
+		hurts.append(sim.heroes[0].max_hp - sim.heroes[0].hp)
+	check(seen.get("blast", 0) == Data.CHAIN_MAX and hurts[1] > hurts[0] * 1.1 and hurts[2] > hurts[1] * 1.1, "ba lần nổ, lần sau mạnh hơn: %s" % [hurts])
+	_run_arena(sim, 0.5)
+	check(king.fuse <= 0.0, "đủ ba lần thì thôi")
+	sim._cast_boss(king, sim.friends())
+	king.shield = 0.0
+	_run_arena(sim, 0.1)
+	check(king.stun > Data.CHAIN_DAZE - 0.3 and king.fuse == 0.0, "vỡ khiên thì xẹp và choáng")
+
+	# Twin Claws.
+	for freed: bool in [true, false]:
+		seen.clear()
+		sim = _begun(32, seen)
+		king = sim.boss()
+		king.skill_left = 999.0
+		check(king.held.size() == Data.CLAMP_COUNT and king.held.all(func(hero: Sim.Unit) -> bool: return hero.stun > 0.0 and hero.dotted("crush")), "kẹp hai người cùng lúc")
+		var caught := king.held.duplicate()
+		if freed:
+			king.effort = king.max_hp
+			_run_arena(sim, 0.1)
+			check(king.buff("bare") > 0.0, "bung càng thì hở vỏ")
+		else:
+			_run_arena(sim, Data.CLAMP_TIME + 0.1)
+			check(king.buff("bare") <= 0.0, "tự nhả thì vẫn còn vỏ")
+		check(king.held.is_empty() and caught.all(func(hero: Sim.Unit) -> bool: return not hero.dotted("crush")) and seen.get("unclamp", 0) == 1, "nhả ra thì hết bị nghiến")
+
+	# Gathering Thunder.
+	seen.clear()
+	sim = _begun(33, seen)
+	king = sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	king.skill_left = 999.0
+	sim.shots.clear()
+	king.charge = 0
+	for i in Data.THUNDER_HITS - 1:
+		sim._hit(sim.heroes[0], king, 1.0, false)
+	_run_arena(sim, 0.1)
+	check(seen.get("discharge", 0) == 0 and king.charge == Data.THUNDER_HITS - 1, "chưa đủ đòn thì chưa phóng")
+	sim._hit(sim.heroes[0], king, 1.0, false)
+	_run_arena(sim, 0.1)
+	check(seen.get("discharge", 0) == 1 and sim.heroes.all(func(hero: Sim.Unit) -> bool: return hero.hp < hero.max_hp) and king.buff("vuln") == Data.THUNDER_WEAK, "đủ đòn thì sét nhảy qua cả đội rồi cạn điện")
+	sim._hit(sim.heroes[0], king, 1.0, false)
+	check(king.charge == 0, "cạn điện thì không nạp")
+
+	# Eight Arms: the hero in front stays free, a cut arm lets go.
+	seen.clear()
+	sim = _begun(34, seen)
+	king = sim.boss()
+	var arms := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "xuctu")
+	check(king.is_untouchable() and arms.size() == 2 and arms.all(func(arm: Sim.Unit) -> bool: return arm.victim != sim.heroes[0]), "hai xúc tu, chừa người đứng đầu")
+	_run_arena(sim, 0.2)
+	check(sim.heroes[1].stun > 0.0 and sim.heroes[2].stun > 0.0 and sim.heroes[0].stun <= 0.0, "người bị quấn không làm gì được")
+	var free: Sim.Unit = arms[0].victim
+	sim._hit(sim.heroes[0], arms[0], 1e15, false)
+	_run_arena(sim, 0.3)
+	check(free.stun <= 0.0 and king.stance == "ink", "đứt xúc tu thì người đó thoát, trùm vẫn lặn")
+	_run_arena(sim, Data.ARM_TIME)
+	check(king.stance == "" and seen.get("surface", 0) == 1 and sim.enemies.all(func(foe: Sim.Unit) -> bool: return foe.kind != "xuctu"), "hết giờ thì xúc tu rút, trùm trồi lên")
+
+	# Lights Out.
+	for broken: bool in [true, false]:
+		seen.clear()
+		sim = _duel_boss(35, seen)
+		king = sim.boss()
+		_smite(sim)
+		for hero in sim.heroes:
+			hero.loadout.assign(["", ""])
+		_run_arena(sim, Data.TURN_TIME + 0.2)
+		var prey := king.victim
+		check(prey == sim.heroes[-1] and prey.stance == "lured", "người đứng cuối bị mê")
+		var from := prey.x
+		_run_arena(sim, 0.5)
+		check(prey.x > from + Data.LURE_PACE * 0.4, "tự đi về phía ngọn đèn")
+		if broken:
+			king.effort = king.max_hp
+			_run_arena(sim, 0.1)
+			check(seen.get("lamp", 0) == 1 and king.stun > 0.0 and prey.stance == "", "đèn vỡ thì tỉnh")
+		else:
+			_run_arena(sim, Data.LURE_TIME)
+			check(seen.get("chomp", 0) == 1 and prey.stance == "" and prey.hp < prey.max_hp, "tới nơi thì bị đớp")
+
+	# Turtle and Snake.
+	seen.clear()
+	sim = _begun(40, seen)
+	king = sim.boss()
+	king.skill_left = 999.0
+	check(sim.flood > 0.0 and is_equal_approx(king.hp, 7e5), "mốc 70% là sóng thần")
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.2)
+	var snakes := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "huyenxa")
+	check(snakes.size() == 1 and is_equal_approx(snakes[0].max_hp, 1e4 * Data.SNAKE_HP) and king.cover == Data.SHELL_COVER, "rắn tách ra, rùa thu vào mai")
+	sim.flood = 0.0
+	snakes[0].dead = true
+	_run_arena(sim, 0.1)
+	check(king.cover == 0.0 and sim.flood > 0.0, "rắn chết thì sóng thần tới lần nữa")
+	sim.flood = 0.0
+	_run_arena(sim, 1.0)
+	check(sim.flood <= 0.0, "chỉ một lần")
+
+
+func _test_wood_stages() -> void:
+	# Taking Root.
+	for torn: bool in [true, false]:
+		var seen := {}
+		var sim := _begun(41, seen)
+		var king := sim.boss()
+		sim._thrive(king, Data.GROW_KING)
+		var before := king.hp
+		for hero in sim.heroes:
+			hero.loadout.assign(["", ""])
+		_run_arena(sim, 2.1)
+		check(king.stance == "root" and absf(king.hp - before - 1e4 * Data.ROOT_HEAL * 2) < 500.0 and sim.heroes[0].stun > 0.0, "cắm rễ: hồi máu, trói người đứng đầu: %.0f" % (king.hp - before))
+		if torn:
+			king.effort = king.max_hp
+			_run_arena(sim, 0.1)
+			check(king.stun > Data.ROOT_DAZE - 0.3 and is_zero_approx(king.gain) and seen.get("uproot", 0) == 1, "bật gốc: choáng, mất một lần lớn")
+		else:
+			_run_arena(sim, Data.ROOT_TIME)
+			check(king.stance == "" and king.gain >= Data.GROW_KING and seen.get("uproot", 0) == 0, "hết giờ thì tự nhổ rễ")
+
+	# Mother Mushroom: all four gone means dead, otherwise back with a share for each.
+	for left in [0, 3]:
+		var sim := _begun(42)
+		var king := sim.boss()
+		var caps := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "namcon")
+		check(caps.size() == Data.SPORE_COUNT and king.is_untouchable(), "vỡ thành bốn cây nấm con")
+		for cap: Sim.Unit in caps.slice(left):
+			cap.dead = true
+		_run_arena(sim, 0.1 if left == 0 else Data.SPORE_TIME + 0.1)
+		if left == 0:
+			check(king.dead and sim.enemies.all(func(foe: Sim.Unit) -> bool: return foe.kind != "conam"), "dọn sạch là xong, không tách thêm nữa")
+		else:
+			check(is_equal_approx(king.hp, 1e4 * Data.SPORE_BACK * left) and king.stance == "", "ba cây còn lại góp máu: %.0f" % king.hp)
+
+	# Bloom and Wither.
+	var seen := {}
+	var sim := _begun(43, seen)
+	var king := sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	_run_arena(sim, 1.0)
+	check(king.season == "wither" and king.buff("war") == Data.SEASON_POWER, "mùa tàn đánh đau hơn")
+	_run_arena(sim, Data.SEASON_TIME)
+	var health := king.hp
+	_run_arena(sim, 2.0)
+	check(king.season == "bloom" and king.buff("war") == 0.0 and king.hp > health and seen.get("season", 0) == 2, "mùa nở thì hồi máu, đánh thường")
+
+	# Hunter's Mark.
+	for sturdy: bool in [true, false]:
+		seen.clear()
+		sim = _duel_boss(44, seen)
+		king = sim.boss()
+		_smite(sim)
+		for hero in sim.heroes:
+			hero.stun = 99.0
+			hero.loadout.assign(["", ""])
+		var prey := sim.heroes[2]
+		prey.hp = prey.max_hp * 0.2
+		sim.heroes[0].hp = sim.heroes[0].max_hp * (0.9 if sturdy else 0.4)
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		check(king.victim == prey, "ngắm người yếu máu nhất")
+		king.skill_left = 999.0
+		king.cooldown = 999.0
+		sim.shots.clear()
+		_run_arena(sim, Data.HUNT_TIME)
+		var arrows := sim.shots.filter(func(shot: Sim.Shot) -> bool: return shot.big)
+		check(arrows.size() == 1 and arrows[0].target == (sim.heroes[0] if sturdy else prey), "người đứng đầu %s" % ("đỡ thay" if sturdy else "yếu quá, không đỡ nổi"))
+
+	# Ancestor Totems.
+	sim = _begun(45)
+	king = sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	_run_arena(sim, 0.1)
+	var totems := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind in ["trusinh", "truchien"])
+	check(totems.size() == 2 and king.cover == Data.TOTEM_COVER and king.buff("war") == Data.TOTEM_POWER, "hai trụ che chở cho đại vu")
+	health = king.hp
+	_run_arena(sim, 1.0)
+	check(king.hp > health, "trụ sinh linh hồi máu")
+	for totem: Sim.Unit in totems:
+		totem.dead = true
+	_run_arena(sim, 0.4)
+	check(king.cover == 0.0 and king.buff("war") == 0.0, "đổ hết trụ thì mất che chở")
+
+	# Spring From Dead Wood.
+	for stopped: bool in [true, false]:
+		seen.clear()
+		sim = _begun(50, seen)
+		king = sim.boss()
+		check(king.raged and sim.enemies.any(func(foe: Sim.Unit) -> bool: return foe.kind == "linhqua"), "mốc 50% vẫn là kết quả")
+		_smite(sim)
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		var hearts := sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.kind == "moctam")
+		check(hearts.size() == 1 and king.stance == "kneel", "rụng lá, lộ Mộc Tâm")
+		if stopped:
+			sim._hit(sim.heroes[0], hearts[0], 1e15, false)
+			_run_arena(sim, 0.1)
+			check(king.dead, "tim ngừng đập thì cây chết hẳn")
+		else:
+			_run_arena(sim, Data.HEART_TIME + 0.1)
+			check(absf(king.hp - 1e4 * Data.HEART_BACK) < 100.0 and seen.get("whip", 0) == 1, "nở hoa sống lại, quất rễ cả đội: %.0f" % king.hp)
+			_smite(sim)
+			check(king.dead, "chỉ sống lại một lần")
+
+
+func _test_fire_stages() -> void:
+	# A boss that changes while among the team goes back in front of it.
+	var lost := _duel_boss(10)
+	lost.boss().x = 90.0
+	_smite(lost)
+	lost.boss().acts.pop_front()
+	lost.boss().turn = "hienhinh"
+	_run_arena(lost, Data.TURN_TIME + 0.1)
+	check(lost.boss().stance == "home", "đổi giai đoạn giữa đội thì đi ra trước")
+	_run_arena(lost, 3.0)
+	check(lost.boss().stance == "" and lost.heroes.all(func(ally: Sim.Unit) -> bool: return ally.x < lost.boss().x), "ra tới trước mặt đội rồi mới đánh tiếp")
+
+	# Severed Tails: two more lives, fewer but heavier fireballs.
+	var seen := {}
+	var sim := _duel_boss(51, seen)
+	var king := sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	var damages: Array[float] = []
+	for life in 3:
+		sim.shots.clear()
+		sim._cast_boss(king, sim.friends())
+		check(sim.shots.size() == 9 - 3 * life, "mạng %d bắn %d quả cầu lửa" % [life + 1, sim.shots.size()])
+		damages.append(sim.shots.map(func(shot: Sim.Shot) -> float: return shot.damage).reduce(func(a: float, b: float) -> float: return a + b) / sim.shots.size())
+		sim.shots.clear()
+		_smite(sim)
+		if life < 2:
+			check(not king.dead, "còn đuôi thì chưa chết")
+			_run_arena(sim, Data.TURN_TIME + 0.05)
+			check(is_equal_approx(king.hp, 1e4 * Data.TAILS_HP), "sống lại với 20%% máu: %.0f" % king.hp)
+	check(king.dead and seen.get("tails", 0) == 2 and damages[1] > damages[0] * 1.2 and damages[2] > damages[1] * 1.2, "hết ba mạng thì chết, mỗi quả một nặng hơn: %s" % [damages])
+
+	# Tempering.
+	for stopped: bool in [true, false]:
+		sim = _begun(52)
+		king = sim.boss()
+		check(king.stance == "forge", "quay về đe rèn")
+		_run_arena(sim, Data.FORGE_EVERY + 0.1)
+		if stopped:
+			king.effort = king.max_hp
+		_run_arena(sim, Data.FORGE_TIME)
+		var heats := 1 if stopped else floori(Data.FORGE_TIME / Data.FORGE_EVERY)
+		check(king.stance == "" and king.heat == heats and is_equal_approx(king.buff("war"), Data.FORGE_POWER * heats), "búa nóng %d nấc: %d" % [heats, king.heat])
+
+	# Fire Omen: lost health puts it off.
+	seen.clear()
+	sim = _begun(53, seen)
+	king = sim.boss()
+	for hero in sim.heroes:
+		hero.stun = 99.0
+	sim.shots.clear()
+	_run_arena(sim, 6.0)
+	var due := king.again
+	king.effort = king.max_hp * Data.OMEN_STEP / 100.0
+	_run_arena(sim, 0.1)
+	check(king.again > due + Data.OMEN_DELAY - 0.3 and seen.get("omen", 0) == 0, "mất 5% máu thì thiên hỏa lùi lại")
+	_run_arena(sim, king.again + 0.1)
+	check(seen.get("omen", 0) == 1 and king.again > Data.OMEN_TIME - 0.5 and sim.heroes.all(func(hero: Sim.Unit) -> bool: return hero.dotted("burn")), "hết giờ thì lửa trút xuống cả đội, rồi đếm lại")
+
+	# Wrath of the Qilin.
+	sim = _begun(54)
+	king = sim.boss()
+	for hero in sim.heroes:
+		hero.loadout.assign(["", ""])
+	_run_arena(sim, Data.WRATH_EVERY * 3 + 0.2)
+	check(king.heat == 3 and is_equal_approx(king.buff("haste"), Data.WRATH_HASTE * 3), "ba lần bốc lửa: %d" % king.heat)
+	sim._stun(king, 1.0)
+	_run_arena(sim, 0.2)
+	check(king.heat == 1, "bị choáng thì mất hai nấc: %d" % king.heat)
+	_run_arena(sim, Data.WRATH_EVERY * 6)
+	check(king.heat == Data.WRATH_MAX, "không quá năm nấc")
+
+	# Bare Core: drains more and more, but never kills by itself.
+	sim = _begun(55)
+	king = sim.boss()
+	king.stun = 999.0
+	sim.zones.clear()
+	sim.shots.clear()
+	var hero := sim.heroes[1]
+	hero.loadout.assign(["", ""])
+	for ally in sim.heroes:
+		ally.stun = 99.0
+	hero.hp = hero.max_hp
+	_run_arena(sim, 2.0)
+	var early := hero.max_hp - hero.hp
+	_run_arena(sim, Data.CORE_EVERY * 2)
+	hero.hp = hero.max_hp
+	_run_arena(sim, 2.0)
+	var late := hero.max_hp - hero.hp
+	check(absf(early / hero.max_hp * 100.0 - Data.CORE_DRAIN * 2) < 0.3 and late > early * 1.8 and king.buff("vuln") == Data.CORE_WEAK, "hơi nóng mỗi lúc một tăng: %.2f%% rồi %.2f%%" % [early / hero.max_hp * 100.0, late / hero.max_hp * 100.0])
+	hero.hp = 1.0
+	_run_arena(sim, 1.0)
+	check(not hero.dead, "hơi nóng không tự giết ai")
+
+	# The Fire Dragon: flight, reverse scale, soul.
+	seen.clear()
+	sim = _begun(60, seen)
+	king = sim.boss()
+	check(king.stance == "flight" and king.is_untouchable(), "mốc 70% thì cất cánh")
+	_run_arena(sim, Data.FLIGHT_TIME * 0.3)
+	var strip: Sim.Zone = sim.zones.filter(func(zone: Sim.Zone) -> bool: return zone.blaze)[0]
+	check(not strip.covers(king.x - 5.0) and strip.x - strip.radius < king.x, "lửa chỉ bén tới chỗ rồng đã lướt qua")
+	_run_arena(sim, Data.FLIGHT_TIME * (Data.FLIGHT_PASSES - 0.3) + 0.1)
+	check(strip.covers(strip.x - strip.radius + 1.0), "lướt xong thì cả dải đều cháy")
+	check(seen.get("pass", 0) == Data.FLIGHT_PASSES and king.stance == "home" and king.fly == king.perch, "lướt ba lượt rồi đáp xuống: %s" % [seen.get("pass", 0)])
+	_run_arena(sim, 3.0)
+	for choked: bool in [true, false]:
+		seen.clear()
+		sim = _begun(60, seen)
+		king = sim.boss()
+		king.stance = ""
+		king.fly = king.perch
+		king.x = 400.0
+		_smite(sim)
+		_run_arena(sim, Data.TURN_TIME + 0.1)
+		check(king.breath > 0.0 and is_equal_approx(king.hp, 4e5), "mốc 40% thì hít hơi")
+		if choked:
+			king.effort = king.max_hp
+		_run_arena(sim, Data.INHALE_TIME + 0.3)
+		check(king.choked == choked and seen.get("choke", 0) == int(choked), "đánh đủ đau thì nghẹn lửa")
+	_smite(sim)
+	_run_arena(sim, Data.TURN_TIME + 0.05)
+	check(absf(king.hp - 1e4 * Data.SOUL_HP) < 100.0, "long hồn bay lên: %.0f" % king.hp)
+	# One round of the soul: blue fire over everyone, then a dive through everyone, front hero first.
+	var burnt := {}
+	var struck: Array[Sim.Unit] = []
+	sim.event.connect(func(kind: String, info: Dictionary) -> void:
+		if kind == "hit" and info.tag == "breath":
+			burnt[info.unit] = burnt.get(info.unit, 0) + 1
+		if kind == "soulhit":
+			struck.append(info.unit))
+	# The team holds still, so nothing stuns the soul in the middle of its round.
+	for ally in sim.heroes:
+		ally.stun = 99.0
+	var post := king.x
+	_run_arena(sim, Sim.SOUL_BLOWN + 0.05)
+	check(seen.get("soulfire", 0) == 1 and sim.heroes.all(func(ally: Sim.Unit) -> bool: return burnt.get(ally, 0) == Data.SOUL_PUFFS), "long hồn phun lửa lên cả đội: %s" % [burnt.values()])
+	check(Sim.soul_dive(king) < 0.0 and struck.is_empty(), "phun xong mới lao")
+	_run_arena(sim, Data.SOUL_REST + Data.SOUL_DIVE * 0.5)
+	check(seen.get("souldive", 0) == 1 and Sim.soul_x(king, Sim.soul_dive(king)) < 0.0 and king.x == post, "lao xuyên qua đội rồi khuất hẳn: %.0f" % Sim.soul_x(king, Sim.soul_dive(king)))
+	var order := struck.map(func(ally: Sim.Unit) -> float: return ally.x)
+	var sorted := order.duplicate()
+	sorted.sort()
+	sorted.reverse()
+	check(struck.size() == sim.heroes.size() and order == sorted, "mỗi người trúng đúng một cú, từ trước ra sau: %s" % [order])
+	_run_arena(sim, Data.SOUL_DIVE * 0.5 + Data.SOUL_REST + Data.SOUL_DRAW + 0.1)
+	check(seen.get("soulfire", 0) == 2 and struck.size() == sim.heroes.size() and Sim.soul_dive(king) < 0.0, "về chỗ rồi lại phun lượt nữa: %d" % seen.get("soulfire", 0))
+	_smite(sim)
+	check(king.dead and seen.get("ascend", 0) == 1, "hồn tan vào trời")
 
 
 ## Great bosses must really use all their skills, and each skill must have an effect.
@@ -2524,8 +3344,12 @@ func _test_desert_bosses() -> void:
 	check(sim.storm <= 0.0 and not dragon.raged, "còn trên nửa máu thì chưa có bão cát")
 	dragon.hp = 0.49e12
 	_run_arena(sim, 0.1)
-	check(sim.storm > Data.STORM_TIME - 0.5 and dragon.raged and named.get("saobao", 0) == 1, "còn nửa máu thì rồng nổi bão cát")
+	check(dragon.turning > 0.0 and sim.storm <= 0.0, "chạm mốc thì rồng dừng lại trước đã")
+	_run_arena(sim, Data.TURN_TIME)
+	check(dragon.stance == "dive" and sim.storm > Data.STORM_TIME - 0.5 and dragon.raged and named.get("saobao", 0) == 1, "còn nửa máu thì rồng nổi bão cát")
 	check(sim.enemies.filter(func(e: Sim.Unit) -> bool: return e.master == dragon and e.kind == "bohung").size() == 2, "bão cát kéo theo 2 bọ hung")
+	# Back above the sand, or nothing could hit it.
+	dragon.stance = ""
 	for unit in sim.heroes:
 		unit.hp = unit.max_hp
 		unit.shield = 0.0
@@ -2811,7 +3635,7 @@ func _test_ocean_bosses() -> void:
 			_run_arena(sim, 0.6)
 			check(log == ["blast"] and hurt.size() == 3 and king.shield == 0.0 and king.fuse == 0.0, "không phá kịp thì nổ trúng cả đội: %s %s" % [log, hurt.keys()])
 
-	# Sea-Warding Black Tortoise: at half HP raises a tsunami exactly once.
+	# Sea-Warding Black Tortoise: at its first mark raises a tsunami exactly once.
 	var s := State.new()
 	s.best_depth = 400
 	s.go_to(40)
@@ -2829,13 +3653,13 @@ func _test_ocean_bosses() -> void:
 		unit.max_hp = 1e12
 		unit.hp = 1e12
 	turtle.max_hp = 1e12
-	turtle.hp = 0.6e12
+	turtle.hp = 0.75e12
 	_run_arena(sea, 1.0)
-	check(sea.flood <= 0.0 and not turtle.raged, "còn trên nửa máu thì chưa có sóng thần")
+	check(sea.flood <= 0.0 and not turtle.raged, "chưa tới mốc thì chưa có sóng thần")
 	var places: Array = sea.heroes.map(func(u: Sim.Unit) -> float: return u.x)
-	turtle.hp = 0.49e12
-	_run_arena(sea, 0.1)
-	check(sea.flood > Data.FLOOD_TIME - 0.5 and turtle.raged and named.get("haikhieu", 0) == 1, "còn nửa máu thì Huyền Quy dâng sóng thần")
+	turtle.hp = 0.69e12
+	_run_arena(sea, Data.TURN_TIME + 0.1)
+	check(sea.flood > Data.FLOOD_TIME - 0.5 and turtle.raged and named.get("haikhieu", 0) == 1, "tới mốc thì Huyền Quy dâng sóng thần")
 	check(sea.enemies.filter(func(e: Sim.Unit) -> bool: return e.master == turtle and e.kind == "nhangu").size() == 3, "sóng thần cuốn theo 3 cá răng")
 	check(sea.heroes.all(func(u: Sim.Unit) -> bool: return u.stun > 0.0) and range(sea.heroes.size()).all(func(i: int) -> bool: return sea.heroes[i].x < places[i]), "sóng thần đẩy lùi và làm choáng cả đội")
 	var tank := sea.heroes[0]
@@ -3173,7 +3997,7 @@ func _test_forest_bosses() -> void:
 	_run_arena(grove, 1.0)
 	check(not tree.raged and grove.enemies.all(func(e: Sim.Unit) -> bool: return e.kind != "linhqua"), "còn trên nửa máu thì chưa kết quả")
 	tree.hp = 0.49e12
-	_run_arena(grove, 0.1)
+	_run_arena(grove, Data.TURN_TIME + 0.1)
 	var pods := grove.enemies.filter(func(e: Sim.Unit) -> bool: return e.kind == "linhqua")
 	check(tree.raged and named.get("ketqua", 0) == 1 and pods.size() == Data.FRUIT_COUNT and pods.all(func(e: Sim.Unit) -> bool: return e.master == tree), "còn nửa máu thì Kiến Mộc kết %d linh quả" % Data.FRUIT_COUNT)
 	var lead: float = grove.heroes.map(func(u: Sim.Unit) -> float: return u.x).max()
@@ -3304,7 +4128,7 @@ func _test_refine() -> void:
 	c.save_path = a.save_path
 	c.load_game()
 	var worn: Dictionary = c.heroes[0].equip
-	check(int(worn.weapon.ilvl) == 294 and Data.tier_of(worn.weapon) == 11 and Data.plus_of(worn.weapon) == 4 and Data.is_heaven_gear(worn.weapon), "đồ Thiên 6-9 của bản lưu cũ thành Bậc 12 +4, vẫn chịu được Long Uy")
+	check(int(worn.weapon.ilvl) == 294 and Data.tier_of(worn.weapon) == 11 and Data.plus_of(worn.weapon) == 4, "đồ Thiên 6-9 của bản lưu cũ thành Bậc 12 +4")
 	check(int(worn.armor.ilvl) == 124 and Data.tier_of(worn.armor) == 4 and Data.plus_of(worn.armor) == 5 and Data.plus_of(worn.charm) == 1 and int(c.bag[0].ilvl) == 299 and Data.plus_of(c.bag[0]) == 5, "các món khác cũng giữ nguyên sức mạnh")
 	check(c.irons == State.new().irons and not c.settings.auto_refine, "chưa có Tinh Thiết, tự tôi luyện tắt sẵn")
 	check(State.new().settings.backdrop and not State.new().settings.auto_refine, "chơi mới thì vẽ nền trời, chưa tự tôi luyện")
@@ -3325,6 +4149,7 @@ func _test_sounds() -> void:
 	check(kinds.is_empty(), "mỗi con quái thuộc đúng một nhóm tiếng kêu %s" % [kinds])
 	var styles: Array = Data.ENEMIES.values().map(func(foe: Dictionary) -> String: return foe.get("bolt", foe.get("shot", "claw"))).filter(func(style: String) -> bool: return not Sounds.STYLES.has(style))
 	check(styles.is_empty(), "mỗi kiểu đạn đều có tiếng trúng đòn %s" % [styles])
+	check(Data.BOSS_ACTS.keys().all(func(id: String) -> bool: return Sounds.BOSS_ACTS.has(id)), "mỗi giai đoạn của trùm có tiếng riêng")
 	var mute: Array = Data.BOSS_SKILLS.keys().filter(func(id: String) -> bool: return Sounds.skill_of(id, "", false).is_empty())
 	for hero: Dictionary in Data.HEROES:
 		var ids: Array = Skills.nodes(hero.id).keys().filter(func(id: String) -> bool: return Skills.is_active(id) or (Skills.node(id).has("auto") and not id in Sounds.AMBIENT)) + Legacy.ULTIMATES[hero.id].map(func(ult: Dictionary) -> String: return ult.id)
@@ -3334,7 +4159,7 @@ func _test_sounds() -> void:
 	check(mute.is_empty(), "mọi kỹ năng của đội, của boss và mọi tuyệt kỹ đều có tiếng %s" % [mute])
 	var files := {"crit": 1, "ult": 1, "hero_fall": 1, "boss_fall": 1, "level_up": 1, "blast": 1}
 	check(Sounds.MATE_SKILLS.keys() == Companions.SPECIES.map(func(info: Dictionary) -> String: return info.id), "mọi linh sủng đều có tiếng kỹ năng")
-	for table: Dictionary in [Sounds.ICONS, Sounds.SPECIAL, Sounds.BOSS_SKILLS, Sounds.EVENTS, Sounds.MATE_SKILLS]:
+	for table: Dictionary in [Sounds.ICONS, Sounds.SPECIAL, Sounds.BOSS_SKILLS, Sounds.EVENTS, Sounds.MATE_SKILLS, Sounds.BOSS_ACTS]:
 		for line: Array in table.values():
 			files[line[0]] = 1
 	for pair: Array in Sounds.STYLES.values():
@@ -4109,7 +4934,7 @@ func _test_mate_skills() -> void:
 func _test_localization() -> void:
 	var tables := Loc.parse(Loc.PATH)
 	check(tables.keys().slice(0, 2) == ["EN", "VI"] and tables.VI.size() > 600, "đọc được file Excel: %s, %d dòng" % [tables.keys(), tables.get("VI", {}).size()])
-	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|ENEMY|SLOT|RARITY|AFFIX|ITEM|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
+	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|BOSS_ACT|ENEMY|SLOT|RARITY|AFFIX|ITEM|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
 	var used := {"LANGUAGE_NAME": true}
 	for file in DirAccess.get_files_at("res://scripts"):
 		if file.ends_with(".gd"):
@@ -4765,12 +5590,12 @@ func _test_volcano_bosses() -> void:
 	_run_arena(giant, 2.0)
 	check(order == ["thuan", "kiem", "phap"], "cột dung nham phun lần lượt từ người đứng đầu: %s" % [order])
 
-	# Infernal Fire Dragon: at half HP it inhales, exposes its reverse scale, then breathes fire exactly once.
+	# Infernal Fire Dragon: at its second mark it inhales, exposes its reverse scale, then breathes fire exactly once.
 	var s := State.new()
 	s.best_depth = 400
 	s.go_to(60)
 	s.stage = Data.STAGES_PER_NIGHT
-	# Wear the full Heaven set from scenes 6-9 so Dragon's Awe doesn't interfere with this part.
+	# Good gear, so the team lives through this part.
 	for i in s.team:
 		for slot in Data.SLOTS:
 			s.heroes[i].equip[slot] = s.make_item(slot, Data.RARITY_NAMES.size() - 1, Data.depth(Data.LAST_NIGHT - 1, Data.STAGES_PER_NIGHT))
@@ -4791,16 +5616,18 @@ func _test_volcano_bosses() -> void:
 		hero.max_hp = 1e30
 		hero.hp = 1e30
 		hero.atk = 1.0
-	dragon.hp = dragon.max_hp * 0.49
-	_run_arena(nest, 0.5)
-	check(log.longviem == 1 and dragon.breath > 0.0 and dragon.buff("vuln") == Data.INHALE_WEAK and log.puffs == 0, "còn nửa máu thì rồng hít hơi, chịu thêm %d%%%% sát thương" % int(Data.INHALE_WEAK))
-	_run_arena(nest, Data.INHALE_TIME + Data.BREATH_COUNT * Data.BREATH_TICK + 0.5)
+	# Past its flight already, so only the breath is left to see.
+	dragon.acts.pop_front()
+	dragon.hp = dragon.max_hp * 0.39
+	_run_arena(nest, Data.TURN_TIME + 0.5)
+	check(log.longviem == 1 and dragon.breath > 0.0 and dragon.buff("vuln") == Data.INHALE_WEAK and log.puffs == 0, "tới mốc thì rồng hít hơi, chịu thêm %d%%%% sát thương" % int(Data.INHALE_WEAK))
+	_run_arena(nest, Data.INHALE_TIME + Data.BREATH_REACH + Data.BREATH_COUNT * Data.BREATH_TICK + 0.5)
 	check(log.breath == 1 and log.puffs == Data.BREATH_COUNT and dragon.breath == 0.0 and nest.zones.any(func(zone: Sim.Zone) -> bool: return zone.foe), "phun đủ %d nhịp lửa rồi mặt đất còn cháy: %s" % [Data.BREATH_COUNT, log])
 	_run_arena(nest, 20.0)
 	check(log.longviem == 1, "chỉ phun một lần")
 
 
-## The game stops at chapter 6: killing the fire dragon beats the game, and only the full Heaven set from scenes 6-9 can kill it.
+## The game stops at chapter 6: killing the fire dragon beats the game. No gear is asked for; its burning lair asks for healing.
 func _test_finale() -> void:
 	var last := Data.LAST_NIGHT
 	var drop := Data.depth(last - 1, Data.STAGES_PER_NIGHT)
@@ -4835,9 +5662,6 @@ func _test_finale() -> void:
 	check(old.night == last and old.stage == 1 and old.has_finished() and old.best_depth == Data.depth(last + 1, 1), "bản lưu đi quá màn 6 thì về lại 6-10: %s chặng %d" % [Data.scene_label(old.night), old.stage])
 	DirAccess.remove_absolute(s.save_path)
 
-	# Only Heaven items picked up from scene 6-9 onward withstand Dragon's Awe.
-	check(Data.is_heaven_gear({"rarity": top, "ilvl": drop}) and Data.is_heaven_gear({"rarity": top, "ilvl": Data.depth(last, Data.STAGES_PER_NIGHT)}), "đồ Thiên của 6-9 và 6-10 chịu được Long Uy")
-	check(not Data.is_heaven_gear({"rarity": top - 1, "ilvl": drop}) and not Data.is_heaven_gear({"rarity": top, "ilvl": Data.depth(last - 2, Data.STAGES_PER_NIGHT)}) and not Data.is_heaven_gear({}), "đồ Địa của 6-9 hay đồ Thiên của 6-8 thì không")
 	var m := State.new()
 	m.settings.auto_equip = false
 	m.night = last - 1
@@ -4848,119 +5672,67 @@ func _test_finale() -> void:
 	m.irons[Data.TIERS - 1] = 99
 	m.heroes[0].equip.weapon = fresh
 	for step in 4:
-		check(not Data.is_heaven_gear(fresh), "món Thiên bậc cuối ở +%d chưa chịu được Long Uy" % step)
 		m.best_depth = Data.depth(last - 4 + step, 1)
 		check(m.refine(0, "weapon") and not m.refine(0, "weapon"), "tới 6-%d thì tôi được đúng tới +%d" % [6 + step, step + 1])
-	check(Data.plus_of(fresh) == 4 and int(fresh.ilvl) == drop and Data.is_heaven_gear(fresh), "tới 6-9 tôi lên +4 thì chịu được Long Uy")
-	var older := m.make_item("weapon", top, Data.tier_level(Data.TIERS - 2, 7), Data.TIERS - 2)
-	check(not Data.is_heaven_gear(older), "đồ Thiên bậc trước tôi hết cỡ vẫn không chịu được")
+	check(Data.plus_of(fresh) == 4 and int(fresh.ilvl) == drop, "tới 6-9 tôi lên được +4")
 	for i in 3:
 		m.bag.append(m.make_item("weapon", top - 1, drop))
 	check(not m.merge(top - 1) and m.bag.size() == 3, "ba món Địa đều đã +4 thì không ghép với nhau")
 	m.bag.clear()
 	for plus: int in [0, 4, 0]:
 		m.bag.append(m.make_item("weapon", top - 1, Data.tier_level(Data.TIERS - 1, plus), Data.TIERS - 1))
-	check(m.merge(top - 1) and m.bag.size() == 1 and int(m.bag[0].rarity) == top and Data.is_heaven_gear(m.bag[0]), "món Địa +4 ghép với hai món +0 ra món Thiên +4, chịu được Long Uy")
+	check(m.merge(top - 1) and m.bag.size() == 1 and int(m.bag[0].rarity) == top and Data.plus_of(m.bag[0]) == 4, "món Địa +4 ghép với hai món +0 ra món Thiên +4")
 	m.bag.clear()
 	for tier: int in [Data.TIERS - 1, Data.TIERS - 2, Data.TIERS - 1]:
 		m.bag.append(m.make_item("weapon", top - 1, Data.tier_level(tier), tier))
 	check(not m.merge(top - 1) and m.bag.size() == 3, "lẫn một món bậc trước thì không ghép được")
 
-	# Counted over the team in battle, three items per hero.
+	# Gear goes to whoever gains the most, whatever its rarity: an Earth piece that is stronger replaces a Heaven one.
 	var t := State.new()
 	t.settings.auto_equip = false
-	check(t.heaven_gear() == {"have": 0, "need": 9}, "đội ba người cần 9 món")
 	for i in t.heroes.size():
 		for slot in Data.SLOTS:
 			t.heroes[i].equip[slot] = t.make_item(slot, top, drop)
-	check(t.heaven_gear() == {"have": 9, "need": 9}, "đồ của người đang nghỉ không tính")
-	# Earth gear dropped at 6-10 is stronger than Heaven gear from 6-9, but auto-equipping it would break the set:
-	# only Heaven items may replace automatically.
-	var strong := {"slot": "weapon", "rarity": top - 1, "ilvl": Data.depth(last, Data.STAGES_PER_NIGHT), "affixes": [{"stat": "atk_pct", "value": 10.0}]}
-	check(Data.item_main("weapon", top - 1, int(strong.ilvl)) > Data.item_main("weapon", top, drop) and t.best_target(strong) < 0, "món Địa mạnh hơn cũng không tự thay món chịu được Long Uy")
-	strong.rarity = top
-	check(t.best_target(strong) in t.team, "món Thiên mạnh hơn thì vẫn tự thay")
-	# A worn Earth item with nice affixes must still give way to a plain Heaven item, so an idle team doesn't get stuck at 8/9.
-	var lucky := {"slot": "charm", "rarity": top - 1, "ilvl": drop, "affixes": [{"stat": "atk_pct", "value": 10.0}, {"stat": "crit", "value": 6.0}, {"stat": "haste", "value": 7.0}]}
-	var plain := {"slot": "charm", "rarity": top, "ilvl": drop, "affixes": []}
-	var fine: Dictionary = t.heroes[t.team[1]].equip.charm
-	t.heroes[t.team[1]].equip.charm = lucky
-	for hero in t.heroes:
-		hero.level = 270
-		hero.realm = 8
-		hero.train = 250
-	check(t.equip_gain(t.team[1], plain) < 0.01 and t.best_target(plain) == t.team[1], "món Thiên yếu hơn vẫn được mặc để đủ bộ")
-	t.heroes[t.team[1]].equip.charm = fine
-	t.settings.auto_equip = true
-	t.gain_item({"slot": "armor", "rarity": top - 1, "ilvl": Data.depth(last, Data.STAGES_PER_NIGHT), "affixes": []})
-	t.settings.auto_equip = false
-	check(t.heaven_gear().have == 9 and t.bag.size() == 1, "nhặt được món đó thì cất vào túi, bộ Thiên còn nguyên")
-	t.heroes[t.team[2]].equip.weapon = t.make_item("weapon", top - 1, drop)
-	check(t.heaven_gear().have == 8, "thay một món Địa vào là thiếu một món")
-	t.heroes[t.team[1]].equip.erase("charm")
-	check(t.heaven_gear().have == 7, "ô trống cũng là thiếu")
-	t.drop_from_team(2)
-	check(t.heaven_gear() == {"have": 5, "need": 6}, "đội hai người cần 6 món")
+			t.heroes[i].equip[slot].affixes.clear()
+	var strong := {"slot": "weapon", "rarity": top - 1, "ilvl": Data.depth(last, Data.STAGES_PER_NIGHT) + 5, "affixes": [{"stat": "atk_pct", "value": 10.0}]}
+	check(Data.item_main("weapon", top - 1, int(strong.ilvl)) > Data.item_main("weapon", top, drop) and t.best_target(strong) in t.team, "món Địa mạnh hơn thì tự thay món Thiên")
+	check(t.best_target({"slot": "weapon", "rarity": top, "ilvl": drop - 20, "affixes": []}) < 0, "món Thiên yếu hơn thì không")
 
-	# In battle: any item missing makes the fire dragon tougher, self-healing and harder hitting; with the full set it doesn't.
-	var f := State.new()
-	f.rng.seed = 3
-	f.settings.auto_equip = false
-	f.best_depth = 9999
-	f.go_to(last)
-	f.stage = Data.STAGES_PER_NIGHT
-	var sim := Sim.new(f)
-	sim.wave = Data.WAVES_PER_STAGE
-	_run_arena(sim, Sim.NIGHT_TITLE_TIME + Sim.INTRO_TIME + 0.5)
-	var dragon := sim.boss()
-	check(dragon != null and dragon.kind == Data.VOLCANO_GIANT and dragon.awe == 9, "đội không có món Thiên nào: rồng lửa thấy thiếu 9 món")
-	# The whole team stands still, with very thick HP, to measure exactly one hit.
-	var calm := func() -> void:
-		for hero in sim.heroes:
-			hero.max_hp = 1e30
-			hero.hp = 1e30
-			hero.stun = 99.0
-		dragon.hp = dragon.max_hp * 0.8
-	var amounts: Array[float] = []
-	sim.event.connect(func(kind: String, info: Dictionary) -> void:
-		if kind == "hit" and info.tag == "burn":
-			amounts.append(info.amount))
-	# The same hit, when the dragon sees `awe` items missing. Damage over time doesn't go through dodge or crit.
-	var blow := func(source: Sim.Unit, target: Sim.Unit, awe: int) -> float:
-		calm.call()
-		dragon.awe = awe
-		sim._hit(source, target, 1e20 if source == dragon else dragon.max_hp * 0.01, false, "burn")
-		dragon.awe = 9
-		return amounts[-1]
-	var guard: float = blow.call(sim.heroes[0], dragon, 1) / blow.call(sim.heroes[0], dragon, 0)
-	check(is_equal_approx(guard, 1.0 - Data.AWE_GUARD / 100.0), "chỉ thiếu một món là rồng lửa chịu ít đi %d%%%% sát thương: %.2f" % [int(Data.AWE_GUARD), guard])
-	var rage: float = blow.call(dragon, sim.heroes[0], 9) / blow.call(dragon, sim.heroes[0], 0)
-	check(rage >= 1.0 + Data.AWE_RAGE * 9.0 / 100.0 and blow.call(dragon, sim.heroes[0], 1) < blow.call(dragon, sim.heroes[0], 9), "càng thiếu nhiều món rồng lửa đánh càng đau: thiếu 9 món gấp %.2f lần" % rage)
-	calm.call()
-	var before := dragon.hp
-	_run_arena(sim, 1.0)
-	check(dragon.hp > before + dragon.max_hp * Data.AWE_REGEN / 100.0 * 0.5, "thiếu đồ thì rồng lửa tự hồi máu: %.4f → %.4f" % [before / dragon.max_hp, dragon.hp / dragon.max_hp])
-	for i in f.team:
-		for slot in Data.SLOTS:
-			f.heroes[i].equip[slot] = f.make_item(slot, top, drop)
-	sim.refresh_stats()
-	check(dragon.awe == 0, "mặc đủ bộ giữa trận thì Long Uy tan ngay")
-	calm.call()
-	before = dragon.hp
-	_run_arena(sim, 1.0)
-	check(dragon.hp <= before, "đủ bộ thì rồng lửa không tự hồi máu")
-	f.heroes[f.team[0]].equip.armor = f.make_item("armor", top, drop - Data.STAGES_PER_NIGHT)
-	sim.refresh_stats()
-	check(dragon.awe == 1, "đổi một món sang đồ của 6-8 là Long Uy trở lại")
-	# Other great bosses have no Dragon's Awe.
-	var g := State.new()
-	g.best_depth = 9999
-	g.go_to(last - Data.SCENES_PER_CHAPTER)
-	g.stage = Data.STAGES_PER_NIGHT
-	var other := Sim.new(g)
-	other.wave = Data.WAVES_PER_STAGE
-	_run_arena(other, Sim.NIGHT_TITLE_TIME + Sim.INTRO_TIME + 0.5)
-	check(other.boss() != null and other.boss().is_giant() and other.boss().awe == 0, "đại trùm màn 5 không đòi đồ gì")
+	# After its flight the lair burns: a share of everyone's health every second, the same whatever they wear. Only on
+	# the main road, and never the last blow.
+	for road: bool in [true, false]:
+		var f := State.new()
+		f.rng.seed = 3
+		f.best_depth = 9999
+		f.go_to(last)
+		if not road:
+			f.tower = 60
+		var sim := Sim.new(f)
+		sim.phase = Sim.Phase.FIGHT
+		# The law of that tower floor also burns; leave it out of the count.
+		sim.law = ""
+		var dragon := sim._enemy({"kind": Data.VOLCANO_GIANT, "rank": 3})
+		dragon.x = 420.0
+		dragon.stun = 99.0
+		sim.enemies.append(dragon)
+		var lost := func() -> float:
+			for hero in sim.heroes:
+				hero.stun = 99.0
+				hero.hp = hero.max_hp
+			_run_arena(sim, 1.0)
+			return (1.0 - sim.heroes[0].hp / sim.heroes[0].max_hp) * 100.0
+		check(lost.call() == 0.0, "chưa bay thì hang chưa cháy")
+		dragon.acts.pop_front()
+		dragon.begun.append("longphi")
+		var bare: float = lost.call()
+		check(absf(bare - (Data.LAIR_BURN if road else 0.0)) < 0.3, "hang rồng %s: mất %.2f%% mỗi giây" % ["cháy" if road else "trong tháp không cháy", bare])
+		if road:
+			dragon.burning = Data.LAIR_EVERY * 5.0
+			var later: float = lost.call()
+			check(absf(later - Data.LAIR_BURN - Data.LAIR_RISE * 5.0) < 0.4, "cháy càng lâu càng nóng: %.2f%%" % later)
+		sim.heroes[0].hp = 1.0
+		_run_arena(sim, 0.5)
+		check(not sim.heroes[0].dead, "lửa trong hang không tự giết ai")
 
 
 ## The table of 12 treasures, their pictures and the gradually wearing engravings.
@@ -5544,15 +6316,15 @@ func _test_tower_battle() -> void:
 	s.leave_tower()
 	sim.step(1.0 / 30.0)
 	check(s.tower == 0 and s.tower_best == 5 and s.marrow == marrow + Tower.BOSS_MARROW and sim.law == "", "rời tháp lúc hộp đang mở vẫn nhận thưởng")
-	# The fire dragon of floor 60 is a tower boss: no Dragon's Awe, whatever scene the main road is on.
+	# The fire dragon of floor 60 is a tower boss: its lair does not burn, whatever scene the main road is on.
 	s.night = Data.LAST_NIGHT
 	s.heroes[s.team[0]].equip.clear()
 	s.tower = 60
 	sim.restart_stage()
 	sim.wave = Data.WAVES_PER_STAGE
 	sim._spawn_wave()
-	check(sim.boss() != null and sim.boss().kind == Data.VOLCANO_GIANT and sim.boss().awe == 0, "rồng lửa trong tháp không có Long Uy")
-	check(sim.boss().skills == Data.boss_skills(Data.LAST_NIGHT) and is_equal_approx(sim.boss().max_hp, Tower.foe_hp(60) * Data.ENEMIES.hoalong.hp), "trùm tháp dùng đúng chiêu và máu")
+	check(sim.boss() != null and sim.boss().kind == Data.VOLCANO_GIANT, "rồng lửa ở tầng 60")
+	check(sim.boss().skills == Data.boss_skills(Data.LAST_NIGHT) and is_equal_approx(sim.boss().max_hp, Tower.foe_hp(60) * Data.ENEMIES.hoalong.hp * Data.BOSS_STAGES.hoalong.hp), "trùm tháp dùng đúng chiêu và máu")
 
 
 func _test_tower_laws() -> void:

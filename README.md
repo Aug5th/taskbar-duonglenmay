@@ -3,7 +3,7 @@
 An idle cultivation RPG that lives on the Windows taskbar. A team of three heroes fights its way through
 the scenes on its own while you work; you look in to change gear, train, pick skills and brew pills.
 
-- 6 chapters of 10 scenes: Morning, Night, Desert, Ocean, Forest and Volcano, each scene with its own boss
+- 6 chapters of 10 scenes: Morning, Night, Desert, Ocean, Forest and Volcano, each scene with its own boss that fights in stages
 - 6 heroes, 3 in battle at a time, each with a skill tree and two Ultimates
 - 12 gear tiers with refining and merging
 - Secret realms, a herb garden, alchemy and realm breakthroughs

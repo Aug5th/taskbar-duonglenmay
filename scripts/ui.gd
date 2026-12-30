@@ -656,8 +656,6 @@ func _build_gear() -> void:
 		box.add_child(_item_head(worn))
 		for line in _item_lines(worn):
 			box.add_child(_label(line[0], 11, line[1]))
-		if Data.is_last_heaven(worn):
-			box.add_child(_label(Loc.t("UI_GEAR_HEAVEN") if Data.is_heaven_gear(worn) else Loc.t("UI_GEAR_SOON"), 10, GOLD))
 		_add_refine(box, worn)
 		var remove := _small_button("", "")
 		remove.name = "gear_remove"
@@ -685,7 +683,7 @@ func _build_gear() -> void:
 	grid.add_theme_constant_override("v_separation", 5)
 	side.add_child(grid)
 	for at in mini(choices.size(), GEAR_SHOWN):
-		grid.add_child(_gear_choice(choices[at], at, Data.is_heaven_gear(worn)))
+		grid.add_child(_gear_choice(choices[at], at))
 	if choices.size() > GEAR_SHOWN:
 		side.add_child(_label(Loc.t("UI_GEAR_MORE") % (choices.size() - GEAR_SHOWN), 10, DIM))
 
@@ -789,9 +787,8 @@ func _iron_badge(tier: int) -> HBoxContainer:
 	return badge
 
 
-## A bag item that can go into the open slot. steady: the worn item withstands Dragon's Awe, so warn when
-## switching to an ordinary one.
-func _gear_choice(choice: Dictionary, at: int, steady: bool) -> Button:
+## A bag item that can go into the open slot.
+func _gear_choice(choice: Dictionary, at: int) -> Button:
 	var item := state.bag[choice.index]
 	var button := _item_button(item, _gear_slot, Vector2(214, 40), ICON_SIZE, false)
 	button.name = "gear_%d" % at
@@ -812,14 +809,10 @@ func _gear_choice(choice: Dictionary, at: int, steady: bool) -> Button:
 	for part: Array in [[plus, 4], [level, 20]]:
 		part[0].position = Vector2(208.0 - get_theme_default_font().get_string_size(part[0].text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x, part[1])
 		button.add_child(part[0])
-	# If the team currently withstands Dragon's Awe, whether it still will after switching to this item.
-	var fit := item.duplicate()
-	fit.ilvl = maxi(int(item.ilvl), int(state.heroes[_gear_who].equip[_gear_slot].ilvl) if kept >= 0 else 0)
-	var heaven := Data.is_heaven_gear(fit)
 	button.pressed.connect(func() -> void:
 		# The bag may have changed since the page was built, so look up this exact item again.
 		state.equip_from_bag(_gear_who, _bag_index(item)))
-	_hover.append({"node": button, "item": item, "slot": _gear_slot, "index": -1, "note": Loc.t("UI_GEAR_BREAKS") if steady and not heaven else Loc.t("UI_GEAR_WEAR")})
+	_hover.append({"node": button, "item": item, "slot": _gear_slot, "index": -1, "note": Loc.t("UI_GEAR_WEAR")})
 	return button
 
 
@@ -1084,11 +1077,11 @@ func _skill_tip(index: int, id: String) -> Array:
 
 
 ## The info box doesn't wrap text by itself, so split long sentences into several lines.
-static func _wrap(text: String, color := INK) -> Array:
+static func _wrap(text: String, color := INK, width := 46) -> Array:
 	var lines := []
 	var line := ""
 	for word in text.split(" "):
-		if line.length() + word.length() > 46:
+		if line.length() + word.length() > width:
 			lines.append([line, color])
 			line = ""
 		line += word + " "
@@ -2276,7 +2269,15 @@ func _show_tip(entry: Dictionary) -> void:
 	var y := spot.position.y - size.y - 4.0
 	if y < area.position.y:
 		y = spot.end.y + 4.0
-	_tip.position = Vector2(spot.get_center().x - size.x * 0.5, y).clamp(area.position, area.end - size).round()
+	var x := spot.get_center().x - size.x * 0.5
+	if y + size.y > area.end.y:
+		# Fits neither above nor below: beside it, if there is room.
+		if spot.position.x - size.x - 4.0 >= area.position.x:
+			x = spot.position.x - size.x - 4.0
+		elif spot.end.x + size.x + 4.0 <= area.end.x:
+			x = spot.end.x + 4.0
+		y = spot.get_center().y - size.y * 0.5
+	_tip.position = Vector2(x, y).clamp(area.position, area.end - size).round()
 
 
 # --- Materials and pills --------------------------------------------------------
@@ -3791,6 +3792,8 @@ func _build_map() -> void:
 			state.go_to(night)
 			_dirty = true)
 		field.add_child(button)
+		if open and not Data.boss_acts(night).is_empty():
+			_hover.append({"node": button, "index": -1, "tip": _boss_tip(night)})
 		var title := _label(Loc.t("UI_GIANT") if giant else Data.night_name(night), 11 if giant else 10, DIM if not open else Color("ffb08a") if giant else INK)
 		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		title.add_theme_color_override("font_outline_color", Color("141824"))
@@ -3804,15 +3807,42 @@ func _build_map() -> void:
 	foot.add_theme_constant_override("separation", 8)
 	_content.add_child(foot)
 	foot.add_child(_toggle(Loc.t("UI_AUTO_ADVANCE"), "auto_advance", Loc.t("UI_AUTO_ADVANCE_ON"), Loc.t("UI_AUTO_ADVANCE_OFF")))
-	if _view_chapter == Data.LAST_CHAPTER:
-		# Dragon's Awe: how many items the team still lacks to fight the final great boss.
-		var gear := state.heaven_gear()
-		var ready: bool = gear.have >= gear.need
-		var awe := _label(Loc.t("UI_AWE_READY") if ready else Loc.t("UI_AWE") % [gear.have, gear.need], 11, GOOD if ready else BAD)
-		awe.name = "awe"
-		awe.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		awe.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		foot.add_child(awe)
+
+
+
+## Letters per line of the note about a scene's boss. A long note takes wider lines instead of more of them, so it
+## does not cover the scene it is about.
+const BOSS_TIP_WIDTH := 62
+const BOSS_TIP_WIDE := 84
+const BOSS_TIP_LINES := 7
+
+
+## What the boss of a scene does.
+func _boss_tip(night: int, width := BOSS_TIP_WIDTH) -> Array:
+	var tip: Array = [[Loc.t("UI_SECRET_BOSS") % Loc.t(Data.ENEMIES[Data.boss_kind(night)].name), GOLD]]
+	if Data.is_finale(night):
+		# The first two great bosses know every skill met so far, the later ones only those of their own chapter.
+		tip.append([Loc.t("UI_BOSS_GIANT_ALL") if Data.chapter(night) == 2 else Loc.t("UI_BOSS_GIANT_SKILLS"), INK])
+	else:
+		for id in Data.boss_skills(night):
+			tip.append_array(_wrap("%s: %s" % [Loc.t(Data.BOSS_SKILLS[id].name), Loc.t(Data.BOSS_SKILLS[id].text)], INK, width))
+	var told: Array[String] = []
+	for act in Data.boss_acts(night):
+		if act.id in told:
+			continue
+		told.append(act.id)
+		var marks := Data.boss_acts(night).filter(func(other: Dictionary) -> bool: return other.id == act.id).map(func(other: Dictionary) -> String: return "%d%%" % int(other.at))
+		var when := Loc.t("UI_BOSS_ACT_DEAD") if act.at <= 0.0 else Loc.t("UI_BOSS_ACT_AT") % ", ".join(marks)
+		var head := "%s · %s" % [Loc.t(Data.BOSS_ACTS[act.id].name), when]
+		if act.id == "cuongno":
+			# Short enough for one line.
+			tip.append(["%s: %s" % [head, Loc.t(Data.BOSS_ACTS[act.id].text)], Color("ffb08a")])
+			continue
+		tip.append([head, Color("ffb08a")])
+		tip.append_array(_wrap(Loc.t(Data.BOSS_ACTS[act.id].text), INK, width))
+	if tip.size() > BOSS_TIP_LINES and width < BOSS_TIP_WIDE and not Data.is_finale(night):
+		return _boss_tip(night, BOSS_TIP_WIDE)
+	return tip
 
 
 func _draw_map(field: Control, points: Array[Vector2], first: int, day: bool) -> void:

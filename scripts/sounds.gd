@@ -48,10 +48,10 @@ const WEAPONS := {
 const BODIES := {
 	"beast": {"kinds": ["soi", "heo", "langvuong", "truvuong", "sonquan", "cuthu", "giap", "giapvuong", "saho", "viemnguu", "viemho", "hoakylan"], "bite": "hit_bite", "cry": "roar_beast", "die": "die_flesh"},
 	"bird": {"kinds": ["doi", "docvuong", "ran", "xavuong", "bocap", "bohung", "kenken", "satrung", "hatvuong", "ungvuong", "trungmau", "hoatien", "hoahau", "hoanha", "tatphuong"], "bite": "hit_bite", "cry": "roar_bird", "die": "die_bug"},
-	"sea": {"kinds": ["slime", "nhayvuong", "canoc", "cua", "nhangu", "sua", "muc", "cauhon", "haima", "donvuong", "giaivuong", "suahau", "muclao", "cauvuong", "huyenquy"], "bite": "hit_water", "cry": "roar_sea", "die": "die_water"},
-	"ghost": {"kinds": ["thi", "matu", "oan", "thituong", "truonglao", "oannuong", "quyvuong", "xathu", "vuchuc", "tienvuong", "daivu", "kiemto", "thachto", "duocto", "anhto", "thuto", "quyento"], "bite": "hit_claw", "cry": "roar_ghost", "die": "die_ghost"},
-	"wood": {"kinds": ["xuongrong", "thulao", "mocdong", "mocve", "conam", "thaokhoi", "mocvuong", "covuong", "kienmoc", "linhqua"], "bite": "hit_wood", "cry": "roar_wood", "die": "die_wood"},
-	"stone": {"kinds": ["hoatich", "nhamnhan", "hoalinh", "phunham", "cotru", "trotan", "luyenkhi", "nhamtam"], "bite": "hit_fire", "cry": "roar_wood", "die": "die_stone"},
+	"sea": {"kinds": ["slime", "nhaycon", "nhayvuong", "canoc", "cua", "nhangu", "sua", "muc", "cauhon", "haima", "donvuong", "giaivuong", "suahau", "muclao", "cauvuong", "huyenquy", "xuctu", "huyenxa"], "bite": "hit_water", "cry": "roar_sea", "die": "die_water"},
+	"ghost": {"kinds": ["matranh", "thi", "matu", "oan", "thituong", "truonglao", "oannuong", "quyvuong", "xathu", "vuchuc", "tienvuong", "daivu", "kiemto", "thachto", "duocto", "anhto", "thuto", "quyento"], "bite": "hit_claw", "cry": "roar_ghost", "die": "die_ghost"},
+	"wood": {"kinds": ["xuongrong", "thulao", "mocdong", "mocve", "conam", "thaokhoi", "mocvuong", "covuong", "kienmoc", "linhqua", "namcon", "trusinh", "truchien", "moctam"], "bite": "hit_wood", "cry": "roar_wood", "die": "die_wood"},
+	"stone": {"kinds": ["chienky", "quymon", "hoatich", "nhamnhan", "hoalinh", "phunham", "cotru", "trotan", "luyenkhi", "nhamtam"], "bite": "hit_fire", "cry": "roar_wood", "die": "die_stone"},
 	"dragon": {"kinds": ["longvuong", "hoalong"], "bite": "hit_claw", "cry": "roar_dragon", "die": "die_flesh"},
 }
 ## The team's skills and Ultimates, keyed by the move's icon in the skill tree.
@@ -86,6 +86,20 @@ const BOSS_SKILLS := {
 	"chienthe": ["fury", 0.0, 0.7], "toaihu": ["fury", 0.0, 0.95],
 	"hopthe": ["roar_beast", 0.0, 0.9], "mongdiep": ["moon", 0.0, 0.85],
 }
+## What a main road boss does when its health falls to a mark (Data.BOSS_ACTS).
+const BOSS_ACTS := {
+	"phanthan": ["die_water", 1.0, 0.7], "huyetnguyet": ["roar_beast", 2.0, 0.75], "huyetken": ["heartbeat", 2.0, 0.8], "lotxac": ["rebirth", 0.0, 0.85],
+	"xungtran": ["war_drum", 1.0, 0.85], "matranh": ["wail", 0.0, 0.8], "hienhinh": ["roar_beast", 3.0, 0.65], "cuongno": ["fury", 1.0, 0.8],
+	"chienky": ["war_drum", 1.0, 0.75], "tamphu": ["relic", 0.0, 0.8], "oanniem": ["wail", 0.0, 1.15], "quymon": ["dark", 2.0, 0.7],
+	"quyanh": ["roar_ghost", 3.0, 0.7], "docbao": ["poison", 1.0, 0.8], "vogiap": ["shatter", 2.0, 0.7], "khaihoa": ["growth", 1.0, 1.1],
+	"bonhao": ["roar_bird", 2.0, 0.8], "nuot": ["roar_bird", 2.0, 0.6], "satlong": ["roar_dragon", 1.0, 0.85], "longcot": ["roar_dragon", 2.0, 0.7],
+	"lienhoan": ["wave_crash", 1.0, 1.2], "songkiem": ["snap", 2.0, 0.7], "tichloi": ["thunder", 1.0, 0.8], "battrao": ["dark", 1.0, 0.8],
+	"tatden": ["dark", 1.0, 1.15], "songthan": ["roar_sea", 2.0, 0.7], "phanthe": ["roar_bird", 2.0, 0.55], "camre": ["growth", 1.0, 0.7],
+	"nammoc": ["die_wood", 2.0, 0.7], "khovinh": ["charm", 1.0, 0.8], "liepan": ["pierce", 0.0, 0.7], "songtru": ["war_drum", 1.0, 0.7],
+	"doanvi": ["fire", 2.0, 0.8], "toibinh": ["war_drum", 1.0, 1.0], "hoadiem": ["fire", 1.0, 0.65], "phanno": ["roar_beast", 2.0, 0.85],
+	"lolo": ["blast", 2.0, 0.6], "longphi": ["roar_dragon", 2.0, 1.1], "nghichlan": ["roar_dragon", 1.0, 0.95], "longhon": ["roar_dragon", 3.0, 0.6],
+	"ketqua": ["growth", 1.0, 0.8], "khomoc": ["die_wood", 2.0, 0.55],
+}
 ## Skills of the team's spirit pet, by species.
 const MATE_SKILLS := {
 	"gau": ["hit_wood", -1.0, 0.75], "meo": ["shadow", -2.0, 1.15], "cao": ["wind", -5.0, 1.35], "ca": ["wave_crash", -8.0, 1.5],
@@ -112,13 +126,29 @@ const EVENTS := {
 	"grow": ["growth", -12.0, 1.3, Rank.MINOR], "seed": ["growth", -11.0, 1.2, Rank.MINOR], "regrow": ["growth", -6.0, 1.0, Rank.SKILL],
 	"ripen": ["growth", -5.0, 0.85, Rank.SKILL], "fruit": ["hit_wood", -10.0, 1.2, Rank.MINOR], "spores": ["poison", -8.0, 1.1, Rank.MINOR],
 	"split": ["hit_venom", -7.0, 0.8, Rank.MINOR], "charm": ["charm", -4.0, 1.0, Rank.SKILL], "bubble": ["hit_water", -8.0, 0.8, Rank.MINOR],
+	"merge": ["die_water", -5.0, 1.2, Rank.SKILL], "shell": ["shatter", 0.0, 0.8, Rank.BOSS], "pounce": ["roar_beast", 1.0, 1.0, Rank.BOSS],
+	"pant": ["wind", -8.0, 1.4, Rank.MINOR], "kneel": ["hit_blunt", 0.0, 0.7, Rank.SKILL], "stand": ["rebirth", 0.0, 0.8, Rank.BOSS],
+	"ward": ["shatter", -7.0, 1.4, Rank.SKILL], "mark": ["wail", -7.0, 1.3, Rank.MINOR], "curse": ["dark", -4.0, 1.1, Rank.SKILL],
+	"venomburst": ["blast", -8.0, 1.3, Rank.SKILL], "shards": ["blast", 0.0, 0.9, Rank.BOSS], "petal": ["hit_wood", -8.0, 1.3, Rank.MINOR],
+	"soar": ["wind", -2.0, 1.2, Rank.SKILL], "drop": ["quake", -4.0, 1.2, Rank.SKILL], "swoop": ["quake", -1.0, 1.05, Rank.BOSS],
+	"swallow": ["hit_bite", 2.0, 0.6, Rank.BOSS], "spit": ["hit_venom", -2.0, 0.7, Rank.SKILL], "crumble": ["die_stone", 0.0, 0.8, Rank.BOSS],
+	"unclamp": ["snap", -3.0, 1.4, Rank.SKILL], "discharge": ["thunder", 1.0, 0.85, Rank.BOSS], "coil": ["hit_water", 0.0, 0.7, Rank.SKILL],
+	"uncoil": ["die_water", -7.0, 1.2, Rank.MINOR], "surface": ["wave_crash", -3.0, 1.1, Rank.SKILL], "lamp": ["shatter", 0.0, 1.1, Rank.BOSS],
+	"chomp": ["hit_bite", 2.0, 0.7, Rank.BOSS], "part": ["hit_venom", 0.0, 0.7, Rank.SKILL], "root": ["hit_wood", 0.0, 0.6, Rank.SKILL],
+	"uproot": ["quake", -3.0, 1.2, Rank.BOSS], "season": ["charm", -5.0, 0.9, Rank.SKILL], "hunt": ["pierce", -1.0, 0.9, Rank.SKILL],
+	"whip": ["flurry", 0.0, 0.7, Rank.BOSS],
+	"tails": ["fire", -2.0, 1.2, Rank.SKILL], "heat": ["hit_stone", 0.0, 1.3, Rank.SKILL], "quench": ["hit_water", 0.0, 0.7, Rank.SKILL],
+	"omen": ["blast", 1.0, 0.7, Rank.BOSS], "calm": ["wind", -8.0, 1.2, Rank.MINOR], "fly": ["wind", 0.0, 0.8, Rank.SKILL],
+	"pass": ["fire", 0.0, 0.9, Rank.BOSS], "choke": ["hit_fire", 0.0, 0.7, Rank.SKILL], "soulfire": ["fire", 0.0, 1.25, Rank.BOSS],
+	"souldive": ["roar_dragon", -2.0, 1.35, Rank.BOSS], "soulhit": ["hit_fire", -3.0, 1.3, Rank.SKILL],
+	"ascend": ["rebirth", 2.0, 0.6, Rank.BOSS],
 	"deflate": ["die_water", -4.0, 0.8, Rank.SKILL], "frenzy": ["roar_bird", -13.0, 1.4, Rank.MINOR],
 	# Our team.
 	"wipe": ["wipe", -2.0, 1.0, Rank.BOSS], "breakthrough": ["realm_up", -2.0, 1.0, Rank.BOSS],
 	"learned": ["realm_up", -2.0, 1.0, Rank.BOSS], "inherit": ["rebirth", -1.0, 0.85, Rank.BOSS],
 }
 ## Events whose attached info must be checked to choose a sound; see _on_event.
-const CHOSEN: Array[String] = ["hit", "shoot", "skill", "death", "boss_intro", "taunt", "smash", "impact", "blast", "level", "mate"]
+const CHOSEN: Array[String] = ["hit", "shoot", "skill", "death", "boss_intro", "taunt", "smash", "impact", "blast", "level", "mate", "turn"]
 ## Deliberately silent: another sound already plays at the same time, or it is not about fighting.
 const SILENT: Array[String] = ["stage_start", "clear", "coin", "box_open", "stele", "choice", "chosen", "charge", "ashes", "bite", "fury"]
 
@@ -277,6 +307,9 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			var launch: String = STYLES[info.style][1] if STYLES.has(info.style) else ""
 			if launch != "":
 				play(launch, SHOOT_DB, _depth(unit), Rank.HIT)
+		"turn":
+			var line: Array = BOSS_ACTS[info.id]
+			play(line[0], line[1], line[2], Rank.BOSS)
 		"skill":
 			var line := skill_of(info.id, unit.kind, unit.is_hero())
 			if line.is_empty():

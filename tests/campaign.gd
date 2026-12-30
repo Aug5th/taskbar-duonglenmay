@@ -90,7 +90,7 @@ func _initialize() -> void:
 		var worn := _worn()
 		print("%s | %5s | cày %3d hộp, %d lần thử | %5.1fh tổng %6.1fh | qua cảnh %4.1fp trùm %3ds | cấp %d luyện %d | đồ %s cấp %d | Thiên %d/9" % [
 			tag, Data.scene_label(night), runs, tries, (clock - start) / 60.0, clock / 60.0, minutes, _last_boss,
-			s.heroes[team[0]].level, s.heroes[team[0]].train, worn.rarity, worn.ilvl, s.heaven_gear().have])
+			s.heroes[team[0]].level, s.heroes[team[0]].train, worn.rarity, worn.ilvl, worn.top])
 		if runs >= int(opt.limit):
 			print(tag, " KẸT ở ", Data.scene_label(night))
 			break
@@ -286,4 +286,4 @@ func _worn() -> Dictionary:
 	var text := ""
 	for r in Data.RARITY_NAMES.size():
 		text += str(count.get(r, 0))
-	return {"rarity": text, "ilvl": ilvl / 9}
+	return {"rarity": text, "ilvl": ilvl / 9, "top": count.get(Data.RARITY_NAMES.size() - 1, 0)}

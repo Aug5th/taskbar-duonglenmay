@@ -487,12 +487,16 @@ func _test_language(state: RefCounted) -> void:
 		await _check_pen_words(code, state)
 		main.ui._cave = main.ui.Cave.GARDEN
 		main.ui.open_tab(3)
-		for chapter in 5:
+		var reached: int = state.best_depth
+		state.best_depth = maxi(reached, main.ui.Data.depth(main.ui.Data.LAST_NIGHT, 1))
+		for chapter in main.ui.Data.LAST_CHAPTER:
 			main.ui._view_chapter = chapter + 1
 			main.ui._dirty = true
 			await _frames(2)
 			_check_page(code, "bản đồ màn %d" % (chapter + 1))
 			_check_map(code)
+			await _check_boss_notes(code, chapter)
+		state.best_depth = reached
 		main.ui._map_secret = true
 		for secret in main.ui.Alchemy.SECRETS.size():
 			main.ui._view_secret = secret
@@ -808,11 +812,11 @@ func _test_refine(state: RefCounted) -> void:
 	check(_named("irons") != null and _has_text("Bậc 12") and _named("auto_refine").text == "Tự tôi luyện: Tắt" and _fits(), "trang Đội có số Tinh Thiết và công tắc, vẫn vừa khung")
 	check(_named("gear_0_weapon").get_node("plus").text == "+2", "ô đồ ghi mức tôi luyện")
 	await _press(_named("gear_0_weapon"))
-	check(_has_text("Tôi lên +3 ·") and _has_text("Lên +4 thì chịu được Long Uy") and _has_text("nhận +2") and _fits(), "trang đổi đồ có nút Tôi luyện, đồ Thiên nhiều dòng nhất vẫn vừa khung: %s" % main.ui._panel.get_combined_minimum_size())
+	check(_has_text("Tôi lên +3 ·") and _has_text("nhận +2") and _fits(), "trang đổi đồ có nút Tôi luyện, đồ Thiên nhiều dòng nhất vẫn vừa khung: %s" % main.ui._panel.get_combined_minimum_size())
 	await _press(_named("refine"))
 	check(Data.plus_of(worn) == 3 and state.irons[11] == 5, "bấm thì lên +3, tốn 4 viên")
 	await _press(_named("refine"))
-	check(Data.plus_of(worn) == 4 and state.irons[11] == 0 and _has_text("★ Chịu được Long Uy") and _named("refine").disabled and _has_text("Mở cảnh 6-10 để tôi lên +5"), "tới mức của cảnh thì nút nói phải mở cảnh nào")
+	check(Data.plus_of(worn) == 4 and state.irons[11] == 0 and _named("refine").disabled and _has_text("Mở cảnh 6-10 để tôi lên +5"), "tới mức của cảnh thì nút nói phải mở cảnh nào")
 	await _press(_named("refine"))
 	check(Data.plus_of(worn) == 4, "nút đã khóa thì bấm không có gì")
 	state.best_depth = Data.depth(60, 1)
@@ -1052,6 +1056,22 @@ func _test_tower(state: RefCounted) -> void:
 	state.stele_news = kept.news
 	state.changed.emit()
 	await _frames(3)
+
+
+## Pointing at a scene whose boss fights in stages explains its boss; the note stays inside the panel and off the scene itself.
+func _check_boss_notes(code: String, chapter: int) -> void:
+	var notes: Array = main.ui._hover.filter(func(spot: Dictionary) -> bool: return str(spot.node.name).begins_with("scene_"))
+	check(notes.size() == 10, "%s: màn %d có %d cảnh kể về trùm" % [code, chapter + 1, notes.size()])
+	for scene in notes.size():
+		var node_name := "scene_%d" % (chapter * 10 + scene + 1)
+		var node := _named(node_name)
+		await _point(node)
+		# The panel may have been rebuilt meanwhile.
+		node = _named(node_name)
+		check(main.ui._tip.visible and main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "%s: lời kể về trùm %d-%d nằm trong bảng: %s" % [code, chapter + 1, scene + 1, main.ui._tip.get_global_rect()])
+		check(not main.ui._tip.get_global_rect().intersects(node.get_global_rect()), "%s: lời kể về trùm %d-%d không che ô cảnh" % [code, chapter + 1, scene + 1])
+	main.ui.pointer = func() -> Vector2: return Vector2(-10, -10)
+	await _frames(2)
 
 
 ## Scene names sit right under their slot, touching no other slot, other name or the map edge.

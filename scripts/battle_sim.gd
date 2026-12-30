@@ -12,6 +12,19 @@ extends RefCounted
 ## impact (a body cultivator's heavy punch hit unit), pact (the body cultivator takes part of a hit meant for
 ## from), laststand, standup (the body cultivator has fallen but keeps fighting, then manages to stand up),
 ## relic (unit's passive treasure just took effect), invoke (the player just activated unit's treasure), lure,
+## turn (the boss's health fell to a mark: it is about to begin act id), merge (what is left of a small slime went
+## back into unit), shell (the blood cocoon: broken or not), pounce (the tiger leaps out of the mist at target),
+## pant (the boar is out of breath after its charge), kneel, stand (the general falls to his knee, gets up again),
+## ward (one of the elder's wards fell, left still hang), mark, curse (a grudge fastened on unit, then came due: it
+## landed or not), venomburst (the poison on unit exploded), shards (the armor burst), petal (a flower was knocked
+## off), soar, drop, swoop (the eagle rises, is brought down, dives at target), swallow, spit (the worm and target),
+## crumble (the dragon's bones fall apart), unclamp (the crab's claws open), discharge (the jellyfish lets its thunder
+## go), coil, uncoil (an ink arm grabs or drops target), surface (the octopus is back), lamp (the lamp broke), chomp
+## (the lured target walked into the jaws), part (the snake leaves the turtle), root, uproot, season (id), hunt (an
+## arrow is on its way to unit), whip (roots lash everyone), tails (the fox burned some, left are left), heat, quench
+## (the hammer glows brighter, goes cold), omen (fire falls from the sky), calm (the qilin lost some of its flames),
+## fly, pass (the dragon takes wing, sweeps over toward dir), choke (its breath failed), soulfire (the dragon soul
+## breathes), souldive, soulhit (it dives through the team, and through unit), ascend (the dragon soul fades into the sky),
 ## bite (the team's spirit pet bites target), mate (the spirit pet of species id casts its skill on targets)
 signal event(kind: String, info: Dictionary)
 
@@ -42,6 +55,13 @@ const LURE_GAP := 46.0
 const TIDE_TIME := 4.0
 ## The box falls, shakes, then opens at this moment.
 const BOX_OPEN_AT := 1.7
+## A boar backing off, charging, and trotting back to its place, in pixels per second. It never goes past this point.
+const RUSH_BACK := 260.0
+const RUSH_SPEED := 620.0
+const RUSH_HOME := 170.0
+const RUSH_END := 70.0
+## Effects that a snake leaves behind with its old skin.
+const STAINS: Array[String] = ["slow", "weak", "vuln", "sand"]
 ## Pause between two skills of the same hero, so the two moves do not overlap.
 const CAST_GAP := 0.7
 ## Bosses are stunned for only this fraction of the duration.
@@ -181,6 +201,52 @@ class Unit:
 	## Has already curled up once; a great boss has already used its own move.
 	var curled := false
 	var raged := false
+	## Stages of a main road boss still to come: {at (% HP left), id}. staged: it had some to begin with.
+	var acts: Array[Dictionary] = []
+	var staged := false
+	## Time left changing stage (cannot be hurt), and the act that begins after it. begun: acts so far, in order.
+	var turning := 0.0
+	var turn := ""
+	var begun: Array[String] = []
+	## What it is in the middle of: "split", "cocoon", "gone" (in the mist), "back", "paw", "rush", "pant", "home" or "".
+	var stance := ""
+	var clock := 0.0
+	var clock_full := 1.0
+	## Units already hit in this charge.
+	var swept: Array[Unit] = []
+	## Health lost since the current act began, seconds until an act that repeats comes again, and until its next tick.
+	var effort := 0.0
+	var again := 0.0
+	var pulse := 0.0
+	## Wards hanging around the elder, flowers on the cactus and hits taken since the last one fell, whole armor.
+	var wards := 0
+	var blooms := 0
+	var pecks := 0
+	var plated := false
+	## Who the boss has cursed or swallowed, and how long it still lasts.
+	var victim: Unit
+	var victim_left := 0.0
+	## Heroes in the crab's claws, and how long it still holds them.
+	var held: Array[Unit] = []
+	var held_left := 0.0
+	## Swells in a row so far, hits gathered as thunder, and the season the flower queen is in ("bloom", "wither").
+	var chain := 0
+	## Heats of the hammer, or flames on the qilin's back; time the current act has lasted; whether it was stunned a
+	## moment ago; whether the dragon's breath was choked.
+	var heat := 0
+	var lasted := 0.0
+	## How long the dragon's lair has been on fire.
+	var burning := 0.0
+	var dazed := false
+	var choked := false
+	var charge := 0
+	var season := ""
+	## % of damage stopped by something that still stands, set anew every tick.
+	var cover := 0.0
+	## What must be destroyed while the boss is down on its knee, or it comes back.
+	var pledge := ""
+	## Height it hovers at when not soaring.
+	var perch := 0.0
 	## Sand worm: lying under the sand (cannot be hit), number of bites done, time left lying still.
 	var buried := false
 	var bites := 0
@@ -194,11 +260,11 @@ class Unit:
 	## A dragon inhaling or breathing fire: time left, and number of breath ticks done.
 	var breath := 0.0
 	var puffs := 0
+	## The fire has left its mouth; the dragon soul has set off on its dive.
+	var blown := false
+	var dived := false
 	## Ash pile: the crow will revive from this {rank, max_hp, atk, size, reach, speed}.
 	var embers: Dictionary = {}
-	## Dragon's Awe: how many items the team still lacks to withstand it. Only the fire dragon of the last scene has it.
-	var awe := 0
-	var awe_time := 0.0
 	## Rewards are multiplied by this (ash piles and revived crows give nothing extra).
 	var spoils := 1.0
 	## How many % attack has gone up from the start through growth (Sproutling, Evergrowth King, World Tree).
@@ -268,6 +334,19 @@ class Unit:
 	func is_hero() -> bool:
 		return hero >= 0
 
+	## Nothing can hurt it now: changing stage, or not really there.
+	func is_untouchable() -> bool:
+		return turning > 0.0 or is_absent()
+
+	## Not a target for anyone: in the mist, on its knee behind the banner, under the sand, or a hero inside the worm.
+	func is_absent() -> bool:
+		return stance in ["gone", "kneel", "dive", "eaten", "ink", "flight"]
+
+	func set_stance(id: String, time := 0.0) -> void:
+		stance = id
+		clock = time
+		clock_full = maxf(time, 0.01)
+
 	func mod(stat: String) -> float:
 		return float(mods.get(stat, 0.0))
 
@@ -333,6 +412,14 @@ class Zone:
 	var tick := 0.0
 	var age := 0.0
 	var foe := false
+	## Laid by a great dragon: its flames stand tall.
+	var blaze := false
+	## Still being laid: which way its maker flies (0 once done), and how far it has come. Only what is behind it burns.
+	var way := 0.0
+	var edge := 0.0
+
+	func covers(at: float) -> bool:
+		return absf(at - x) <= radius and (way == 0.0 or (at - edge) * way <= 0.0)
 
 
 var state: State
@@ -455,6 +542,7 @@ func _settle(unit: Unit) -> void:
 	unit.chasing = false
 	unit.hidden = 0.0
 	unit.returning = false
+	unit.stance = ""
 	unit.lunge = 0.0
 	unit.facing = 1.0
 	unit.body = 0.0
@@ -486,18 +574,6 @@ func refresh_stats() -> void:
 	for pet in pets:
 		_refresh_pet(pet)
 	_dress_mate()
-	_feel_awe()
-
-
-## The great boss of the last chapter gets stronger for each item the team still lacks. Changing gear mid-battle
-## recalculates it at once.
-func _feel_awe() -> void:
-	if state.night != Data.LAST_NIGHT or not state.on_road():
-		return
-	var gear := state.heaven_gear()
-	for unit in enemies:
-		if unit.is_giant():
-			unit.awe = int(gear.need) - int(gear.have)
 
 
 ## Skills that stay equipped keep their cooldown; newly equipped skills must wait half a cooldown.
@@ -810,7 +886,6 @@ func _spawn_wave() -> void:
 		unit.x = WIDTH + 30.0 + offset
 		offset += state.rng.randf_range(34.0, 60.0)
 		enemies.append(unit)
-	_feel_awe()
 
 
 ## A new enemy from {kind, rank, title}, as strong as the place being fought in.
@@ -834,6 +909,11 @@ func _enemy(entry: Dictionary) -> Unit:
 	unit.atk = state.foe_atk() * float(info.atk) * (1.35 if unit.rank == 1 else 1.0)
 	unit.interval = info.interval
 	unit.reach = float(info.range) + state.rng.randf_range(0.0, 0.0 if unit.is_boss() else Data.ENEMY_REACH_SPREAD)
+	if unit.rank < 2 and state.on_road():
+		var ease := Data.ROAD_EASE[mini(Data.chapter(state.night), Data.ROAD_EASE.size()) - 1]
+		unit.max_hp *= ease
+		unit.hp = unit.max_hp
+		unit.atk *= ease
 	unit.speed = float(info.speed) * Data.ENEMY_PACE * state.rng.randf_range(0.9, 1.1)
 	unit.size = float(info.scale) * (1.35 if unit.rank == 1 else 1.0)
 	unit.fly = info.fly
@@ -848,6 +928,17 @@ func _enemy(entry: Dictionary) -> Unit:
 		else:
 			unit.skills.assign([info.skill])
 		unit.skill_left = 4.0 if unit.is_giant() else 6.0
+		if state.secret < 0 and state.trial_hero < 0 and Data.BOSS_STAGES.has(unit.kind) and unit.kind == Data.boss_kind(state.scene_night()):
+			var plan: Dictionary = Data.BOSS_STAGES[unit.kind]
+			unit.staged = true
+			unit.acts = Data.boss_acts(state.scene_night())
+			unit.max_hp *= float(plan.hp)
+			unit.hp = unit.max_hp
+			unit.atk *= float(plan.atk)
+			unit.perch = unit.info.fly
+			unit.plated = unit.acts.any(func(act: Dictionary) -> bool: return act.id == "vogiap")
+			if not unit.is_giant():
+				unit.skill_left = Data.STAGED_FIRST_CD
 	unit.age = state.rng.randf() * 5.0
 	unit.facing = -1.0
 	return unit
@@ -917,6 +1008,7 @@ func _step_blood(unit: Unit, dt: float) -> void:
 
 ## A body cultivator move that has just triggered by itself.
 func _burst_skill(unit: Unit, id: String) -> void:
+	_unseal()
 	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
 	_slake(unit)
 
@@ -1072,6 +1164,22 @@ func _wave_cleared() -> void:
 
 func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 	unit.moving = false
+	if unit.stance == "eaten":
+		return
+	if unit.stance == "lured":
+		# Walks into the light, seeing nothing else.
+		unit.facing = 1.0
+		unit.moving = true
+		unit.x += Data.LURE_PACE * dt
+		return
+	if unit.info.has("still"):
+		if unit.info.has("gate"):
+			_step_gate(unit, dt)
+		if unit.info.has("coil"):
+			_step_coil(unit, dt)
+		return
+	if unit.staged and _step_acts(unit, foes, dt):
+		return
 	var slow := minf(unit.buff("slow"), 80.0) / 100.0
 	var quick := 1.0 + (state.mate_aura("cao") if unit.is_hero() else 0.0)
 	var speed := quick * (Data.ROLL_SPEED if unit.rolling else Data.CHARGE_SPEED if unit.charging else unit.speed) * (1.0 - slow)
@@ -1085,9 +1193,6 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 	if unit.charm > 0.0:
 		_bewitched(unit, dt)
 		return
-	if unit.awe > 0:
-		unit.awe_time += dt
-		unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * Data.AWE_REGEN / 100.0 * dt)
 	if unit.info.has("ripen"):
 		_ripen(unit, dt)
 		return
@@ -1099,6 +1204,11 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 		return
 	if not shades.is_empty() and shades.source == unit:
 		# Currently split into shadows, not merged back yet.
+		return
+	if unit.stance != "" and _step_stance(unit, foes, dt):
+		return
+	if "longhon" in unit.begun:
+		_step_soul(unit, foes, dt)
 		return
 	if unit.windup > 0.0:
 		unit.windup -= dt
@@ -1136,7 +1246,8 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 		return
 	var distance := absf(target.x - unit.x)
 	var limit := _advance_limit(unit, target)
-	if unit.info.has("hook"):
+	# The lamp does the pulling while someone is walking toward it.
+	if unit.info.has("hook") and unit.victim == null:
 		_hook(unit, foes, distance, dt)
 	if unit.info.has("taunt"):
 		_provoke(unit, foes, distance, dt)
@@ -1179,7 +1290,7 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 		return
 	if unit.is_boss() and visible_target:
 		_tend_brood(unit, dt)
-		if unit.info.has("rage") and not unit.raged and unit.hp <= unit.max_hp * 0.5:
+		if unit.info.has("rage") and not unit.raged and not unit.staged and unit.hp <= unit.max_hp * 0.5:
 			unit.raged = true
 			_rage(unit)
 			return
@@ -1382,9 +1493,9 @@ func _can_cast(unit: Unit, id: String, foes: Array[Unit]) -> bool:
 func _pick_target(unit: Unit, foes: Array[Unit]) -> Unit:
 	if unit.taunted > 0.0 and not unit.taunter.dead and unit.taunter in foes:
 		return unit.taunter
-	var seen := foes.filter(func(foe: Unit) -> bool: return not foe.dead and not foe.buried and foe.hidden <= 0.0)
+	var seen := foes.filter(func(foe: Unit) -> bool: return not foe.dead and not foe.buried and foe.hidden <= 0.0 and not foe.is_absent() and _can_reach(unit, foe))
 	if seen.is_empty():
-		seen = foes.filter(func(foe: Unit) -> bool: return not foe.dead and not foe.buried)
+		seen = foes.filter(func(foe: Unit) -> bool: return not foe.dead and not foe.buried and not foe.is_absent() and _can_reach(unit, foe))
 	if unit.info.has("mirror"):
 		# The founding master only wants to test the disciple, and does not hit spirit pets standing in front.
 		seen = seen.filter(func(foe: Unit) -> bool: return foe.is_hero())
@@ -1398,6 +1509,11 @@ func _pick_target(unit: Unit, foes: Array[Unit]) -> Unit:
 			best_score = score
 			best = foe
 	return best
+
+
+## Melee fighters cannot touch an eagle high in the air.
+func _can_reach(unit: Unit, foe: Unit) -> bool:
+	return foe.stance != "soar" or not unit.melee
 
 
 func _attack(unit: Unit, target: Unit) -> void:
@@ -1419,6 +1535,11 @@ func _attack(unit: Unit, target: Unit) -> void:
 			var shot := _shoot(unit, target, 1.0, style, 0.18 if style == "claw" else 0.4, 0.0)
 			shot.venom = float(unit.info.get("venom", 0.0))
 			_arm(shot, unit)
+			if "quyanh" in unit.begun:
+				# The shade's claws are wide enough for two.
+				var beside := _nearest(target, _alive(friends()).filter(func(ally: Unit) -> bool: return ally != target and not ally.is_absent()))
+				if beside != null:
+					_shoot(unit, beside, Data.SHADE_SECOND / 100.0, style, 0.18, 0.0)
 		_ when unit.info.has("bolt"):
 			_arm(_shoot(unit, target, 1.0, str(unit.info.bolt), 0.6, 0.0), unit)
 			if unit.info.has("camo"):
@@ -1581,6 +1702,7 @@ func _cast(unit: Unit, foes: Array[Unit], slot := 0) -> void:
 	unit.waits[slot] = skill_cd(unit, slot)
 	unit.cast_gap = CAST_GAP
 	_pass_leaf(unit)
+	_unseal()
 	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
 	_cast_hero(unit, id, _within(unit, foes, Skills.node(id).range))
 	_slake(unit)
@@ -1709,6 +1831,8 @@ func _cast_hero(unit: Unit, id: String, near: Array[Unit]) -> void:
 
 
 func _stun(foe: Unit, time: float) -> void:
+	if foe.is_untouchable():
+		return
 	foe.stun = maxf(foe.stun, time * (BOSS_STUN if foe.is_boss() else 1.0))
 
 
@@ -1760,21 +1884,22 @@ func _add_zone(unit: Unit, style: String, x: float, radius: float, time: float, 
 
 
 ## An enemy's pool of fire. It does not burn right as it lands, so there is time to see it.
-func _scald(unit: Unit, x: float, radius: float, time: float, percent: float) -> void:
+func _scald(unit: Unit, x: float, radius: float, time: float, percent: float) -> Zone:
 	for zone in zones:
 		if zone.foe and zone.source == unit and absf(zone.x - x) < radius * 0.5:
 			zone.left = maxf(zone.left, time)
-			return
+			return zone
 	var zone := _add_zone(unit, "lava", x, radius, time, percent / 100.0, 0.0)
 	zone.foe = true
 	zone.tick = 0.6
+	return zone
 
 
 ## When fire pools overlap, each hero is burned only by the hottest one.
 func _hottest(ally: Unit) -> Zone:
 	var best: Zone = null
 	for zone in zones:
-		if zone.foe and absf(ally.x - zone.x) <= zone.radius and (best == null or zone.source.atk * zone.power > best.source.atk * best.power):
+		if zone.foe and zone.covers(ally.x) and (best == null or zone.source.atk * zone.power > best.source.atk * best.power):
 			best = zone
 	return best
 
@@ -1845,7 +1970,8 @@ func _ult_wanted(unit: Unit, foes: Array[Unit]) -> bool:
 		# The lower the health the harder the punch, so no hurry while still healthy.
 		return false
 	if boss() != null:
-		return true
+		# Not wasted on a boss that nothing can hurt right now.
+		return not boss().is_untouchable()
 	if state.is_boss_stage() or state.is_boss_next():
 		return false
 	return wave >= Data.WAVES_PER_STAGE or (Legacy.info(unit.ult).has("wide") and near.size() >= 3)
@@ -1856,6 +1982,7 @@ func _unleash(unit: Unit) -> void:
 	unit.lunge = 1.0
 	unit.cast_gap = CAST_GAP
 	_ult_wait = ULT_GAP
+	_unseal()
 	event.emit("skill", {"unit": unit, "name": Legacy.info(unit.ult).name, "id": unit.ult})
 	var v := {}
 	for key: String in Legacy.info(unit.ult).v:
@@ -2412,7 +2539,9 @@ func _trial_cleared() -> void:
 
 ## The boss uses the next skill in its list; with enough enemies already, it skips the summoning move.
 func _cast_boss(unit: Unit, foes: Array[Unit]) -> void:
-	unit.skill_left = Data.GIANT_SKILL_CD if unit.is_giant() else Data.BOSS_SKILL_CD
+	unit.skill_left = Data.GIANT_SKILL_CD if unit.is_giant() else Data.STAGED_SKILL_CD if unit.staged else Data.BOSS_SKILL_CD
+	if "vogiap" in unit.begun:
+		unit.skill_left = Data.PLATE_SKILL_CD
 	var id := ""
 	for i in unit.skills.size():
 		var pick := unit.skills[unit.next_skill % unit.skills.size()]
@@ -2522,9 +2651,10 @@ func _cast_boss(unit: Unit, foes: Array[Unit]) -> void:
 				_hit(unit, foe, unit.atk * 0.4 * _spread(), false)
 		"khihai":
 			# Swells behind a layer of shield; the rest is in _swell.
-			unit.shield = unit.max_hp * Data.SWELL_SHIELD / 100.0
-			unit.shield_left = Data.SWELL_TIME * 4.0
-			unit.fuse = Data.SWELL_TIME
+			unit.chain = 0
+			_swell_up(unit)
+		"kiemtoa" when "songkiem" in unit.begun:
+			_clamp_two(unit, prey)
 		"kiemtoa":
 			# Clamps the nearest hero and grinds down.
 			var front := _nearest(unit, prey)
@@ -2592,8 +2722,11 @@ func _cast_boss(unit: Unit, foes: Array[Unit]) -> void:
 				enemies[i].seed = Data.SEED_MINION
 		"cuuvi":
 			# Nine fireballs from nine tail tips, each flying at a random hero.
-			for i in Data.FOXFIRE_COUNT:
-				var ball := _shoot(unit, prey[state.rng.randi() % prey.size()], Data.FOXFIRE_HIT / 100.0, "flame", 0.45, 0.0)
+			# Fewer tails, fewer but heavier balls.
+			var tails := _tails(unit)
+			var force := Data.FOXFIRE_HIT / 100.0 * Data.FOXFIRE_COUNT / tails * (1.0 + Data.TAILS_FORCE / 100.0 * unit.begun.count("doanvi"))
+			for i in tails:
+				var ball := _shoot(unit, prey[state.rng.randi() % prey.size()], force, "flame", 0.45, 0.0)
 				ball.from_x = unit.x + 14.0 + sin((i - 4) * 0.34) * 44.0
 				ball.from_y = 30.0 + cos((i - 4) * 0.34) * 44.0
 				ball.t = -i * 0.36
@@ -2772,6 +2905,897 @@ func _tend_brood(unit: Unit, dt: float) -> void:
 		_heal(unit, unit.max_hp * Data.BROOD_REGEN / 100.0 * mini(brood, 3))
 
 
+## The boss's health fell to a mark: it stops to change, and nothing can hurt it meanwhile.
+func _turn(unit: Unit) -> void:
+	var act: Dictionary = unit.acts.pop_front()
+	unit.turn = act.id
+	unit.turning = Data.TURN_TIME
+	unit.stun = 0.0
+	unit.asleep = false
+	unit.lunge = 0.0
+	if not unit.stance in ["", "split"]:
+		unit.stance = ""
+	_spit(unit)
+	_unclamp(unit)
+	unit.breath = 0.0
+	if unit.fuse > 0.0:
+		unit.fuse = 0.0
+		unit.shield = 0.0
+	event.emit("turn", {"unit": unit, "id": act.id, "name": Data.BOSS_ACTS[act.id].name})
+
+
+## Keeps the stages of a boss going. True while it is changing and can do nothing else.
+func _step_acts(unit: Unit, foes: Array[Unit], dt: float) -> bool:
+	if "huyetnguyet" in unit.begun:
+		var wolves := enemies.filter(func(foe: Unit) -> bool: return foe.master == unit and foe.kind == "soi" and not foe.dead).size()
+		var fury := Data.FURY_POWER if "cuongno" in unit.begun else 0.0
+		unit.buffs.power = [fury + Data.MOON_POWER * mini(wolves, Data.MOON_WOLVES), INF]
+	if unit.stance == "split":
+		_step_split(unit, dt)
+	if not unit.stance in ["soar", "flight"]:
+		unit.fly = move_toward(unit.fly, unit.perch, 200.0 * dt)
+	if unit.turning <= 0.0:
+		_step_habits(unit, _alive(foes), dt)
+		if unit.dead:
+			return true
+	if unit.turning <= 0.0 and not unit.acts.is_empty() and unit.hp <= unit.max_hp * float(unit.acts[0].at) / 100.0:
+		_turn(unit)
+	if unit.turning <= 0.0:
+		return false
+	unit.turning -= dt
+	if unit.turning <= 0.0:
+		unit.turning = 0.0
+		_begin_act(unit, unit.turn, _alive(foes))
+	return true
+
+
+func _begin_act(unit: Unit, id: String, prey: Array[Unit]) -> void:
+	unit.begun.append(id)
+	unit.effort = 0.0
+	_poise(unit)
+	match id:
+		"chienky":
+			_spawn(unit, "chienky", unit.x - 34.0, unit.max_hp * Data.BANNER_HP / 100.0, 0.0)
+			_go_down(unit, "chienky", Data.KNEEL_TIME)
+		"nammoc":
+			for i in Data.SPORE_COUNT:
+				event.emit("split", {"unit": _spawn(unit, "namcon", unit.x - 40.0 + 30.0 * i, unit.max_hp * Data.SPORE_HP / 100.0, unit.atk * Data.SPORE_ATK)})
+			_go_down(unit, "namcon", Data.SPORE_TIME)
+		"khomoc":
+			_spawn(unit, "moctam", unit.x - 36.0, unit.max_hp * Data.HEART_HP / 100.0, 0.0)
+			_go_down(unit, "moctam", Data.HEART_TIME)
+		"lienhoan":
+			unit.chain = 0
+			_swell_up(unit)
+			event.emit("skill", {"unit": unit, "name": Data.BOSS_SKILLS.khihai.name, "id": "khihai"})
+		"songkiem":
+			_clamp_two(unit, prey)
+		"tichloi":
+			unit.charge = 0
+		"battrao":
+			# Whoever stands in front stays free, or nobody could cut the arms.
+			var grabbed := prey.filter(func(foe: Unit) -> bool: return foe.is_hero())
+			grabbed.sort_custom(func(a: Unit, b: Unit) -> bool: return a.x < b.x)
+			for foe: Unit in grabbed.slice(0, -1):
+				var arm := _spawn(unit, "xuctu", foe.x + 16.0, unit.max_hp * Data.ARM_HP / 100.0, unit.atk)
+				arm.victim = foe
+				arm.aid = Data.ARM_TIME
+				event.emit("coil", {"unit": arm, "target": foe})
+			unit.set_stance("ink", Data.ARM_TIME + 0.5)
+		"tatden", "liepan":
+			unit.again = 0.0
+		"songthan", "ketqua", "nghichlan":
+			unit.raged = true
+			unit.choked = false
+			_rage(unit)
+		"doanvi":
+			_rise_again(unit, Data.TAILS_HP)
+			unit.skill_left = minf(unit.skill_left, 1.5)
+			event.emit("tails", {"unit": unit, "left": _tails(unit)})
+		"toibinh":
+			unit.lasted = 0.0
+			unit.set_stance("forge", Data.FORGE_TIME)
+		"hoadiem":
+			unit.again = Data.OMEN_TIME
+		"phanno":
+			unit.again = Data.WRATH_EVERY
+		"lolo":
+			unit.lasted = 0.0
+			unit.add_buff("vuln", Data.CORE_WEAK, INF)
+		"longphi":
+			unit.lasted = 0.0
+			unit.swept.clear()
+			unit.set_stance("flight", Data.FLIGHT_TIME * Data.FLIGHT_PASSES)
+			event.emit("fly", {"unit": unit})
+		"longhon":
+			_rise_again(unit, Data.SOUL_HP)
+			unit.lasted = 0.0
+			_soul_again(unit, 0.0)
+			# Coiled in the air it is far taller than it was on the ground.
+			unit.size *= 0.86
+		"phanthe":
+			var snake := _spawn(unit, "huyenxa", unit.x - 40.0, unit.max_hp * Data.SNAKE_HP / 100.0, unit.atk * Data.SNAKE_ATK)
+			event.emit("part", {"unit": snake})
+		"camre":
+			unit.pulse = 1.0
+			unit.set_stance("root", Data.ROOT_TIME)
+			event.emit("root", {"unit": unit})
+		"khovinh":
+			unit.season = ""
+			unit.again = 0.0
+			unit.pulse = 1.0
+		"songtru":
+			unit.pulse = 1.0
+			for i in 2:
+				var kind: String = ["truchien", "trusinh"][i]
+				for old in enemies:
+					if old.master == unit and old.kind == kind:
+						old.dead = true
+				_spawn(unit, kind, unit.x - 26.0 - 32.0 * i, unit.max_hp * Data.TOTEM_HP / 100.0, 0.0)
+		"tamphu":
+			unit.wards = Data.WARD_COUNT
+		"oanniem", "docbao", "nuot":
+			# These come again and again; the first time right away.
+			unit.again = 0.0
+		"quymon":
+			_spawn(unit, "quymon", unit.x - 44.0, unit.max_hp * Data.GATE_HP / 100.0, 0.0).aid = 1.0
+		"quyanh":
+			_rise_again(unit, Data.SHADE_HP)
+			unit.perch = 10.0
+			unit.add_buff("haste", Data.SHADE_HASTE, INF)
+		"vogiap":
+			unit.plated = false
+			unit.add_buff("vuln", Data.PLATE_WEAK, INF)
+			unit.add_buff("haste", Data.PLATE_HASTE, INF)
+			event.emit("shards", {"unit": unit})
+			for foe in prey:
+				_hit(unit, foe, unit.atk * Data.PLATE_SHARDS / 100.0 * _spread(), false)
+		"khaihoa":
+			unit.blooms = Data.BLOOM_COUNT
+			unit.pecks = 0
+			unit.pulse = 1.0
+		"bonhao":
+			unit.set_stance("soar", Data.SOAR_TIME)
+			event.emit("soar", {"unit": unit})
+		"satlong":
+			unit.raged = true
+			_rage(unit)
+			event.emit("burrow", {"unit": unit})
+			unit.set_stance("dive", Data.DIVE_TIME)
+		"longcot":
+			_rise_again(unit, Data.BONES_HP)
+			unit.add_buff("power", Data.BONES_POWER, INF)
+		"phanthan":
+			# The small slimes carry part of its health away.
+			var part := unit.max_hp * Data.SPLIT_SHARE / 100.0
+			for i in Data.SPLIT_COUNT:
+				var child := _spawn(unit, "nhaycon", unit.x - 34.0 - 30.0 * i, part, unit.atk * Data.SPLIT_ATK)
+				event.emit("split", {"unit": child})
+			unit.hp = maxf(1.0, unit.hp - part * Data.SPLIT_COUNT)
+			unit.size *= 0.8
+			unit.set_stance("split", Data.SPLIT_TIME)
+		"huyetnguyet":
+			unit.add_buff("haste", Data.MOON_HASTE, INF)
+			if enemies.size() < 5:
+				_summon(unit, "soi", Data.BOSS_SKILLS.goibay.count)
+		"huyetken":
+			unit.shield = unit.max_hp * Data.COCOON_SHELL / 100.0
+			unit.shield_left = INF
+			unit.set_stance("cocoon", Data.COCOON_TIME)
+		"lotxac":
+			_rise_again(unit, Data.SHED_HP)
+			unit.add_buff("haste", Data.SHED_HASTE, INF)
+		"xungtran":
+			unit.swept.clear()
+			unit.set_stance("back")
+		"matranh":
+			for i in Data.THRALL_COUNT:
+				_spawn(unit, "matranh", unit.x - 50.0 + 34.0 * i, unit.max_hp * Data.THRALL_HP / 100.0, unit.atk * Data.THRALL_ATK)
+			unit.set_stance("gone", Data.MIST_TIME)
+		"hienhinh":
+			unit.skills = unit.skills.filter(func(skill: String) -> bool: return not Data.BOSS_SKILLS[skill].has("minion"))
+			unit.add_buff("haste", Data.RISE_HASTE, INF)
+			unit.add_buff("power", Data.RISE_POWER, INF)
+			unit.skill_left = minf(unit.skill_left, 1.5)
+		"cuongno":
+			unit.add_buff("haste", Data.FURY_HASTE, INF)
+			unit.add_buff("power", Data.FURY_POWER, INF)
+	_find_place(unit, prey)
+
+
+## A boss that changed while in the middle of the team walks back out in front of it first.
+func _find_place(unit: Unit, prey: Array[Unit]) -> void:
+	if prey.is_empty():
+		return
+	unit.facing = -1.0
+	if unit.stance == "" and prey.any(func(foe: Unit) -> bool: return foe.is_hero() and foe.x > unit.x):
+		unit.set_stance("home")
+
+
+## Down, and not a target, until its pledge is destroyed or time is up.
+func _go_down(unit: Unit, pledge: String, time: float) -> void:
+	unit.pledge = pledge
+	unit.dots.clear()
+	unit.set_stance("kneel", time)
+	event.emit("kneel", {"unit": unit})
+
+
+## Time is up and something of its pledge is left: the boss comes back.
+func _get_up(unit: Unit, left: Array[Unit], prey: Array[Unit]) -> void:
+	for thing in left:
+		thing.dead = true
+	unit.stance = ""
+	match unit.pledge:
+		"chienky":
+			_rise_again(unit, Data.KNEEL_HP)
+		"namcon":
+			_rise_again(unit, Data.SPORE_BACK * left.size())
+		"moctam":
+			_rise_again(unit, Data.HEART_BACK)
+			event.emit("whip", {"unit": unit})
+			for foe in prey:
+				_hit(unit, foe, unit.atk * Data.HEART_LASH / 100.0 * _spread(), false)
+	event.emit("stand", {"unit": unit})
+	_find_place(unit, prey)
+
+
+## A swell behind a shield; in a chain each one is thicker with rage than the last.
+func _swell_up(unit: Unit) -> void:
+	unit.shield = unit.max_hp * Data.SWELL_SHIELD / 100.0
+	unit.shield_left = Data.SWELL_TIME * 4.0
+	unit.fuse = Data.SWELL_TIME
+
+
+## Twin Claws: the two nearest heroes, until the crab is hurt enough.
+func _clamp_two(unit: Unit, foes: Array[Unit]) -> void:
+	_unclamp(unit)
+	var prey := foes.filter(func(foe: Unit) -> bool: return foe.is_hero() and not foe.is_absent())
+	prey.sort_custom(func(a: Unit, b: Unit) -> bool: return absf(a.x - unit.x) < absf(b.x - unit.x))
+	unit.held.assign(prey.slice(0, Data.CLAMP_COUNT))
+	unit.held_left = Data.CLAMP_TIME
+	unit.effort = 0.0
+	for foe in unit.held:
+		foe.stun = maxf(foe.stun, 0.3)
+		_hit(unit, foe, unit.atk * 0.6 * _spread(), false)
+		if not foe.dead:
+			_add_dot(unit, foe, "crush", Data.GRIP_CRUSH, Data.CLAMP_TIME, 1)
+		event.emit("grip", {"unit": foe})
+
+
+func _unclamp(unit: Unit) -> void:
+	if unit.held.is_empty():
+		return
+	for foe in unit.held:
+		foe.stun = 0.0
+		foe.dots = foe.dots.filter(func(dot: Dictionary) -> bool: return dot.id != "crush")
+	unit.held.clear()
+	event.emit("unclamp", {"unit": unit})
+
+
+## Gathering Thunder: leaps from the hero in front to the back, weaker each time, and leaves the queen drained.
+func _discharge(unit: Unit, foes: Array[Unit]) -> void:
+	unit.charge = 0
+	unit.lunge = 1.0
+	unit.add_buff("drained", 1.0, Data.THUNDER_REST)
+	unit.add_buff("vuln", Data.THUNDER_WEAK, Data.THUNDER_REST)
+	event.emit("discharge", {"unit": unit})
+	var line := foes.duplicate()
+	line.sort_custom(func(a: Unit, b: Unit) -> bool: return a.x > b.x)
+	var power := unit.atk * Data.THUNDER_HIT / 100.0
+	for foe: Unit in line:
+		event.emit("bolt", {"unit": foe})
+		_hit(unit, foe, power * _spread(), false)
+		power *= Data.THUNDER_KEEP / 100.0
+
+
+## An ink arm squeezes the hero it holds, until it is cut or tires.
+func _step_coil(arm: Unit, dt: float) -> void:
+	var prey := arm.victim
+	arm.aid -= dt
+	if arm.aid <= 0.0 or arm.master.dead or prey == null or prey.dead or not prey in heroes:
+		arm.dead = true
+		event.emit("uncoil", {"unit": arm, "target": prey})
+		return
+	prey.stun = maxf(prey.stun, 0.12)
+	arm.pulse -= dt
+	if arm.pulse <= 0.0:
+		arm.pulse += 1.0
+		_hit(arm, prey, arm.atk * Data.ARM_CRUSH / 100.0, false, "crush")
+
+
+## What the boss planted or sent out that still stands.
+func _helpers(unit: Unit, kind: String) -> bool:
+	return enemies.any(func(foe: Unit) -> bool: return foe.master == unit and foe.kind == kind and not foe.dead)
+
+
+## Bloom and Wither: one season after the other.
+func _step_season(unit: Unit, dt: float) -> void:
+	unit.again -= dt
+	if unit.again <= 0.0:
+		unit.again = Data.SEASON_TIME
+		unit.season = "wither" if unit.season != "wither" else "bloom"
+		unit.pulse = 1.0
+		event.emit("season", {"unit": unit, "id": unit.season})
+	if unit.season == "wither":
+		unit.buffs.war = [Data.SEASON_POWER, 0.2]
+		return
+	unit.pulse -= dt
+	if unit.pulse <= 0.0:
+		unit.pulse += 1.0
+		_heal(unit, unit.max_hp * Data.SEASON_HEAL / 100.0)
+
+
+## Back on its feet with this % HP, clean of everything bad.
+func _rise_again(unit: Unit, percent: float) -> void:
+	unit.hp = unit.max_hp * percent / 100.0
+	unit.dots.clear()
+	for stain in STAINS:
+		unit.buffs.erase(stain)
+
+
+## A freshly changed boss waits a beat before its next attack.
+func _poise(unit: Unit) -> void:
+	unit.cooldown = maxf(unit.cooldown, 0.3)
+	unit.skill_left = maxf(unit.skill_left, 1.0)
+
+
+## An enemy that comes out of a boss, with the health and attack given to it. It is worth nothing on its own.
+func _spawn(from: Unit, kind: String, x: float, health: float, attack: float) -> Unit:
+	var info: Dictionary = Data.ENEMIES[kind]
+	var unit := Unit.new()
+	unit.kind = kind
+	unit.info = info
+	unit.master = from
+	unit.tint = from.tint
+	unit.size = info.scale
+	unit.max_hp = health
+	unit.hp = health
+	unit.atk = attack
+	unit.interval = info.interval
+	unit.reach = info.range
+	unit.speed = info.speed
+	unit.fly = info.fly
+	unit.facing = -1.0
+	unit.cooldown = 0.6
+	unit.spoils = 0.0
+	unit.age = state.rng.randf() * 5.0
+	unit.x = clampf(x, 30.0, WIDTH - 24.0)
+	enemies.append(unit)
+	return unit
+
+
+## Ghosts keep coming out of the gate as long as it stands and the field is not too crowded.
+func _step_gate(gate: Unit, dt: float) -> void:
+	gate.aid -= dt
+	if gate.aid > 0.0 or gate.master.dead:
+		return
+	gate.aid = Data.GATE_EVERY
+	if _alive(enemies).size() >= Data.GATE_CROWD:
+		return
+	_summon(gate, "oan", 1)
+	# The gate never closes by itself, so its ghosts are worth nothing.
+	enemies[-1].spoils = 0.0
+	event.emit("summon", {"unit": enemies[-1]})
+
+
+## Three Wards: each skill the team uses tears one down; without any left the elder is dazed.
+func _unseal() -> void:
+	for foe in enemies:
+		if foe.wards <= 0 or foe.dead or foe.turning > 0.0:
+			continue
+		foe.wards -= 1
+		event.emit("ward", {"unit": foe, "left": foe.wards})
+		if foe.wards == 0:
+			foe.stun = maxf(foe.stun, Data.WARD_DAZE)
+
+
+## Desert Bloom: enough direct hits knock a flower off.
+func _peck(unit: Unit) -> void:
+	unit.pecks += 1
+	if unit.pecks < Data.BLOOM_HITS:
+		return
+	unit.pecks = 0
+	unit.blooms -= 1
+	event.emit("petal", {"unit": unit, "left": unit.blooms})
+
+
+## Tails the fox still has.
+func _tails(unit: Unit) -> int:
+	return Data.FOXFIRE_COUNT - Data.TAILS_LOST * unit.begun.count("doanvi")
+
+
+## Wrath of the Qilin: flames pile up on their own, and a stun knocks some off.
+func _step_wrath(unit: Unit, dt: float) -> void:
+	if unit.stun > 0.0 and not unit.dazed and unit.heat > 0:
+		unit.heat = maxi(0, unit.heat - Data.WRATH_LOST)
+		event.emit("calm", {"unit": unit})
+	unit.dazed = unit.stun > 0.0
+	unit.again -= dt
+	if unit.again <= 0.0:
+		unit.again = Data.WRATH_EVERY
+		if unit.heat < Data.WRATH_MAX:
+			unit.heat += 1
+			event.emit("heat", {"unit": unit, "count": unit.heat})
+	var fury := Data.FURY_HASTE if "cuongno" in unit.begun else 0.0
+	unit.buffs.haste = [fury + Data.WRATH_HASTE * unit.heat, INF]
+
+
+## Fire Omen: losing health puts it off; when time is up, the sky falls and it starts over.
+func _step_omen(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	unit.again -= dt
+	var step := unit.max_hp * Data.OMEN_STEP / 100.0
+	while unit.effort >= step:
+		unit.effort -= step
+		unit.again = minf(Data.OMEN_TIME, unit.again + Data.OMEN_DELAY)
+	if unit.again > 0.0:
+		return
+	unit.again = Data.OMEN_TIME
+	unit.lunge = 1.0
+	event.emit("omen", {"unit": unit})
+	for foe in foes:
+		_hit(unit, foe, unit.atk * Data.OMEN_HIT / 100.0 * _spread(), false)
+		_ignite(unit, foe, float(unit.info.get("scorch", 0.0)), Data.SCORCH_TIME)
+
+
+## Bare Core: the longer it lies open, the hotter the air.
+func _step_core(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	unit.lasted += dt
+	_scorch_air(foes, Data.CORE_DRAIN + Data.CORE_RISE * floorf(unit.lasted / Data.CORE_EVERY), dt)
+
+
+## Air too hot to bear: % of max HP every second. It never kills by itself.
+func _scorch_air(foes: Array[Unit], percent: float, dt: float) -> void:
+	var drain := percent / 100.0
+	for foe in foes:
+		if not foe.is_absent() and foe.buff("immortal") <= 0.0:
+			foe.hp = maxf(minf(foe.hp, 1.0), foe.hp - foe.max_hp * drain * dt)
+
+
+## % of max HP the burning lair takes from everyone each second.
+static func lair_heat(unit: Unit) -> float:
+	return Data.LAIR_BURN + Data.LAIR_RISE * floorf(unit.burning / Data.LAIR_EVERY)
+
+
+## What a boss keeps doing once its act has begun, even while stunned.
+func _step_habits(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	if unit.blooms > 0:
+		unit.pulse -= dt
+		if unit.pulse <= 0.0:
+			unit.pulse += 1.0
+			_heal(unit, unit.max_hp * Data.BLOOM_HEAL * unit.blooms / 100.0)
+	if "longcot" in unit.begun:
+		unit.hp -= unit.max_hp * Data.BONES_DECAY / 100.0 * dt
+		if unit.hp <= 0.0:
+			event.emit("crumble", {"unit": unit})
+			_kill(unit)
+			return
+	if "khovinh" in unit.begun:
+		_step_season(unit, dt)
+		return
+	if "phanno" in unit.begun:
+		_step_wrath(unit, dt)
+		return
+	if "hoadiem" in unit.begun:
+		_step_omen(unit, foes, dt)
+		return
+	if "longphi" in unit.begun and state.on_road():
+		unit.burning += dt
+		_scorch_air(foes, lair_heat(unit), dt)
+	if "lolo" in unit.begun:
+		_step_core(unit, foes, dt)
+	if "toibinh" in unit.begun:
+		unit.buffs.war = [Data.FORGE_POWER * unit.heat, 0.2]
+	if "phanthe" in unit.begun:
+		var snake := _helpers(unit, "huyenxa")
+		if unit.cover > 0.0 and not snake:
+			# The snake is gone: the turtle calls the sea once more.
+			_rage(unit)
+		unit.cover = Data.SHELL_COVER if snake else 0.0
+	if "songtru" in unit.begun:
+		var healer := _helpers(unit, "trusinh")
+		var warrior := _helpers(unit, "truchien")
+		unit.cover = Data.TOTEM_COVER if healer or warrior else 0.0
+		if warrior:
+			unit.buffs.war = [Data.TOTEM_POWER, 0.2]
+		unit.pulse -= dt
+		if unit.pulse <= 0.0:
+			unit.pulse += 1.0
+			if healer:
+				_heal(unit, unit.max_hp * Data.TOTEM_HEAL / 100.0)
+	if unit.charge >= Data.THUNDER_HITS and unit.stun <= 0.0:
+		_discharge(unit, foes)
+	if not unit.held.is_empty():
+		unit.held_left -= dt
+		if unit.effort >= unit.max_hp * Data.CLAMP_FREE / 100.0:
+			_unclamp(unit)
+			unit.add_buff("bare", 1.0, Data.CLAMP_BARE)
+		elif unit.held_left <= 0.0:
+			_unclamp(unit)
+		for foe in unit.held:
+			foe.stun = maxf(foe.stun, 0.12)
+	unit.again -= dt
+	if unit.victim != null:
+		_step_victim(unit, dt)
+		return
+	var prey := foes.filter(func(foe: Unit) -> bool: return foe.is_hero())
+	if unit.again > 0.0 or unit.stun > 0.0 or prey.is_empty():
+		return
+	if "oanniem" in unit.begun:
+		unit.again = Data.GRUDGE_EVERY
+		unit.victim = _weakest(prey)
+		unit.victim_left = Data.GRUDGE_TIME
+		event.emit("mark", {"unit": unit.victim})
+	elif "liepan" in unit.begun:
+		unit.again = Data.HUNT_EVERY
+		unit.victim = _weakest(prey)
+		unit.victim_left = Data.HUNT_TIME
+		event.emit("mark", {"unit": unit.victim})
+	elif "tatden" in unit.begun:
+		unit.again = Data.LURE_EVERY
+		unit.effort = 0.0
+		# Whoever stands last has the longest way to walk.
+		unit.victim = _rearmost(prey)
+		unit.victim_left = Data.LURE_TIME
+		_settle(unit.victim)
+		unit.victim.stance = "lured"
+		event.emit("charm", {"unit": unit.victim})
+	elif "docbao" in unit.begun:
+		unit.again = Data.VENOM_BURST_EVERY
+		unit.lunge = 1.0
+		_burst_venom(unit, foes)
+	elif "nuot" in unit.begun and prey.size() > 1:
+		unit.again = Data.SWALLOW_EVERY
+		unit.lunge = 1.0
+		unit.effort = 0.0
+		unit.victim = _weakest(prey)
+		unit.victim_left = Data.SWALLOW_TIME
+		_settle(unit.victim)
+		unit.victim.stance = "eaten"
+		event.emit("swallow", {"unit": unit, "target": unit.victim})
+
+
+## Venom Burst: every layer of poison on the team explodes; those without any get one for the next time.
+func _burst_venom(unit: Unit, foes: Array[Unit]) -> void:
+	for foe in foes:
+		var layers := foe.dots.filter(func(dot: Dictionary) -> bool: return dot.id == "poison").size()
+		if layers > 0:
+			foe.dots = foe.dots.filter(func(dot: Dictionary) -> bool: return dot.id != "poison")
+			event.emit("venomburst", {"unit": foe, "layers": layers})
+			_hit(unit, foe, unit.atk * Data.VENOM_BURST_HIT * layers / 100.0 * _spread(), false, "blast")
+		elif foe.is_hero():
+			_add_dot(unit, foe, "poison", float(unit.info.get("venom", 8.0)), Data.VENOM_TIME, Data.VENOM_STACKS)
+
+
+## The hero under a grudge, or inside the worm.
+func _step_victim(unit: Unit, dt: float) -> void:
+	var prey := unit.victim
+	unit.victim_left -= dt
+	if prey.stance == "eaten":
+		prey.hp = maxf(1.0, prey.hp - prey.max_hp * Data.SWALLOW_DRAIN / 100.0 * dt)
+		if unit.victim_left <= 0.0 or unit.effort >= unit.max_hp * Data.SWALLOW_FREE / 100.0 or not prey in heroes:
+			_spit(unit)
+		return
+	if prey.dead or not prey in heroes:
+		unit.victim = null
+		return
+	if prey.stance == "lured":
+		if unit.effort >= unit.max_hp * Data.LURE_BREAK / 100.0:
+			_spit(unit)
+			unit.stun = maxf(unit.stun, Data.LURE_DAZE)
+			event.emit("lamp", {"unit": unit})
+		elif unit.x - prey.x < 40.0:
+			_spit(unit)
+			unit.lunge = 1.0
+			event.emit("chomp", {"unit": unit, "target": prey})
+			_hit(unit, prey, unit.atk * Data.LURE_BITE / 100.0 * _spread(), false)
+			prey.x = maxf(prey.x - 50.0, 16.0)
+		elif unit.victim_left <= 0.0:
+			_spit(unit)
+		return
+	if unit.victim_left > 0.0:
+		return
+	unit.victim = null
+	if "liepan" in unit.begun:
+		_loose(unit, prey)
+		return
+	var landed := prey.hp < prey.max_hp * Data.GRUDGE_BELOW / 100.0
+	event.emit("curse", {"unit": prey, "landed": landed})
+	if landed:
+		_heal(unit, unit.max_hp * Data.GRUDGE_HEAL / 100.0)
+		_hit(unit, prey, prey.max_hp * Data.GRUDGE_HIT / 100.0, false, "curse")
+
+
+## Lets go of whoever the boss was holding: out of the worm's belly, or free of the grudge.
+func _spit(unit: Unit) -> void:
+	var prey := unit.victim
+	unit.victim = null
+	if prey == null or not prey.stance in ["eaten", "lured"]:
+		return
+	var inside := prey.stance == "eaten"
+	prey.stance = ""
+	if not inside:
+		return
+	prey.x = clampf(unit.x - 46.0, 16.0, WIDTH - 24.0)
+	prey.stun = 0.4
+	event.emit("spit", {"unit": unit, "target": prey})
+
+
+## Hunter's Mark: one great arrow. Whoever stands in front steps in while healthy enough.
+func _loose(unit: Unit, prey: Unit) -> void:
+	var front: Unit = null
+	for ally in _alive(heroes):
+		if not ally.is_absent() and (front == null or ally.x > front.x):
+			front = ally
+	var blocked := front != null and front != prey and front.hp > front.max_hp * Data.HUNT_BLOCK_ABOVE / 100.0
+	var target := front if blocked else prey
+	unit.lunge = 1.0
+	event.emit("hunt", {"unit": target, "blocked": blocked})
+	_shoot(unit, target, Data.HUNT_HIT / 100.0 * (Data.HUNT_BLOCK / 100.0 if blocked else 1.0), "arrow", 0.22, 0.0).big = true
+
+
+## Dragon Flight: across the field and back, burning everyone it passes over.
+func _step_flight(unit: Unit, prey: Array[Unit], dt: float) -> void:
+	var pass_before := floori(unit.lasted / Data.FLIGHT_TIME)
+	unit.lasted += dt
+	var turn := floori(unit.lasted / Data.FLIGHT_TIME)
+	if turn != pass_before:
+		for zone in zones:
+			if zone.source == unit:
+				zone.way = 0.0
+	if turn >= Data.FLIGHT_PASSES:
+		unit.x = WIDTH - 30.0
+		unit.facing = -1.0
+		unit.fly = unit.perch
+		unit.set_stance("home")
+		return
+	var way := -1.0 if turn % 2 == 0 else 1.0
+	if turn != pass_before or unit.lasted <= dt:
+		unit.swept.clear()
+		event.emit("pass", {"unit": unit, "dir": way})
+		var strip := _scald(unit, 200.0, 170.0, Data.FLIGHT_BURN_TIME, Data.FLIGHT_BURN)
+		strip.blaze = true
+		if strip.age <= 0.0:
+			# Fresh ground catches fire only where the dragon has flown over it.
+			strip.way = way
+			strip.edge = WIDTH + 90.0 if way < 0.0 else -90.0
+	var part := unit.lasted / Data.FLIGHT_TIME - turn
+	unit.facing = way
+	unit.fly = 46.0
+	unit.x = lerpf(WIDTH + 90.0, -90.0, part) if way < 0.0 else lerpf(-90.0, WIDTH + 90.0, part)
+	for zone in zones:
+		if zone.source == unit and zone.way != 0.0:
+			zone.edge = unit.x
+	for foe in prey:
+		if foe in unit.swept or (foe.x - unit.x) * way > 0.0:
+			continue
+		unit.swept.append(foe)
+		_hit(unit, foe, unit.atk * Data.FLIGHT_HIT / 100.0 * _spread(), false, "breath")
+
+
+## Seconds into its round when the dragon soul has breathed out, when it dives, and when the round is over.
+const SOUL_BLOWN := Data.SOUL_DRAW + Data.BREATH_REACH + Data.SOUL_PUFFS * Data.SOUL_TICK
+const SOUL_DIVES := SOUL_BLOWN + Data.SOUL_REST
+const SOUL_ROUND := SOUL_DIVES + Data.SOUL_DIVE + Data.SOUL_REST
+
+
+## Dragon Soul: blue fire over the whole team, then a dive through it, hotter and hotter.
+func _step_soul(unit: Unit, foes: Array[Unit], dt: float) -> void:
+	unit.lasted += dt
+	unit.pulse += dt
+	var power := unit.atk / 100.0 * (1.0 + Data.SOUL_RISE / 100.0 * floorf(unit.lasted / Data.SOUL_EVERY))
+	var blow := unit.pulse - Data.SOUL_DRAW
+	if blow >= 0.0 and not unit.blown:
+		unit.blown = true
+		event.emit("soulfire", {"unit": unit})
+	while unit.puffs < Data.SOUL_PUFFS and blow >= Data.BREATH_REACH + (unit.puffs + 0.5) * Data.SOUL_TICK:
+		unit.puffs += 1
+		for foe in _alive(foes):
+			_hit(unit, foe, power * Data.SOUL_HIT * _spread(), false, "breath")
+			_ignite(unit, foe, float(unit.info.scorch), Data.SCORCH_TIME)
+	var dive := soul_dive(unit)
+	if dive >= 0.0:
+		if not unit.dived:
+			unit.dived = true
+			event.emit("souldive", {"unit": unit})
+		for foe in _alive(foes):
+			if foe in unit.swept or (dive < 0.5 and foe.x < soul_x(unit, dive)):
+				continue
+			unit.swept.append(foe)
+			event.emit("soulhit", {"unit": foe})
+			_hit(unit, foe, power * Data.SOUL_DIVE_HIT * _spread(), false, "breath")
+			_ignite(unit, foe, float(unit.info.scorch), Data.SCORCH_TIME)
+	if unit.pulse >= SOUL_ROUND:
+		_soul_again(unit, unit.pulse - SOUL_ROUND)
+
+
+func _soul_again(unit: Unit, late: float) -> void:
+	unit.pulse = late
+	unit.puffs = 0
+	unit.blown = false
+	unit.dived = false
+	unit.swept.clear()
+
+
+## How far (0 to 1) the dragon soul is on its dive, -1 while it is not diving.
+static func soul_dive(unit: Unit) -> float:
+	if not "longhon" in unit.begun or unit.pulse < SOUL_DIVES or unit.pulse >= SOUL_DIVES + Data.SOUL_DIVE:
+		return -1.0
+	return (unit.pulse - SOUL_DIVES) / Data.SOUL_DIVE
+
+
+## Where the diving soul is: out past the left edge in the first half, home again in the second. To everyone else it
+## still stands where it was, so nobody runs after it.
+static func soul_x(unit: Unit, dive: float) -> float:
+	return lerpf(unit.x, -150.0, smoothstep(0.0, 1.0, 1.0 - absf(dive * 2.0 - 1.0)))
+
+
+## Splitting Body: when time is up the small slimes still alive crawl back in with the health they have left.
+func _step_split(unit: Unit, dt: float) -> void:
+	var parts := enemies.filter(func(foe: Unit) -> bool: return foe.master == unit and foe.kind == "nhaycon" and not foe.dead)
+	unit.clock -= dt
+	if not parts.is_empty() and unit.clock > 0.0:
+		return
+	unit.stance = ""
+	for part: Unit in parts:
+		part.dead = true
+		unit.hp = minf(unit.max_hp, unit.hp + part.hp)
+		unit.size += float(unit.info.scale) * 0.2 / Data.SPLIT_COUNT
+		event.emit("merge", {"unit": unit, "from": part.x, "amount": part.hp})
+
+
+## A boss in the middle of one of its acts. True while it does nothing else.
+func _step_stance(unit: Unit, foes: Array[Unit], dt: float) -> bool:
+	var prey := _alive(foes)
+	if unit.stance == "split" or prey.is_empty():
+		return false
+	var before := unit.x
+	unit.clock -= dt
+	match unit.stance:
+		"cocoon":
+			var broken := unit.shield <= 0.0
+			if not broken and unit.clock > 0.0:
+				return true
+			unit.shield = 0.0
+			unit.stance = ""
+			event.emit("shell", {"unit": unit, "broken": broken})
+			if broken:
+				unit.stun = Data.COCOON_DAZE
+			else:
+				_heal(unit, unit.max_hp * Data.COCOON_HEAL / 100.0)
+		"gone":
+			var thralls := enemies.any(func(foe: Unit) -> bool: return foe.master == unit and foe.kind == "matranh" and not foe.dead)
+			if thralls and unit.clock > 0.0:
+				return true
+			var target := _weakest(prey.filter(func(foe: Unit) -> bool: return foe.is_hero()))
+			unit.set_stance("home")
+			if target != null:
+				unit.x = minf(target.x + 40.0, WIDTH - 24.0)
+				unit.facing = -1.0
+				unit.lunge = 1.0
+				event.emit("pounce", {"unit": unit, "target": target, "from": before})
+				target.stun = maxf(target.stun, Data.POUNCE_STUN)
+				_hit(unit, target, unit.atk * Data.POUNCE_HIT / 100.0 * _spread(), false)
+				unit.clock = 0.7
+		"kneel":
+			var left: Array[Unit] = enemies.filter(func(foe: Unit) -> bool: return foe.master == unit and foe.kind == unit.pledge and not foe.dead)
+			if left.is_empty():
+				unit.stance = ""
+				_kill(unit)
+			elif unit.clock <= 0.0:
+				_get_up(unit, left, prey)
+		"ink":
+			if unit.clock <= 0.0 or not _helpers(unit, "xuctu"):
+				unit.stance = ""
+				event.emit("surface", {"unit": unit})
+		"forge":
+			unit.lasted += dt
+			if unit.lasted >= Data.FORGE_EVERY:
+				unit.lasted -= Data.FORGE_EVERY
+				unit.heat += 1
+				unit.lunge = 1.0
+				event.emit("heat", {"unit": unit, "count": unit.heat})
+			if unit.effort >= unit.max_hp * Data.FORGE_STOP / 100.0:
+				unit.stance = ""
+				event.emit("quench", {"unit": unit})
+			elif unit.clock <= 0.0:
+				unit.stance = ""
+		"flight":
+			_step_flight(unit, prey, dt)
+		"root":
+			var front := _nearest(unit, prey)
+			front.stun = maxf(front.stun, 0.12)
+			unit.pulse -= dt
+			if unit.pulse <= 0.0:
+				unit.pulse += 1.0
+				_heal(unit, unit.max_hp * Data.ROOT_HEAL / 100.0)
+			if unit.effort >= unit.max_hp * Data.ROOT_BREAK / 100.0:
+				unit.stance = ""
+				unit.stun = Data.ROOT_DAZE
+				if unit.gain >= Data.GROW_KING:
+					_thrive(unit, -Data.GROW_KING)
+				event.emit("uproot", {"unit": unit})
+			elif unit.clock <= 0.0:
+				unit.stance = ""
+		"soar":
+			unit.fly = move_toward(unit.fly, unit.perch + 24.0, 90.0 * dt)
+			if unit.effort >= unit.max_hp * Data.SOAR_DROP / 100.0:
+				unit.stance = ""
+				unit.stun = Data.SOAR_DAZE
+				event.emit("drop", {"unit": unit})
+			elif unit.clock <= 0.0:
+				_plunge(unit, prey, Data.SOAR_HIT, Data.SOAR_STUN)
+		"dive":
+			var tail := _rearmost(prey)
+			unit.x = move_toward(unit.x, tail.x + 30.0, 420.0 * dt)
+			if unit.clock <= 0.0:
+				_plunge(unit, prey, Data.DIVE_HIT, Data.DIVE_STUN)
+				event.emit("emerge", {"unit": unit})
+		"back":
+			unit.x = move_toward(unit.x, WIDTH - 80.0, RUSH_BACK * dt)
+			unit.moving = true
+			if unit.x == before:
+				unit.set_stance("paw", Data.RUSH_PAW)
+		"paw":
+			if unit.clock <= 0.0:
+				unit.set_stance("rush")
+		"rush":
+			unit.facing = -1.0
+			unit.moving = true
+			unit.x = maxf(unit.x - RUSH_SPEED * dt, RUSH_END)
+			for foe in prey:
+				if foe in unit.swept or foe.x < unit.x - 24.0:
+					continue
+				unit.swept.append(foe)
+				foe.x = maxf(foe.x - Data.RUSH_PUSH, 16.0)
+				foe.stun = maxf(foe.stun, Data.RUSH_STUN)
+				event.emit("ram", {"unit": unit, "target": foe})
+				_hit(unit, foe, unit.atk * Data.RUSH_HIT / 100.0 * _spread(), false)
+			if unit.x <= RUSH_END or prey.all(func(foe: Unit) -> bool: return foe in unit.swept):
+				unit.add_buff("vuln", Data.RUSH_WEAK, Data.RUSH_PANT)
+				unit.set_stance("pant", Data.RUSH_PANT)
+				event.emit("pant", {"unit": unit})
+		"pant":
+			if unit.clock <= 0.0:
+				unit.set_stance("home")
+		"home":
+			# Back out in front of the team, where it fights as usual.
+			if unit.clock > 0.0:
+				return true
+			var lead := 0.0
+			for foe in prey:
+				lead = maxf(lead, foe.x)
+			unit.facing = -1.0 if unit.is_giant() else 1.0
+			unit.x = move_toward(unit.x, minf(lead + unit.reach * 0.92, WIDTH - 24.0), RUSH_HOME * dt)
+			unit.moving = true
+			if unit.x == before:
+				unit.stance = ""
+				unit.facing = -1.0
+	return true
+
+
+func _rearmost(prey: Array[Unit]) -> Unit:
+	var last: Unit = null
+	for foe in prey:
+		if not foe.is_absent() and (last == null or (foe.is_hero() and not last.is_hero()) or (foe.is_hero() == last.is_hero() and foe.x < last.x)):
+			last = foe
+	return last if last != null else prey[0]
+
+
+## Comes down (or up) on whoever stands last, then goes back in front of the team.
+func _plunge(unit: Unit, prey: Array[Unit], power: float, stun: float) -> void:
+	var target := _rearmost(prey)
+	var from := unit.x
+	unit.set_stance("home")
+	unit.clock = 0.6
+	unit.fly = unit.perch
+	unit.x = minf(target.x + 36.0, WIDTH - 24.0)
+	unit.facing = -1.0
+	unit.lunge = 1.0
+	event.emit("swoop", {"unit": unit, "target": target, "from": from})
+	target.stun = maxf(target.stun, stun)
+	_hit(unit, target, unit.atk * power / 100.0 * _spread(), false)
+
+
 ## The great boss's own move, used once at half health.
 func _rage(unit: Unit) -> void:
 	unit.lunge = 1.0
@@ -2797,8 +3821,9 @@ func _rage(unit: Unit) -> void:
 			_fruit(unit, Data.FRUIT_COUNT)
 		"longviem":
 			# Takes a long breath, exposing its reverse scale; the fire breathing is in _breathe.
-			unit.breath = Data.INHALE_TIME + Data.BREATH_COUNT * Data.BREATH_TICK
+			unit.breath = Data.INHALE_TIME + Data.BREATH_REACH + Data.BREATH_COUNT * Data.BREATH_TICK
 			unit.puffs = 0
+			unit.blown = false
 			unit.add_buff("vuln", Data.INHALE_WEAK, Data.INHALE_TIME)
 			event.emit("inhale", {"unit": unit})
 	unit.skill_left = maxf(unit.skill_left, 2.0)
@@ -2909,19 +3934,23 @@ func _smolder(unit: Unit, dt: float) -> void:
 ## finally the ground keeps burning.
 func _breathe(unit: Unit, foes: Array[Unit], dt: float) -> void:
 	unit.breath -= dt
-	var spent := Data.INHALE_TIME + Data.BREATH_COUNT * Data.BREATH_TICK - maxf(unit.breath, 0.0)
-	while unit.puffs < Data.BREATH_COUNT and spent >= Data.INHALE_TIME + (unit.puffs + 0.5) * Data.BREATH_TICK:
+	var blow := Data.BREATH_REACH + Data.BREATH_COUNT * Data.BREATH_TICK - maxf(unit.breath, 0.0)
+	if blow >= 0.0 and not unit.blown:
+		unit.blown = true
+		if unit.staged and unit.effort >= unit.max_hp * Data.SCALE_BREAK / 100.0:
+			unit.choked = true
+			event.emit("choke", {"unit": unit})
+		event.emit("breath", {"unit": unit})
+	while unit.puffs < Data.BREATH_COUNT and blow >= Data.BREATH_REACH + (unit.puffs + 0.5) * Data.BREATH_TICK:
 		unit.puffs += 1
-		if unit.puffs == 1:
-			event.emit("breath", {"unit": unit})
 		for ally in _alive(foes):
-			_hit(unit, ally, unit.atk * Data.BREATH_HIT / 100.0 * _spread(), false, "breath")
+			_hit(unit, ally, unit.atk * Data.BREATH_HIT / 100.0 * (Data.SCALE_LEFT / 100.0 if unit.choked else 1.0) * _spread(), false, "breath")
 			_ignite(unit, ally, float(unit.info.scorch), Data.SCORCH_TIME)
 	if unit.breath > 0.0:
 		return
 	unit.breath = 0.0
 	unit.cooldown = maxf(unit.cooldown, 0.8)
-	_scald(unit, 200.0, 200.0, Data.EMBER_TIME, Data.EMBER_BURN)
+	_scald(unit, 200.0, 200.0, Data.EMBER_TIME, Data.EMBER_BURN).blaze = true
 	_summon(unit, "hoalinh", 2)
 
 
@@ -3103,7 +4132,7 @@ func _bubble(unit: Unit, dt: float) -> void:
 func _swell(unit: Unit, foes: Array[Unit], dt: float) -> void:
 	if unit.shield <= 0.0:
 		unit.fuse = 0.0
-		unit.stun = Data.SWELL_DAZE
+		unit.stun = Data.CHAIN_DAZE if "lienhoan" in unit.begun else Data.SWELL_DAZE
 		event.emit("deflate", {"unit": unit})
 		return
 	unit.fuse -= dt
@@ -3114,13 +4143,16 @@ func _swell(unit: Unit, foes: Array[Unit], dt: float) -> void:
 	unit.lunge = 1.0
 	event.emit("blast", {"unit": unit, "big": true})
 	for foe in _alive(foes):
-		_hit(unit, foe, unit.atk * Data.SWELL_BLAST / 100.0 * _spread(), false)
+		_hit(unit, foe, unit.atk * Data.SWELL_BLAST / 100.0 * pow(1.0 + Data.CHAIN_GROWTH / 100.0, unit.chain) * _spread(), false)
+	if "lienhoan" in unit.begun and unit.chain < Data.CHAIN_MAX - 1:
+		unit.chain += 1
+		_swell_up(unit)
 
 
 ## What an enemy leaves behind when it dies: a pufferfish explodes, the rest of a fish school goes into a frenzy,
 ## Sporefolk split off young, an Ember Sprite leaves a fire pool, a fire crow leaves a pile of ash.
 func _last_breath(unit: Unit) -> void:
-	if unit.info.has("split") and not unit.bud:
+	if unit.info.has("split") and not unit.bud and not unit.staged:
 		event.emit("split", {"unit": unit})
 		for i in int(unit.info.split):
 			_bud(unit, i)
@@ -3158,7 +4190,7 @@ func _alive(units: Array[Unit]) -> Array[Unit]:
 
 
 func _on_screen(units: Array[Unit]) -> Array[Unit]:
-	return units.filter(func(u: Unit) -> bool: return not u.dead and not u.buried and u.x < WIDTH - 12.0)
+	return units.filter(func(u: Unit) -> bool: return not u.dead and not u.buried and not u.is_absent() and u.x < WIDTH - 12.0)
 
 
 func _spread() -> float:
@@ -3235,7 +4267,9 @@ func _step_shots(dt: float) -> void:
 ## "storm" is the sandstorm; "blast" is a pufferfish explosion; "charm" is a hit by a charmed hero;
 ## "lava" is burning ground, "breath" is dragon's fire breath.
 func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> void:
-	if target.dead or (target.buried and tag == ""):
+	if target.dead or (target.buried and tag == "") or target.is_untouchable():
+		return
+	if tag == "" and source.is_ally() and not _can_reach(source, target):
 		return
 	if not titan.is_empty() and titan.source != target and not titan.source.dead and titan.source.is_ally() == target.is_ally() and source.is_ally() != target.is_ally():
 		# The avatar takes the hit for the whole side.
@@ -3259,17 +4293,17 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 	damage *= 1.0 - source.buff("sand") / 100.0
 	if target.buff("clean") > 0.0 and tag in ["poison", "burn", "lava", "scorch"]:
 		return
-	if target.awe > 0:
-		damage *= 1.0 - Data.AWE_GUARD / 100.0
-	if source.awe > 0:
-		damage *= 1.0 + (Data.AWE_RAGE * source.awe + Data.AWE_FURY * source.awe_time) / 100.0
+	if target.plated:
+		damage *= 1.0 - Data.PLATE_GUARD / 100.0
+	damage *= (1.0 - Data.WARD_GUARD * target.wards / 100.0) * (1.0 - target.cover / 100.0)
+	damage *= (1.0 + source.buff("power") / 100.0) * (1.0 + source.buff("war") / 100.0)
 	if source.is_ally() and not target.is_ally():
 		damage *= _bonus(source, target)
 		# In a sandstorm, ranged fighters have a hard time hitting.
 		if storm > 0.0 and tag == "" and source.owner == null and not source.melee:
 			damage *= 1.0 - Data.STORM_BLIND / 100.0
 		# A crab shell blocks part of ranged attacks; melee fighters and spirit pets hit as usual.
-		if tag == "" and source.owner == null and not source.melee and target.info.has("shell"):
+		if tag == "" and source.owner == null and not source.melee and target.info.has("shell") and target.buff("bare") <= 0.0:
 			damage *= 1.0 - float(target.info.shell) / 100.0
 	# Bark takes a flat amount off each direct hit, but no more than a share of the hit:
 	# many small hits suffer the most, heavy hits and damage over time are barely affected.
@@ -3295,6 +4329,15 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 	var blocked := minf(target.shield, damage)
 	target.shield -= blocked
 	target.hp -= damage - blocked
+	target.effort += damage
+	if target.blooms > 0 and tag == "":
+		_peck(target)
+	if tag == "" and "tichloi" in target.begun and target.buff("drained") <= 0.0:
+		target.charge += 1
+	if not target.acts.is_empty() and target.hp <= target.max_hp * float(target.acts[0].at) / 100.0:
+		# A stage begins: whatever goes past the mark is lost.
+		target.hp = maxf(1.0, target.max_hp * float(target.acts[0].at) / 100.0)
+		_turn(target)
 	if target.is_hero():
 		_gain_chi(target, CHI_HURT * damage / target.max_hp)
 		_gain_blood(target, Data.BLOOD_HURT * 100.0 * (damage - blocked * 0.5) / target.max_hp)
@@ -3398,13 +4441,16 @@ func _heal(unit: Unit, amount: float, source: Unit = null) -> void:
 	if source != null:
 		amount *= 1.0 + source.mod("heal_pct") / 100.0
 	amount *= _heal_rate(unit)
+	if "longcot" in unit.begun:
+		# Nothing heals bare bones.
+		return
 	_restore(unit, amount)
 	event.emit("heal", {"unit": unit, "amount": amount})
 
 
 ## Adds health during battle. For the carrier of Whispering Tide Conch, the excess becomes a qi shield.
 func _restore(unit: Unit, amount: float) -> void:
-	if unit.last > 0.0:
+	if unit.last > 0.0 or "longcot" in unit.begun:
 		return
 	var extra := unit.hp + amount - unit.max_hp
 	unit.hp = minf(unit.max_hp, unit.hp + amount)
@@ -3416,6 +4462,12 @@ func _restore(unit: Unit, amount: float) -> void:
 
 
 func _kill(unit: Unit) -> void:
+	if "longhon" in unit.begun:
+		event.emit("ascend", {"unit": unit})
+	_spit(unit)
+	_unclamp(unit)
+	if unit.stance in ["eaten", "lured"]:
+		unit.stance = ""
 	unit.dead = true
 	unit.hp = 0.0
 	unit.last = 0.0

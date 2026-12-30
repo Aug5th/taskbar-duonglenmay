@@ -9,6 +9,7 @@ const SkillArt := preload("res://scripts/skill_art.gd")
 const GoodsArt := preload("res://scripts/goods_art.gd")
 const VolcanoArt := preload("res://scripts/volcano_art.gd")
 const BossArt := preload("res://scripts/boss_art.gd")
+const StageArt := preload("res://scripts/stage_art.gd")
 const FistArt := preload("res://scripts/fist_art.gd")
 const CompanionArt := preload("res://scripts/companion_art.gd")
 const OUTLINE := Color("1a1f2b")
@@ -245,34 +246,6 @@ const ART: Dictionary = {
 		],
 		"legs": [["....bb.bb...bb.bb...", "....B..B....B..B...."], [".....bbb.....bbb....", ".....B.B.....B.B...."]],
 	},
-	# --- Daytime chapter great boss: giant white tiger ---
-	"sonquan": {
-		"pal": {"w": "eef2f6", "W": "b4c0d0", "k": "2a2c40", "g": "ffc83c", "e": "ffb020", "E": "fff6b0", "p": "e88a90", "r": "8a1f2c", "t": "ffffff", "c": "d8703a", "C": "ffb35a"},
-		"body": [
-			"..kk........kk....................",
-			".kwwk......kwwk..............kwwk.",
-			".kwpwkkkkkkwpwk.............kwwkk.",
-			"..kwwwkggkwwwk..............kwk...",
-			"..wwwggggggwwwk.............kww...",
-			".kkwwwwggwwwwkkkk..kk..kk...kkw...",
-			".wwwkwwwwwwkwwwkwkkwwkkwwkkkkww...",
-			"kkwEekwwwwkeEwkkwwkwwwkwwwkwwwk...",
-			".wwwwwwwwwwwwwwwwwkwwwkwwwkwwwwk..",
-			"kkwwwwppppwwwwkkwwwkwwwkwwwkwwwk..",
-			".wwwwwwppwwwwwwwwwwkwwwkwwwkwwwwk.",
-			"..wwkrrrrrrkwwwCwwwwwwwwwwwwwwkkw.",
-			"..WwrtrrrrtrwwcCCwwwwwwwwwwwwwwww.",
-			"...WwrrrrrrwwcCCwwkwwwkwwwwwkkwww.",
-			"....WwtrrtwWcCCwwwkwwwkwwWwwwwwkw.",
-			".....WWwwWWcCgCwwwwWWWWWWWWwwwwww.",
-			"......cCCCCCgggwwwWWWWWWWWWWwwkkw.",
-			".......ccccc.gwwwW.........Wwwwww.",
-		],
-		"legs": [
-			["..........wwkw.wwkk......wwkk.wwww", "..........wkkw.wwww......wwww.wkkw", ".........wwwww.wwwww....wwwww.wwww", ".........ktkt..ktkt.....ktkt.ktkt."],
-			["...........wwkwwkk........wwkwwww.", "..........wkkwwwww.......wwwwkkww.", ".........wwwwwwwww......wwwwwwwww.", ".........ktktktkt.......ktktktkt.."],
-		],
-	},
 	# --- Evil beings, night chapters ---
 	"kiemto": {
 		# Founding master of the sword path: white hair in a high bun with a gold pin, long beard, white robe with indigo trim.
@@ -303,38 +276,31 @@ const ART: Dictionary = {
 	"anhto": {"base": "anh", "pal": {"k": "1c1a26", "K": "3a3448", "s": "e8e4ec", "e": "c060ff", "m": "f4f0f8", "r": "5a2a8a", "R": "9a5ad8", "a": "16141e", "A": "322c42", "y": "b090e0", "D": "f0e0ff", "d": "a890c8", "h": "3a2a4a", "n": "14121a"}},
 	"thuto": {"base": "trieu", "pal": {"t": "c8a050", "T": "ffe6a0", "h": "b8b0b0", "H": "e8e4e4", "s": "e8c4a0", "e": "2a2030", "r": "d88a70", "f": "ffe0a0", "F": "c88a40", "w": "e8dcc8", "W": "b8a488", "o": "4a6a4a", "O": "7a9a6a", "y": "8a3a2a", "n": "4a3828"}},
 	# Colossal beast formed by the whole pack of spirit beasts merging.
-	"cuthu": {"base": "sonquan", "pal": {"w": "6fe0cc", "W": "3fa8a0", "k": "14444c", "g": "fff3a8", "e": "ffe070", "E": "ffffff", "p": "ffc0a0", "r": "1a6a70", "t": "ffffff", "c": "2f9a94", "C": "b8fff0"}},
-	# --- Night chapter great boss: cloaked demon king ---
-	"quyvuong": {
-		"pal": {"h": "e8d8b0", "H": "a8946a", "s": "7a3ab0", "S": "a45ad8", "d": "3c1a5c", "e": "ff3c2a", "E": "ffe27a", "t": "ffffff", "a": "23202e", "A": "4a4660", "g": "e8a83c", "G": "ffe08a", "c": "6a1020", "C": "b0202f", "v": "2fd0a0", "V": "c0ffe8", "k": "14101c"},
+	"cuthu": {
+		"pal": {"w": "6fe0cc", "W": "3fa8a0", "k": "14444c", "g": "fff3a8", "e": "ffe070", "E": "ffffff", "p": "ffc0a0", "r": "1a6a70", "t": "ffffff", "c": "2f9a94", "C": "b8fff0"},
 		"body": [
-			"....h.................h.......",
-			"...hh.................hh......",
-			"...hHh...............hHh......",
-			"...hHHh..kkkkkkkkk..hHHh......",
-			"....hHHhkkgGgGgGgkkhHHh.......",
-			".....hHHsssssssssssHHh........",
-			".......ssSSSSSSSSSss..........",
-			".......sEeeSSSSSeeEs..........",
-			".......sSEeSSSSSeESs..........",
-			"...v...ssSSSdddSSSss..........",
-			"..vVv...stSkkkkkStsccc........",
-			".vVVVv..sskttkttksscCCcc......",
-			".vVVVv.gGssskkksssGgCCCCc.....",
-			"..vVv.gGGgAAsssAAgGGgCCCCc....",
-			"...S..AgggAAAgAAAgggACCCCCc...",
-			"..SSs.AAAAAAgGgAAAAAAcCCCCc...",
-			"..sSSssAA.AAAgAAA.AAsscCCCCc..",
-			"...sSSss..aAAgAAa..ssScCCCCc..",
-			"....sss...aAAgAAa...sSScCCCCc.",
-			"..........gGGVGGg...SSscCCCCc.",
-			".........aaAAgAAaa..ssccCCCCc.",
-			".........aAAAgAAAa...ccCCCCCcc",
-			"........aaAAA.AAAaa..cCCCCCCCc",
+			"..kk........kk....................",
+			".kwwk......kwwk..............kwwk.",
+			".kwpwkkkkkkwpwk.............kwwkk.",
+			"..kwwwkggkwwwk..............kwk...",
+			"..wwwggggggwwwk.............kww...",
+			".kkwwwwggwwwwkkkk..kk..kk...kkw...",
+			".wwwkwwwwwwkwwwkwkkwwkkwwkkkkww...",
+			"kkwEekwwwwkeEwkkwwkwwwkwwwkwwwk...",
+			".wwwwwwwwwwwwwwwwwkwwwkwwwkwwwwk..",
+			"kkwwwwppppwwwwkkwwwkwwwkwwwkwwwk..",
+			".wwwwwwppwwwwwwwwwwkwwwkwwwkwwwwk.",
+			"..wwkrrrrrrkwwwCwwwwwwwwwwwwwwkkw.",
+			"..WwrtrrrrtrwwcCCwwwwwwwwwwwwwwww.",
+			"...WwrrrrrrwwcCCwwkwwwkwwwwwkkwww.",
+			"....WwtrrtwWcCCwwwkwwwkwwWwwwwwkw.",
+			".....WWwwWWcCgCwwwwWWWWWWWWwwwwww.",
+			"......cCCCCCgggwwwWWWWWWWWWWwwkkw.",
+			".......ccccc.gwwwW.........Wwwwww.",
 		],
 		"legs": [
-			["........aAAa...aAAa.ccCCCCCCCc", ".......aAAAa...aAAAacccCcCCcCc", "......gGgGga..gGgGga...c.cc.c."],
-			["........aAAa...aAAa..cCCCCCCcc", "........aAAAa.aAAAa.ccCCcCCcC.", ".......gGgGga.gGgGga..c.cc.c.."],
+			["..........wwkw.wwkk......wwkk.wwww", "..........wkkw.wwww......wwww.wkkw", ".........wwwww.wwwww....wwwww.wwww", ".........ktkt..ktkt.....ktkt.ktkt."],
+			["...........wwkwwkk........wwkwwww.", "..........wkkwwwww.......wwwwkkww.", ".........wwwwwwwww......wwwwwwwww.", ".........ktktktkt.......ktktktkt.."],
 		],
 	},
 	"thi": {
@@ -617,39 +583,6 @@ const ART: Dictionary = {
 		],
 		"legs": [["..l..l..l...", ".l..l....l.."], ["...l.l.l....", "...l.l.l...."]],
 	},
-	"longvuong": {
-		"pal": {"d": "8a5a1e", "D": "e0a83c", "L": "ffd878", "b": "f8e8b0", "c": "d8b870", "h": "c8b890", "H": "f4ecd0", "r": "8a1f2c", "R": "e04a3a", "e": "38e0c0", "E": "ffffff", "k": "3a0c14", "l": "e86a7a", "t": "ffffff", "n": "3a2a1a", "w": "f4ecd0", "s": "b0843e", "S": "e8c878"},
-		"body": [
-			"...................hh....hh.............",
-			"..................hHh...hHh.............",
-			".................hHh...hHh..............",
-			"..............ddhHhddhHhrr..............",
-			"...........dddddddDDDDDdrRrr............",
-			".....ddddddDDDDeEDDDLDDDdrRRr...........",
-			"..ddDDDDDDDDDDDeeDDDDDLDDdrRRr..........",
-			".dDnDDDDDDDDDDDDDDDDDDbDDDdrRRr.........",
-			"dDDDDDDDDDDDDDDDDDDDDbbbDLdrRRr.........",
-			"dDtDtDtDtDtDDDDDDDDDbbbbDDDdrRRr........",
-			".dtdtdtdtdtkkkkkkDDbbcbbDDLdrRRr........",
-			"w.....kkllllkkkkDDDbbbbbDDDDdrRRr.......",
-			".w..ddtdtdtdtDDDDDDbcbbDDDLDdrRRr.......",
-			"..w.dDDDDDDDDDDDDd.dbbbbDDDDDdrRr.......",
-			".....dddddddddddd...dbbcbDDLDDdrRr......",
-			".....................dbbbbDDDDDdrr......",
-			"......................dbcbbDDLDDdr......",
-			"......................dbbbbDDDDDDd......",
-			"......................dbbcbDDLDDDd..dd..",
-			".............dDDDDDDDdbbbbDDDDDDDd.dDDd.",
-			"..........dDDDDd....dbbcbbDDDLDDd.dDLDDd",
-			".........dDDDd.....dbbbbbDDDDDDDd.dDrDDd",
-			"........dDDDDd....dbbcbbDDDLDDDd..dDRrDd",
-			".......tdDtDDtd..dbbbbbbDDDDDDDd..dDDrDd",
-		],
-		"legs": [
-			["......sssssssssdbbbbbbDDDDDDDDdss.dDDDDd", "...ssSSSSssssSSSSSSSSSSSSSSSSSSSSsSSSSSS", ".ssSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSs"],
-			[".....ssssssssssdbbbbbbDDDDDDDDdss.dDDDDd", "..ssSSSSSsssSSSSSSSSSSSSSSSSSSSSSsSSSSSS", ".ssSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSs"],
-		],
-	},
 	# Ironscale Beast curled up, two frames for rolling.
 	"giap_cuon": {
 		"pal": {"s": "4a5468", "S": "8f9db5", "h": "dce8f4"},
@@ -929,40 +862,6 @@ const ART: Dictionary = {
 			],
 		],
 	},
-	# Ocean great boss: a black tortoise carrying a snake (Black Tortoise), coral growing on its shell.
-	"huyenquy": {
-		"pal": {"k": "10262e", "K": "235a62", "L": "3f8a8a", "p": "5fd0c0", "g": "8a6a2a", "G": "e8c060", "h": "2e4a3c", "H": "6a9a72", "w": "f4f8e0", "b": "d8e8b0", "e": "ffd75e", "E": "ffffff", "n": "16241c", "s": "2a2450", "S": "7a68c0", "r": "ff4a3a", "c": "c84a6a", "C": "ff9ab0", "f": "24402e", "F": "4a7a56", "t": "f4f8e0"},
-		"body": [
-			"...........................ssssss...........",
-			"..........................sSSSSSSs..........",
-			"...................c.....sSrSSSSSSs.........",
-			"..................cCc....tsSSs.sSSSs........",
-			"...................c.............sSSSs......",
-			".....................kkkkkkk........sSSSs...",
-			".............c....kkkKKKKKKKkkk.......sSSs..",
-			"............cCc.kkLLKKKKKKKKKKKkkc.....sSSs.",
-			".............c.kKKKKKKKpppKKKKKKcCc.....sSSs",
-			"..............kKLKKKKKpKKKpKKKKKKck.....sSSs",
-			"..hhhh.......kKKKKKKpppKKKpppKKKKKKk....sSSs",
-			".hHHHHh.....kKKKpppKKKKpppKKKKpppKKKk..sSSs.",
-			"hHHHHHHhh..kKKKpKKKpKKKKKKKKKpKKKpKKKksSSs..",
-			"wwwHHHHHHh.kKLKpKKKpKKKpppKKKpKKKpKKKksSs...",
-			"hHeEHHHHHHhKKKKKpppKpppKKKpppKpppKKKKKk.....",
-			"hHeeHHHHHHhKKppKKKKKKKpKKKpKKKKKKKppKKk.....",
-			"hHHHHHHHHhkKKKKKKKKKKKKpppKKKKKKKKKKKKk.....",
-			"htHtHtHHh.kKKKKKKKKKKKKKKKKKKKKKKKKKKKk.....",
-			".hnnnnnhhgGGgGGGgGGGgGGGgGGGgGGGgGGGgGGg....",
-			"..hhhHHHhggggggggggggggggggggggggggggggg....",
-			".....hhhhhhhbbbbbbbbbbbbbbbbbbbbbbbbbh......",
-			".............hbbbbbbbbbbbbbbbbbbbbbh........",
-			"............................................",
-			"............................................",
-		],
-		"legs": [
-			[".......ffFFFf...hhhhhhhhhhhhhhhh.ffFFFf.....", "......fFFFFFFf...................fFFFFFFf...", ".....fFFFFFFf.....................fFFFFFFf..", ".....fffffff.......................fffffff.."],
-			["........ffFFFf..hhhhhhhhhhhhhhhhffFFFf......", "........fFFFFFf.................fFFFFFFf....", ".......fFFFFFFf................fFFFFFFf.....", ".......fffffff.................fffffff......"],
-		],
-	},
 	# --- Forest clans, old forest chapter: Wood, Fungus and Flower clans, Wood Elves and the Vu tribe. ---
 	"mocdong": {
 		"pal": {"b": "5a3a22", "B": "8a6238", "h": "b88a54", "e": "d8ff8a", "k": "2a1a10", "g": "3f8a3a", "G": "8fd85a", "t": "5a3a22"},
@@ -1158,43 +1057,6 @@ const ART: Dictionary = {
 			"...ooo...",
 		]],
 	},
-	# Old forest great boss: the ancient World Tree with a face, a broad canopy, branches for arms, roots for legs.
-	"kienmoc": {
-		"pal": {"g": "1f5a34", "G": "3f9a4a", "L": "8fd85a", "f": "ffd75e", "k": "2e1e16", "K": "6a4a30", "l": "4a3222", "h": "9a7a50", "e": "8affc0", "E": "ffffff", "n": "1a100c", "w": "e8e0c8", "v": "2f7a3a", "V": "6fc060", "m": "5fb84a"},
-		"body": [
-			".....................ggggggggggg..............",
-			"...........ggggg.ggggGLGGGGGGGGGgggg..........",
-			".......ggggGGGGGgGGGLLGGGGGGLGGGGGGGg.........",
-			".....ggGGGLGGGGGGGGGGGGGGGGGGLGGGGGGGggg......",
-			"....gGGGLLGGGGGGGGGGGGGGLGGGGGGGGGGGGGGGggg...",
-			"...gGGGGGGGGGGGGLGGGGGGGGGGGGGGLGGGLGGGGGGGg..",
-			"...gGGGGGGGGLGGGGGGGGGGGGGGGGGGGGGLGGGGGGGGGg.",
-			"..gGGGLGGGGGGGGGGGGGGGGGfGGGGGGGGGGGGGGGGGGGGg",
-			"...gGGGGGGGGGGGfGGGGGGGGGGGGGfGGGGGGGGGGfGGGGg",
-			"...gGfGGGGGGGGGGGGGGGGGGGGGGGGGGGfGGGGGGGGGGGg",
-			"....gGGGGGGfGGGGmmKKKKKKKKKKKKmmkGGGGGkGGGGGg.",
-			"....vggGGGGGGGGGkhKlKKKKKKKKKKKKmGGGkkKGGGGg..",
-			"....V..ggvgGGGGGkkkkKKKKkkkKKlKKkgkkKKkGgvg...",
-			"....v....V.gggggkheeKKKKKeeKKlKKkkKKvkgg.V....",
-			"....V....v....kkkKeEKKKKKeEKKKKKkKkkV....v....",
-			"............kkKKkKKKKKKKKKKKKKKKkk..v.........",
-			"..........kkKKKKkKKKKKKKKKKKKKlKk...V.........",
-			"........kkKKKKkkkKKnnnnnnnKKKKlKk...v.........",
-			"..kk..kkKKKKkk..kKnwnwnwnwnKKKKKk.............",
-			".kKKk.KKKKkk....kKnnnnnnnnnKKKKKk.............",
-			"k.kKKKKKkk......kKlnwnwnwnKKKKKKk.............",
-			".k.kKkkk.......kKKlKKKKKKKKKKKKKKk............",
-			"..k.k........kKKKKKKKKlKKKKKKKKKKKKk..........",
-			"............kKKKKKKKKKKKKKKlKKKKKKKKk.........",
-			"...........kKKmKKKKKlKKKKKKlKKKKKmKKKk........",
-			"..........kKKKKmKKKKKKKKKKKKKKKKKKmmKKk.......",
-			"........kKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKk.....",
-		],
-		"legs": [
-			["...........kKKKKKKKKKKKKKKKKKKKKKKKKKk........", ".......kKKKKKKKlKKKKKKlKKKKKlKKKKKlKKKKKk.....", "...kKKKKKKkKKKKKKkKKKKKKKkKKKKKKkKKKKKKkKKKk..", "..kkkkkkk...kkkk...kkkkk...kkkk...kkkk...kkkk."],
-			["...........kKKKKKKKKKKKKKKKKKKKKKKKKKk........", ".......kKKKKKKKlKKKKKKlKKKKKlKKKKKlKKKKKk.....", "...kKKKKKKKkKKKKkKKKKKKKKKkKKKKkKKKKKKKKkKKk..", "..kkkkkkkk...kk...kkkkkkk...kk...kkkkkk...kkk."],
-		],
-	},
 	# --- Treasures and scenery ---
 	"phikiem": {
 		"pal": {"y": "e8b84a", "b": "3f86b0", "s": "b8e6f5", "S": "7fb8d0", "W": "ffffff"},
@@ -1245,11 +1107,11 @@ static var _cache: Dictionary = {}
 
 ## Whether a sprite with this name exists.
 static func has(id: String) -> bool:
-	return ART.has(id) or VolcanoArt.ART.has(id) or BossArt.ART.has(id) or FistArt.ART.has(id) or CompanionArt.ART.has(id)
+	return ART.has(id) or VolcanoArt.ART.has(id) or BossArt.ART.has(id) or StageArt.ART.has(id) or FistArt.ART.has(id) or CompanionArt.ART.has(id)
 
 
 static func _art(id: String) -> Dictionary:
-	for book: Dictionary in [ART, BossArt.ART, VolcanoArt.ART, CompanionArt.ART]:
+	for book: Dictionary in [ART, BossArt.ART, StageArt.ART, VolcanoArt.ART, CompanionArt.ART]:
 		if book.has(id):
 			return book[id]
 	return FistArt.ART[id]
