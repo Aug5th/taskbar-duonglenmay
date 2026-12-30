@@ -36,7 +36,7 @@ func arena(team: Array, skills: Dictionary, load_out: Array, ult := "") -> Sim:
 				u.ranks[id] = skills[id]
 	return sim
 func foe(sim: Sim, x: float, atk := 0.0, hp := 1e13, kind := "heo", rank := 0) -> Sim.Unit:
-	var f := sim._enemy({"kind": kind, "rank": rank}, 10)
+	var f := sim._enemy({"kind": kind, "rank": rank})
 	f.x = x; f.max_hp = hp; f.hp = hp; f.atk = atk; f.speed = 0.0
 	sim.enemies.append(f)
 	return f

@@ -22,6 +22,7 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const Companions := preload("res://scripts/companions.gd")
+const Tower := preload("res://scripts/tower.gd")
 
 const WIDTH := 720.0
 const WALK_SPEED := 70.0
@@ -387,6 +388,9 @@ var question := ""
 var room := 0
 var wit := 0
 var _stage_key := -1
+## Law of the tower floor being fought ("" outside the tower), and how long the current wave has lasted.
+var law := ""
+var siege := 0.0
 ## Active treasures already used in this scene.
 var _spent_relics: Array[String] = []
 ## How much longer Reverse Scale Mirror keeps revealing enemy weak points.
@@ -488,7 +492,7 @@ func refresh_stats() -> void:
 ## The great boss of the last chapter gets stronger for each item the team still lacks. Changing gear mid-battle
 ## recalculates it at once.
 func _feel_awe() -> void:
-	if state.night != Data.LAST_NIGHT or state.secret >= 0 or state.trial_hero >= 0:
+	if state.night != Data.LAST_NIGHT or not state.on_road():
 		return
 	var gear := state.heaven_gear()
 	for unit in enemies:
@@ -553,6 +557,7 @@ func _begin_stage() -> void:
 		_sync_relics()
 		_sync_mate()
 	_stage_key = state.place_key()
+	law = str(Tower.law(state.tower).id) if state.tower > 0 else ""
 	_sync_ults()
 	if state.trial_hero >= 0:
 		_begin_trial()
@@ -773,6 +778,8 @@ func claim_box() -> void:
 			state.gain_item(item)
 	if state.place_key() == _stage_key:
 		state.on_stage_cleared()
+	elif _stage_key <= State.TOWER_KEY:
+		state.record_floor(State.TOWER_KEY - _stage_key)
 	elif _stage_key >= 0:
 		state.best_depth = maxi(state.best_depth, _stage_key + 1)
 	else:
@@ -785,10 +792,10 @@ func _spawn_wave() -> void:
 		# The first pet ever picked does not have to wait for the next scene.
 		_sync_mate()
 	_reset_mate_wave()
+	siege = 0.0
 	for unit in heroes:
 		# Ignite Blood: enters every wave with blood already hot.
 		unit.blood = maxf(unit.blood, unit.mod("ember"))
-	var d := state.fight_depth()
 	var offset := 0.0
 	# Armored beasts and fire bulls go to the front of the line so they can roll and charge ahead of the pack.
 	var entries := state.wave_enemies(wave)
@@ -798,15 +805,15 @@ func _spawn_wave() -> void:
 			if (Data.ENEMIES[entry.kind].has("roll") or Data.ENEMIES[entry.kind].has("charge")) == lead:
 				order.append(entry)
 	for entry in order:
-		var unit := _enemy(entry, d)
+		var unit := _enemy(entry)
 		unit.x = WIDTH + 30.0 + offset
 		offset += state.rng.randf_range(34.0, 60.0)
 		enemies.append(unit)
 	_feel_awe()
 
 
-## A new enemy from {kind, rank, title}, with stats taken at difficulty d.
-func _enemy(entry: Dictionary, d: int) -> Unit:
+## A new enemy from {kind, rank, title}, as strong as the place being fought in.
+func _enemy(entry: Dictionary) -> Unit:
 	var info: Dictionary = Data.ENEMIES[entry.kind]
 	var unit := Unit.new()
 	unit.kind = entry.kind
@@ -819,11 +826,11 @@ func _enemy(entry: Dictionary, d: int) -> Unit:
 	unit.title = entry.get("title", "")
 	unit.tint = _enemy_tint()
 	var tough := 3.2 if unit.rank == 1 else 1.0
-	unit.max_hp = Data.enemy_hp(d) * float(info.hp) * tough
+	unit.max_hp = state.foe_hp() * float(info.hp) * tough
 	# Bark is equally thick on a normal enemy and on a pack leader.
-	unit.bark = Data.enemy_hp(d) * float(info.hp) * float(info.get("bark", 0.0)) / 100.0
+	unit.bark = state.foe_hp() * float(info.hp) * float(info.get("bark", 0.0)) / 100.0
 	unit.hp = unit.max_hp
-	unit.atk = Data.enemy_atk(d) * float(info.atk) * (1.35 if unit.rank == 1 else 1.0)
+	unit.atk = state.foe_atk() * float(info.atk) * (1.35 if unit.rank == 1 else 1.0)
 	unit.interval = info.interval
 	unit.reach = float(info.range) + state.rng.randf_range(0.0, 0.0 if unit.is_boss() else Data.ENEMY_REACH_SPREAD)
 	unit.speed = float(info.speed) * Data.ENEMY_PACE * state.rng.randf_range(0.9, 1.1)
@@ -836,7 +843,7 @@ func _enemy(entry: Dictionary, d: int) -> Unit:
 			# Founding master's remnant soul: its moves are set by _spawn_master.
 			pass
 		elif state.secret < 0:
-			unit.skills = Data.boss_skills(state.night)
+			unit.skills = Data.boss_skills(state.scene_night())
 		else:
 			unit.skills.assign([info.skill])
 		unit.skill_left = 4.0 if unit.is_giant() else 6.0
@@ -971,6 +978,7 @@ func _step_fight(dt: float) -> void:
 	_step_ults(dt)
 	_step_duel(dt)
 	_step_storm(dt)
+	_step_law(dt)
 	flood = maxf(0.0, flood - dt)
 	mirror = maxf(0.0, mirror - dt)
 	pets = pets.filter(func(u: Unit) -> bool: return not u.dead)
@@ -981,13 +989,44 @@ func _step_fight(dt: float) -> void:
 		_wave_cleared()
 
 
+## Laws of the tower that work over time, and its patience with long waves.
+func _step_law(dt: float) -> void:
+	if law == "":
+		return
+	var before := siege
+	siege += dt
+	if before < Tower.FURY_AFTER and siege >= Tower.FURY_AFTER:
+		event.emit("fury", {})
+	match law:
+		"bloom":
+			for unit in _alive(friends()):
+				_restore(unit, unit.max_hp * Tower.BLOOM_TEAM / 100.0 * dt * _heal_rate(unit))
+			for unit in _alive(enemies):
+				unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * Tower.BLOOM_FOES / 100.0 * dt)
+		"ember":
+			for unit: Unit in _alive(friends()) + _alive(enemies):
+				unit.hp = maxf(minf(unit.hp, 1.0), unit.hp - unit.max_hp * Tower.EMBER_BURN / 100.0 * dt)
+
+
+## How the tower changes the damage of one hit.
+func _law_damage(source: Unit) -> float:
+	if not source.is_ally():
+		var rage := 1.0 + maxf(0.0, siege - Tower.FURY_AFTER) * Tower.FURY_STEP / 100.0
+		return rage * (1.0 + Tower.BLAZE_HIT / 100.0) if law == "blaze" else rage
+	if law == "brine":
+		# The spirit pet of the team counts as its owner; summoned beasts all fight up close.
+		var fighter := source.owner if source == mate else source
+		return 1.0 + Tower.BRINE_MELEE / 100.0 if fighter.melee else 1.0 - Tower.BRINE_RANGED / 100.0
+	return 1.0
+
+
 func _wiped() -> void:
 	phase = Phase.WIPED
 	timer = 2.2
 	shots.clear()
 	zones.clear()
 	_end_ults()
-	event.emit("wipe", {"night": state.night, "secret": state.secret, "scene": state.secret_scene, "trial": state.trial_hero})
+	event.emit("wipe", {"night": state.night, "secret": state.secret, "scene": state.secret_scene, "trial": state.trial_hero, "tower": state.tower})
 
 
 func _wave_cleared() -> void:
@@ -1017,10 +1056,15 @@ func _wave_cleared() -> void:
 	if state.is_boss_stage():
 		phase = Phase.BOX
 		timer = BOX_TIME
-		box_items = state.roll_box(state.night) if state.secret < 0 else state.roll_secret_box(state.secret, state.secret_scene)
+		if state.tower > 0:
+			box_items = state.roll_tower_box(state.tower)
+		else:
+			box_items = state.roll_box(state.night) if state.secret < 0 else state.roll_secret_box(state.secret, state.secret_scene)
 		box_items.append_array(state.relic_loot())
 		box_items.append_array(state.egg_loot())
-		return
+		if not box_items.is_empty():
+			return
+		# A tower box that was opened before: climb straight on.
 	state.on_stage_cleared()
 	_begin_stage()
 
@@ -1144,7 +1188,7 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 			return
 	elif unit.is_hero() and visible_target:
 		for slot in unit.waits.size():
-			unit.waits[slot] = maxf(0.0, unit.waits[slot] - dt)
+			unit.waits[slot] = maxf(0.0, unit.waits[slot] - dt * (1.0 + Tower.BLAZE_FLOW / 100.0 if law == "blaze" else 1.0))
 		if unit.cast_gap <= 0.0 and _ult_wanted(unit, foes):
 			_unleash(unit)
 			return
@@ -1154,7 +1198,7 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 				_cast(unit, foes, slot)
 				return
 	if distance <= unit.reach and visible_target and unit.cooldown <= 0.0:
-		unit.cooldown = unit.interval
+		unit.cooldown = unit.interval / (1.0 + Tower.GALE_HASTE / 100.0) if law == "gale" else unit.interval
 		unit.lunge = 1.0
 		unit.strike = distance
 		_attack(unit, target)
@@ -2305,7 +2349,7 @@ func _spawn_guards() -> void:
 	var count := 2 if room == 0 else 3
 	for i in count:
 		var lead := room == Legacy.ROOMS - 1 and i == 0
-		var unit := _enemy({"kind": TRIAL_POOL[state.rng.randi() % TRIAL_POOL.size()], "rank": 1 if lead else 0}, 0)
+		var unit := _enemy({"kind": TRIAL_POOL[state.rng.randi() % TRIAL_POOL.size()], "rank": 1 if lead else 0})
 		unit.max_hp = size.dps * TRIAL_FOE_HP * float(unit.info.hp) * (1.5 if lead else 1.0)
 		unit.hp = unit.max_hp
 		unit.atk = size.life * TRIAL_FOE_ATK * _might()[2] / 100.0 * float(unit.info.atk) * float(unit.info.interval)
@@ -2317,7 +2361,7 @@ func _spawn_master() -> void:
 	var size := _measure()
 	var trial := _trial()
 	var info := _master()
-	var unit := _enemy({"kind": info.kind, "rank": 2}, 0)
+	var unit := _enemy({"kind": info.kind, "rank": 2})
 	var might := _might()
 	unit.max_hp = size.dps * MASTER_HP * float(might[0])
 	unit.hp = unit.max_hp
@@ -2406,7 +2450,7 @@ func _cast_boss(unit: Unit, foes: Array[Unit]) -> void:
 			lotus = {"source": unit, "left": 5.0, "tick": 0.0, "venom": 10.0}
 		"hopthe":
 			if enemies.size() < 2:
-				var beast := _enemy({"kind": "cuthu", "rank": 0}, 0)
+				var beast := _enemy({"kind": "cuthu", "rank": 0})
 				beast.max_hp = unit.max_hp * 0.14
 				beast.hp = beast.max_hp
 				beast.atk = unit.atk * 0.8
@@ -2659,7 +2703,6 @@ func _add_pet(unit: Unit, kind: String, twin: int) -> Unit:
 
 ## weak: fraction of a normally summoned enemy's strength that these summoned enemies have.
 func _summon(boss_unit: Unit, kind: String, count: int, weak := 1.0) -> void:
-	var d := state.fight_depth()
 	for i in count:
 		var minion := Unit.new()
 		minion.kind = kind
@@ -2669,9 +2712,9 @@ func _summon(boss_unit: Unit, kind: String, count: int, weak := 1.0) -> void:
 		minion.info = info
 		minion.size = float(info.scale) * 0.75
 		var small := (Data.PACK_MINION if info.has("pack") else 1.0) * weak
-		minion.max_hp = Data.enemy_hp(d) * 0.5 * small
+		minion.max_hp = state.foe_hp() * 0.5 * small
 		minion.hp = minion.max_hp
-		minion.atk = Data.enemy_atk(d) * 0.6 * small
+		minion.atk = state.foe_atk() * 0.6 * small
 		minion.interval = info.interval
 		minion.reach = float(info.range) + 8.0 * i
 		minion.speed = info.speed
@@ -2941,7 +2984,6 @@ func _ripen(unit: Unit, dt: float) -> void:
 
 ## World Tree bears fruit: the fruits grow right in front of the team's front hero, so everyone can reach them.
 func _fruit(tree: Unit, count: int) -> void:
-	var d := state.fight_depth()
 	var info: Dictionary = Data.ENEMIES.linhqua
 	var lead := 0.0
 	for ally in _alive(heroes):
@@ -2953,7 +2995,7 @@ func _fruit(tree: Unit, count: int) -> void:
 		pod.master = tree
 		pod.tint = tree.tint
 		pod.size = info.scale
-		pod.max_hp = Data.enemy_hp(d) * float(info.hp)
+		pod.max_hp = state.foe_hp() * float(info.hp)
 		pod.hp = pod.max_hp
 		pod.atk = 0.0
 		pod.interval = info.interval
@@ -2969,7 +3011,6 @@ func _fruit(tree: Unit, count: int) -> void:
 
 ## Young Sporefolk crawl out of the body of a Sporefolk (or mushroom boss) that just died.
 func _bud(parent: Unit, order: int) -> void:
-	var d := state.fight_depth()
 	var info: Dictionary = Data.ENEMIES.conam
 	var bud := Unit.new()
 	bud.kind = "conam"
@@ -2977,9 +3018,9 @@ func _bud(parent: Unit, order: int) -> void:
 	bud.bud = true
 	bud.tint = parent.tint
 	bud.size = float(info.scale) * Data.BUD_SCALE
-	bud.max_hp = Data.enemy_hp(d) * float(info.hp) * Data.BUD_HP
+	bud.max_hp = state.foe_hp() * float(info.hp) * Data.BUD_HP
 	bud.hp = bud.max_hp
-	bud.atk = Data.enemy_atk(d) * float(info.atk) * Data.BUD_ATK
+	bud.atk = state.foe_atk() * float(info.atk) * Data.BUD_ATK
 	bud.interval = info.interval
 	bud.reach = float(info.range) + 6.0 * order
 	bud.speed = float(info.speed) * Data.ENEMY_PACE
@@ -3010,6 +3051,8 @@ func _heal_rate(unit: Unit) -> float:
 	if not unit.is_ally():
 		return 1.0
 	var rate := 1.0 - Data.FLOOD_CHOKE / 100.0 if flood > 0.0 else 1.0
+	if law == "gloom":
+		rate *= 1.0 - Tower.GLOOM_CHOKE / 100.0
 	return rate * (1.0 - Data.SCORCH_CHOKE / 100.0) if unit.dotted("burn") else rate
 
 
@@ -3209,7 +3252,9 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		event.emit("dodge", {"unit": target})
 		return
 	if crit:
-		damage *= 2.0 + source.mod("crit_dmg") / 100.0
+		damage *= 2.0 + source.mod("crit_dmg") / 100.0 + (Tower.GLOOM_CRIT / 100.0 if law == "gloom" and source.is_ally() else 0.0)
+	if law != "":
+		damage *= _law_damage(source)
 	damage *= 1.0 - source.buff("sand") / 100.0
 	if target.buff("clean") > 0.0 and tag in ["poison", "burn", "lava", "scorch"]:
 		return
@@ -3395,8 +3440,8 @@ func _kill(unit: Unit) -> void:
 	if unit.spoils <= 0.0:
 		return
 	state.kills += 1
-	if state.secret >= 0 or state.trial_hero >= 0:
-		# Secret realms and the Grounds of Inheritance give no experience or spirit stones; rewards are in the boss's box.
+	if not state.on_road():
+		# Secret realms, the tower and the Grounds of Inheritance give no experience or spirit stones; rewards are in the boss's box.
 		return
 	var d := state.current_depth()
 	var worth: float = [1.0, 3.5, 12.0, 24.0][unit.rank] * (Data.BUD_WORTH if unit.bud else 1.0)

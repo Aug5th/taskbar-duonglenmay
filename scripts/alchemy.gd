@@ -223,11 +223,13 @@ static func describe(loot: Dictionary) -> Dictionary:
 		"recipe":
 			return {"name": Loc.t("LOOT_RECIPE") % Loc.t(PILLS[id].name), "foot": Loc.t("LOOT_RECIPE_FOOT"), "color": Color("ffb0e0"), "icon": "scroll", "tint": PILLS[id].color}
 		"core":
-			return {"name": Loc.t(CORE_NAMES[id]), "foot": Loc.t("UI_POCKET_GOODS"), "color": Color(SECRETS[id].tint), "icon": "core", "tint": SECRETS[id].tint}
+			return {"name": Loc.t(CORE_NAMES[id]), "foot": _amount(loot, "UI_POCKET_GOODS"), "color": Color(SECRETS[id].tint), "icon": "core", "tint": SECRETS[id].tint}
 		"seed":
 			return {"name": Loc.t("LOOT_SEED") % Loc.t(HERBS[id].name), "foot": Loc.t("STEP_HERB"), "color": Color(HERBS[id].color), "icon": "seed", "tint": HERBS[id].color}
 		"scroll":
-			return {"name": Loc.t("LOOT_SCROLL"), "foot": Loc.t("LOOT_SCROLL_FOOT"), "color": Color("ffd98a"), "icon": "page", "tint": "ffd98a"}
+			return {"name": Loc.t("LOOT_SCROLL"), "foot": _amount(loot, "LOOT_SCROLL_FOOT"), "color": Color("ffd98a"), "icon": "page", "tint": "ffd98a"}
+		"marrow":
+			return {"name": Loc.t("UI_PEN_MARROW"), "foot": _amount(loot, "UI_PEN"), "color": Color("5fc8f0"), "icon": "marrow", "tint": "5fc8f0"}
 		"iron":
 			return {"name": Loc.t("LOOT_IRON"), "foot": "+%d · %s" % [int(loot.count), Loc.t("UI_TIER") % (id + 1)], "color": IRON, "icon": "iron", "tint": IRON.to_html(false)}
 		"herb":
@@ -238,3 +240,8 @@ static func describe(loot: Dictionary) -> Dictionary:
 		"pill":
 			return {"name": Loc.t(PILLS[id].name), "foot": Loc.t("UI_POCKET_PILLS"), "color": Color(PILLS[id].color), "icon": "pill", "tint": PILLS[id].color}
 	return {"name": Loc.t("UI_STAT_GOLD"), "foot": "", "color": Color("6fe0e0"), "icon": "coin", "tint": "6fe0e0"}
+
+
+## How many there are if a reward comes in a pile, otherwise where it belongs.
+static func _amount(loot: Dictionary, place: String) -> String:
+	return "+%d" % int(loot.count) if loot.has("count") else Loc.t(place)

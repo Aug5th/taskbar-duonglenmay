@@ -7,6 +7,7 @@ const Sim := preload("res://scripts/battle_sim.gd")
 const Sprites := preload("res://scripts/sprites.gd")
 const Skills := preload("res://scripts/skills.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
+const Tower := preload("res://scripts/tower.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
@@ -215,7 +216,7 @@ func _trial() -> Dictionary:
 func _is_day() -> bool:
 	if _in_trial():
 		return false
-	return Data.is_day(sim.state.night) if sim.state.secret < 0 else bool(Alchemy.SECRETS[sim.state.secret].day)
+	return Data.is_day(sim.state.scene_night()) if sim.state.secret < 0 else bool(Alchemy.SECRETS[sim.state.secret].day)
 
 
 ## The land being drawn. A secret realm may borrow the scenery of a land on the main road.
@@ -223,7 +224,7 @@ func _land() -> Data.Land:
 	if _in_trial():
 		return Data.Land.NIGHT
 	if sim.state.secret < 0:
-		return Data.theme(sim.state.night)
+		return Data.theme(sim.state.scene_night())
 	return Alchemy.SECRETS[sim.state.secret].get("land", Data.Land.DAY if _is_day() else Data.Land.NIGHT)
 
 
@@ -239,7 +240,7 @@ func _is_desert() -> bool:
 func _sun_goal() -> float:
 	if not _is_desert():
 		return _sun_time
-	return Data.sun_time(sim.state.night, sim.state.stage) if sim.state.secret < 0 else _secret_journey()
+	return Data.sun_time(sim.state.scene_night(), sim.state.scene_stage()) if sim.state.secret < 0 else _secret_journey()
 
 
 func _is_ocean() -> bool:
@@ -249,7 +250,7 @@ func _is_ocean() -> bool:
 func _depth_goal() -> float:
 	if not _is_ocean():
 		return _depth
-	return Data.sea_depth(sim.state.night, sim.state.stage) if sim.state.secret < 0 else _secret_journey()
+	return Data.sea_depth(sim.state.scene_night(), sim.state.scene_stage()) if sim.state.secret < 0 else _secret_journey()
 
 
 func _is_forest() -> bool:
@@ -259,7 +260,7 @@ func _is_forest() -> bool:
 func _grove_goal() -> float:
 	if not _is_forest():
 		return _grove
-	return Data.wood_depth(sim.state.night, sim.state.stage) if sim.state.secret < 0 else _secret_journey()
+	return Data.wood_depth(sim.state.scene_night(), sim.state.scene_stage()) if sim.state.secret < 0 else _secret_journey()
 
 
 func _is_volcano() -> bool:
@@ -269,7 +270,7 @@ func _is_volcano() -> bool:
 func _climb_goal() -> float:
 	if not _is_volcano():
 		return _climb
-	return Data.climb(sim.state.night, sim.state.stage) if sim.state.secret < 0 else _secret_journey()
+	return Data.climb(sim.state.scene_night(), sim.state.scene_stage()) if sim.state.secret < 0 else _secret_journey()
 
 
 ## Remove the scene name being shown; used when the battle is only the main menu's backdrop.
@@ -291,6 +292,9 @@ func _show_title(night: int, stage: int) -> void:
 			"foot": Loc.t("BATTLE_TRIAL_FOOT") % Loc.t(Data.HEROES[sim.state.trial_hero].name),
 		}
 		return
+	if sim.state.tower > 0:
+		_show_tower_title(sim.state.tower)
+		return
 	if sim.state.secret >= 0:
 		_show_secret_title(sim.state.secret, sim.state.secret_scene, sim.state.secret_stage)
 		return
@@ -306,6 +310,19 @@ func _show_title(night: int, stage: int) -> void:
 			"scene": false, "big": Loc.t("BATTLE_STAGE") % [stage, Data.STAGES_PER_NIGHT],
 			"small": warning if last else "", "foot": "",
 		}
+
+
+## The first floor of every flight reminds the player of the law in force.
+func _show_tower_title(level: int) -> void:
+	var name := Loc.t("UI_TOWER_FLOOR") % level
+	if level == Tower.flight_start(level):
+		_title = {
+			"scene": true, "big": name.to_upper(), "small": Loc.t("UI_TOWER_LAW") % Loc.t(Tower.law(level).name),
+			"foot": Tower.law_text(level),
+		}
+		return
+	var warning := Loc.t("BATTLE_GIANT_WAITS") if Tower.is_giant(level) else Loc.t("BATTLE_BOSS_WAITS")
+	_title = {"scene": false, "big": name, "small": warning if level == Tower.boss_floor(level) else "", "foot": ""}
 
 
 func _show_secret_title(index: int, scene: int, stage: int) -> void:
@@ -873,6 +890,9 @@ func _on_event(kind: String, info: Dictionary) -> void:
 				_burst(head + Vector2(0, 26), Color("ffe9a0"), 40, 190.0)
 		"stage_start":
 			_show_title(info.night, info.stage)
+		"fury":
+			_shake = 0.8
+			banner(Loc.t("BATTLE_TOWER_FURY"))
 		"boss_intro", "stele":
 			_title = {}
 			_banner_time = 0.0
@@ -886,6 +906,9 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			var lost := int(info.night)
 			if info.trial >= 0:
 				banner(Loc.t("BATTLE_TRIAL_WIPE") % Loc.t(Data.HEROES[info.trial].name))
+				return
+			if info.tower > 0:
+				banner(Loc.t("BATTLE_TOWER_WIPE") % info.tower)
 				return
 			if info.secret >= 0:
 				var name: String = Loc.t(Alchemy.SECRETS[info.secret].name)
@@ -1264,14 +1287,17 @@ func _draw_boss_intro(t: float) -> void:
 	var night := sim.state.night
 	var rank_name := Loc.t("BATTLE_GIANT_OF") % Data.chapter(night) if giant else Loc.t("BATTLE_BOSS_OF") % Data.scene_label(night)
 	var place := Data.night_name(night)
-	if sim.state.secret >= 0:
+	if sim.state.tower > 0:
+		rank_name = Loc.t("BATTLE_TOWER_BOSS") % sim.state.tower
+		place = Loc.t("UI_TOWER")
+	elif sim.state.secret >= 0:
 		rank_name = Loc.t("BATTLE_BOSS_OF_SECRET") % sim.state.secret_scene
 		place = "%s · %s" % [Loc.t(Alchemy.SECRETS[sim.state.secret].name), Loc.t(Alchemy.SECRETS[sim.state.secret].scenes[sim.state.secret_scene - 1])]
 	elif _in_trial():
 		rank_name = Loc.t(sim._master().title)
 		place = Loc.t("UI_TRIAL_PLACE")
 	_text(Vector2(middle, -24), "%s · %s" % [rank_name, place], 13, Color("ffd9b0", late))
-	if giant and night == Data.LAST_NIGHT and sim.state.secret < 0:
+	if giant and night == Data.LAST_NIGHT and sim.state.on_road():
 		var gear := sim.state.heaven_gear()
 		var ready: bool = gear.have >= gear.need
 		_text(Vector2(middle, -8), Loc.t("UI_AWE_READY") if ready else Loc.t("UI_AWE") % [gear.have, gear.need], 12, Color("a8f0a0" if ready else "ff9d86", late))
@@ -1460,7 +1486,7 @@ func _draw_cards(t: float) -> void:
 			var shown := item
 			if not settled and item.kind == "egg":
 				shown = {"kind": "egg", "id": int(since * 16.0) % Companions.SPECIES.size()}
-			elif not settled and item.kind != "iron":
+			elif not settled and sim.state.secret >= 0:
 				var roll := int(since * 16.0) + i * 2
 				shown = {"kind": ["core", "seed", "recipe", "gold"][roll % 4], "id": sim.state.secret * (2 if roll % 4 == 1 else 1)}
 			var info := Alchemy.describe(shown)
@@ -1733,9 +1759,11 @@ func _draw_scenery() -> void:
 	# The second half of the ocean chapter passes through a sunken ancient city: stone pillars replace wrecks.
 	# The second half of the old forest chapter passes through the Vu tribe's land: totem poles replace tree roots.
 	# The second half of the volcano chapter passes the ruined earthfire forge: old forges replace obsidian.
-	var ruins := Data.scene_of(sim.state.night) > 5 if sim.state.secret < 0 else sim.state.secret_scene > 2
+	var ruins := Data.scene_of(sim.state.scene_night()) > 5 if sim.state.secret < 0 else sim.state.secret_scene > 2
 	for i in range(first, first + int(Sim.WIDTH / span) + 4):
 		var x := i * span - sim.scroll + float(hash(i * 7 + 1) % 34)
+		if sim.state.tower > 0:
+			break
 		if _fire > 0.5:
 			match hash(i * 31 + 5) % 8:
 				0:
@@ -1819,7 +1847,52 @@ func _draw_scenery() -> void:
 				_draw_stone(x)
 			_:
 				_draw_stone(x)
+	if sim.state.tower > 0:
+		_draw_gallery()
 	_draw_motes()
+
+
+## Inside the tower: an open gallery of stone columns and hanging lanterns, with the land of this floor beyond it.
+func _draw_gallery() -> void:
+	var law := Color(Tower.law(sim.state.tower).color)
+	var stone := _mix(Color("4a5070"), Color("8f8aa0")).lerp(law, 0.12)
+	var light := stone.lightened(0.28)
+	var dark := stone.darkened(0.45)
+	# Balustrade behind the fighters.
+	draw_rect(Rect2(0, -22, Sim.WIDTH, 5), INK)
+	draw_rect(Rect2(0, -21, Sim.WIDTH, 3), light)
+	var step := 22.0
+	var shift := fposmod(sim.scroll * 0.7, step)
+	for i in int(Sim.WIDTH / step) + 2:
+		var x := roundf(i * step - shift)
+		draw_rect(Rect2(x, -17, 7, 14), INK)
+		draw_rect(Rect2(x + 1, -17, 5, 14), stone)
+	draw_rect(Rect2(0, -5, Sim.WIDTH, 5), dark)
+	# Columns, with a lantern in the middle of every bay.
+	var span := 156.0
+	var first := int(floor(sim.scroll * 0.7 / span)) - 1
+	for i in range(first, first + int(Sim.WIDTH / span) + 4):
+		var x := roundf(i * span - sim.scroll * 0.7)
+		draw_rect(Rect2(x - 11, -HEIGHT, 22, HEIGHT), INK)
+		draw_rect(Rect2(x - 9, -HEIGHT, 18, HEIGHT), stone)
+		draw_rect(Rect2(x - 7, -HEIGHT, 4, HEIGHT), light)
+		draw_rect(Rect2(x + 5, -HEIGHT, 4, HEIGHT), dark)
+		for band: float in [-HEIGHT + 14.0, -11.0]:
+			draw_rect(Rect2(x - 15, band - 1, 30, 11), INK)
+			draw_rect(Rect2(x - 13, band + 1, 26, 7), light)
+		# The rune of the law glows on each column.
+		var pulse := 0.55 + 0.35 * sin(_time * 2.0 + i)
+		draw_rect(Rect2(x - 2, -76, 4, 18), Color(law, pulse))
+		draw_rect(Rect2(x - 5, -70, 10, 3), Color(law, pulse))
+		var lamp := Vector2(x + span * 0.5 + sin(_time * 1.3 + i) * 2.0, -HEIGHT + 30.0)
+		draw_line(Vector2(x + span * 0.5, -HEIGHT + 10.0), lamp, INK, 2.0)
+		draw_circle(lamp + Vector2(0, 7), 17.0, Color(law, 0.16 * pulse))
+		draw_rect(Rect2((lamp + Vector2(-7, 0)).round(), Vector2(14, 15)), INK)
+		draw_rect(Rect2((lamp + Vector2(-5, 2)).round(), Vector2(10, 11)), law.lerp(Color.WHITE, 0.25 + 0.2 * pulse))
+	# Beam carrying the floor above.
+	draw_rect(Rect2(0, -HEIGHT, Sim.WIDTH, 11), INK)
+	draw_rect(Rect2(0, -HEIGHT, Sim.WIDTH, 9), dark)
+	draw_rect(Rect2(0, -HEIGHT + 6, Sim.WIDTH, 2), light)
 
 
 ## At night glowing spirit energy rises from the ground; by day peach blossom petals drift on the wind.

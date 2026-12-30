@@ -275,6 +275,8 @@ func _line(text: String, size_px: int, color: Color) -> Label:
 
 
 static func _place_name(saved: State) -> String:
+	if saved.tower > 0:
+		return "%s · %s" % [Loc.t("UI_TOWER"), Loc.t("UI_TOWER_FLOOR") % saved.tower]
 	if saved.secret >= 0:
 		return "%s %d" % [Loc.t(Alchemy.SECRETS[saved.secret].name), saved.secret_scene]
 	return "%s · %s" % [Data.scene_label(saved.night), Data.night_name(saved.night)]

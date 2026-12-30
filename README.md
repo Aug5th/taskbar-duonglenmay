@@ -9,6 +9,7 @@ the scenes on its own while you work; you look in to change gear, train, pick sk
 - Secret realms, a herb garden, alchemy and realm breakthroughs
 - Hidden treasures ranked on an ancient stele
 - Spirit pets: 6 species hatched from boss eggs, each with its own skill, talents and team passive; rare bloodlines to hunt
+- An endless tower after the last boss: a new land and law every 10 floors, one-time boss boxes, a record to beat
 - Rewards for up to 8 hours away
 - English and Vietnamese
 

@@ -257,6 +257,7 @@ func _run() -> void:
 	check(main.ui._panel.size == Vector2(560, 276), "trang 5 vừa khung %s" % main.ui._panel.size)
 	state.best_depth = 5
 	state.go_to(2)
+	await _test_tower(state)
 	await _test_stele(state)
 	await _test_language(state)
 	# The battle keeps running while the UI is tested, so re-enter the scene from the start before any stage can be cleared.
@@ -453,6 +454,7 @@ func _test_language(state: RefCounted) -> void:
 			await _frames(2)
 			_check_page(code, "bí cảnh %d" % secret)
 			_check_map(code)
+		await _check_tower_words(state, code)
 		await _check_stele(state, code)
 		main.ui.open_tab(4)
 		await _frames(3)
@@ -613,7 +615,7 @@ func _test_dock(state: RefCounted) -> void:
 	sim.restart_stage()
 	sim.night_title = false
 	sim.phase = sim.Phase.FIGHT
-	var foe: RefCounted = sim._enemy({"kind": "slime", "rank": 0}, 0)
+	var foe: RefCounted = sim._enemy({"kind": "slime", "rank": 0})
 	foe.x = 450.0
 	foe.max_hp = 1e30
 	foe.hp = 1e30
@@ -925,6 +927,85 @@ func _check_page(code: String, page: String, talk := true) -> void:
 		for line: Array in spot.get("tip", []):
 			if code == "EN" and viet.search(str(line[0])) != null:
 				check(false, "EN: chú thích ở trang %s còn chữ lạ: %s" % [page, line[0]])
+
+
+## The tower page closed, open and while climbing, in every land.
+func _check_tower_words(state: RefCounted, code: String) -> void:
+	var depth: int = state.best_depth
+	main.ui._map_tower = true
+	for open: bool in [false, true]:
+		state.best_depth = 300 if open else 260
+		for land in 6 if open else 1:
+			state.tower_best = 300 + land * 10
+			for page in 3 if open else 1:
+				main.ui._view_floor = 301 + land * 10 - (5 if page == 1 else 0)
+				state.tower = 304 + land * 10 if page == 2 else 0
+				main.ui._dirty = true
+				await _frames(2)
+				_check_page(code, "tháp vùng %d kiểu %d" % [land, page])
+	state.tower = 0
+	state.tower_best = 0
+	state.tower_seen = false
+	state.best_depth = depth
+	main.ui._map_tower = false
+
+
+## Opens the tower from the reminder, enters, climbs a floor and leaves, all by clicking.
+func _test_tower(state: RefCounted) -> void:
+	var kept := {"depth": state.best_depth, "night": state.night, "stage": state.stage, "stele": state.stele, "news": state.stele_news.duplicate()}
+	if main.ui.tab != 3:
+		main.ui.open_tab(3)
+	state.stele_news.clear()
+	state.best_depth = 100
+	state.changed.emit()
+	await _frames(3)
+	check(_named("map_tower") == null, "chưa tới màn 6 thì chưa thấy nút Tháp")
+	state.best_depth = 260
+	state.changed.emit()
+	await _frames(3)
+	await _press(_named("map_tower"))
+	check(_named("tower_enter").disabled and _has_text("Hạ Viêm Ngục Hỏa Long"), "tới màn 6 thì xem được nhưng chưa vào được")
+	main.ui.open_tab(3)
+	state.best_depth = 300
+	state.changed.emit()
+	await _frames(3)
+	check(main.ui.state.tower_open() and not state.tower_seen, "phá đảo thì tháp mở")
+	main.ui._quest.pressed.emit()
+	await _frames(3)
+	check(main.ui._map_tower and state.tower_seen and _named("map_tower").button_pressed and not _named("map_main").button_pressed, "bấm lời nhắc thì tới trang tháp")
+	check(_named("tower_back").disabled and _named("tower_next").disabled, "mới mở thì chỉ có một chặng")
+	await _press(_named("tower_enter"))
+	check(state.tower == 1 and _named("tower_leave") != null and _named("tower_enter") == null and _has_button("Rời tháp"), "vào tháp")
+	state.on_stage_cleared()
+	await _frames(3)
+	check(main.ui._stage_label.text.contains("Tầng 2"), "thanh dưới ghi tầng đang leo: %s" % main.ui._stage_label.text)
+	await _press(_named("tower_leave"))
+	check(state.tower == 0 and state.tower_best == 1, "rời tháp giữ kỷ lục")
+	state.tower_best = 12
+	state.changed.emit()
+	main.ui.open_tab(3)
+	main.ui.open_tab(3)
+	await _frames(3)
+	await _press(_named("map_tower"))
+	check(main.ui._view_floor == 11, "mở ra là chặng cao nhất")
+	await _press(_named("tower_back"))
+	check(main.ui._view_floor == 6 and not _named("tower_next").disabled, "lùi về chặng dưới")
+	await _press(_named("tower_enter"))
+	check(state.tower == 6, "vào từ chặng đã chọn")
+	await _press(_named("map_secret"))
+	check(not main.ui._map_tower and main.ui._map_secret, "từ tháp sang bí cảnh")
+	main.ui._climb.pressed.emit()
+	await _frames(3)
+	check(state.tower == 0, "nút trên thanh dưới cũng rời tháp")
+	main.ui.open_tab(3)
+	state.tower_best = 0
+	state.tower_seen = false
+	state.best_depth = kept.depth
+	state.night = kept.night
+	state.stage = kept.stage
+	state.stele_news = kept.news
+	state.changed.emit()
+	await _frames(3)
 
 
 ## Scene names sit right under their slot, touching no other slot, other name or the map edge.

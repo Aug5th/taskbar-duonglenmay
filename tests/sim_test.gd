@@ -2,7 +2,8 @@ extends SceneTree
 ## Run: godot --headless --path . --script res://tests/sim_test.gd
 ## Checks the logic, then quickly simulates 60 minutes of play to view progress.
 ## Add "-- --only=logic", "-- --only=7" (seed number) or "-- --only=teams" to run each part separately
-## in parallel. "--only=teams-N" runs only part N (0..3) of the team lineups.
+## in parallel. "--only=teams-N" runs only part N (0..3) of the team lineups,
+## "--only=teams-N/M" part N of M.
 ## "--only=path-N" plays through all of realm N (0..4) to measure breakthrough time; runs only when named.
 
 const Data := preload("res://scripts/data.gd")
@@ -18,6 +19,7 @@ const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
 const Companions := preload("res://scripts/companions.gd")
+const Tower := preload("res://scripts/tower.gd")
 
 ## The great bosses' own moves, cast once at half HP rather than being in the skill rotation.
 const RAGES := ["saobao", "haikhieu", "ketqua", "longviem"]
@@ -103,6 +105,11 @@ func _initialize() -> void:
 		_test_volcano_traits()
 		_test_volcano_bosses()
 		_test_finale()
+		_test_tower_data()
+		_test_tower_climb()
+		_test_tower_save()
+		_test_tower_battle()
+		_test_tower_laws()
 		_test_relic_data()
 		_test_stele()
 		_test_stele_save()
@@ -1596,9 +1603,10 @@ static func _grown(s: State, herb: int) -> int:
 
 ## Lets every team play 30 minutes, to see which teams are too strong or too weak.
 func _simulate_teams(part: String) -> void:
+	var parts := int(part.get_slice("/", 1)) if "/" in part else 4
 	var teams := _all_teams()
 	for index in teams.size():
-		if part != "" and index % 4 != int(part):
+		if part != "" and index % parts != int(part.get_slice("/", 0)):
 			continue
 		var depths: Array[int] = []
 		var engaged := 0
@@ -3722,7 +3730,10 @@ func _mated(species: String, form: int, talent := -1, owner := 1, line: Array[in
 
 
 func _foe(sim: Sim, kind: String, x: float, rank := 0) -> Sim.Unit:
-	var foe := sim._enemy({"kind": kind, "rank": rank}, 100)
+	var foe := sim._enemy({"kind": kind, "rank": rank})
+	# As strong as an enemy of depth 100.
+	foe.atk *= Data.enemy_atk(100) / sim.state.foe_atk()
+	foe.bark *= Data.enemy_hp(100) / sim.state.foe_hp()
 	foe.x = x
 	foe.max_hp = 1e12
 	foe.hp = 1e12
@@ -5289,3 +5300,213 @@ func _test_change_gear() -> void:
 	s.unequip(0, "weapon")
 	check(is_equal_approx(s.hero_power(0) / power - 1.0, cost) and is_same(s.bag[-1], old) and not s.can_unequip(0, "weapon"), "tháo thật thì mất đúng chừng đó")
 	check(is_same(s.bag[s.choices_for(0, "weapon").filter(func(choice: Dictionary) -> bool: return is_same(s.bag[choice.index], old))[0].index], old), "món vừa tháo có trong danh sách để mặc lại")
+
+
+# --- Heavenreach Tower ------------------------------------------------------
+
+## A player who has beaten the game.
+func _climber() -> State:
+	var s := State.new()
+	s.rng.seed = 5
+	s.settings.auto_equip = false
+	s.stele = true
+	s.best_depth = Data.depth(Data.LAST_NIGHT + 1, 1)
+	return s
+
+
+func _test_tower_data() -> void:
+	check(Tower.LAWS.size() == Data.Land.size() and Tower.LAND_FLOORS % Tower.FLIGHT == 0, "mỗi vùng đất một luật")
+	check(Tower.FLIGHT == Data.STAGES_PER_NIGHT, "một chặng tháp dài bằng một cảnh")
+	var s := _climber()
+	var bosses := {}
+	for level in range(1, 401):
+		s.tower = level
+		var night := s.scene_night()
+		check(night >= 1 and night <= Data.LAST_NIGHT and s.scene_stage() == (level - 1) % 5 + 1, "tầng %d mượn cảnh %d" % [level, night])
+		check(Data.theme(night) == Tower.law_index(level), "tầng %d: cảnh và luật cùng một vùng" % level)
+		var last := s.wave_enemies(Data.WAVES_PER_STAGE)
+		check(last[0].rank == (3 if level % 10 == 0 else 2 if level % 5 == 0 else 1), "tầng %d có đúng hạng trùm: %s" % [level, last[0]])
+		check(s.is_boss_stage() == (level % 5 == 0) and s.is_boss_next() == (level % 5 == 4) and s.is_first_stage() == (level % 5 == 1), "tầng %d ở đúng chỗ trong chặng" % level)
+		check(Tower.foe_hp(level + 1) > Tower.foe_hp(level) and Tower.foe_atk(level + 1) > Tower.foe_atk(level) and is_finite(Tower.foe_hp(level)), "tầng %d yếu hơn tầng sau" % level)
+		check(not Tower.law_text(level).contains("%s"), "luật tầng %d điền đủ số" % level)
+		if level % 5 == 0:
+			bosses[last[0].kind] = true
+			for loot in s.tower_goods(level):
+				if loot.kind != "heaven":
+					check(Alchemy.describe(loot).foot != "", "phần thưởng %s có chú thích" % loot.kind)
+		else:
+			check(s.tower_goods(level).is_empty(), "tầng %d không có hộp" % level)
+	check(bosses.size() >= 6 + 5 * 5 + 3, "leo đủ lâu thì gặp đủ trùm các màn: %d" % bosses.size())
+
+
+func _test_tower_climb() -> void:
+	var s := State.new()
+	check(not s.tower_open() and not s.enter_tower(1), "chưa phá đảo thì tháp đóng")
+	s = _climber()
+	s.night = 40
+	s.stage = 3
+	check(s.tower_open() and not s.enter_tower(6) and not s.enter_tower(0) and not s.enter_tower(2), "chỉ vào được đầu chặng đã mở")
+	check(s.enter_tower(1) and s.tower == 1 and not s.on_road(), "vào tầng 1")
+	var keys := {}
+	for level in 30:
+		keys[s.place_key()] = true
+		s.on_stage_cleared()
+	check(keys.size() == 30 and s.tower == 31 and s.tower_best == 30 and s.night == 40 and s.stage == 3, "leo 30 tầng, đường chính giữ nguyên")
+	check(s.stele_due() == false and s.relic_loot().is_empty() and s.egg_loot().is_empty(), "trong tháp không rơi đồ của đường chính")
+	s.settings.auto_advance = true
+	s.tower = 33
+	s.on_party_wiped()
+	check(s.tower == 0 and s.tower_best == 30 and s.night == 40 and s.stage == 1 and s.settings.auto_advance, "ngã thì về đúng cảnh cũ, giữ kỷ lục và cài đặt")
+	check(s.tower_door() == 31 and s.enter_tower(31) and s.enter_tower(1) and s.enter_tower(16), "vào lại được từ mọi chặng đã mở")
+	for i in s.heroes.size():
+		s.heroes[i].realm = 8
+	check(s.enter_secret(0, 1) and s.tower == 0, "vào bí cảnh là rời tháp")
+	check(s.enter_tower(1) and s.secret == -1, "vào tháp là rời bí cảnh")
+	check(s.go_to(5) and s.tower == 0, "chọn cảnh trên bản đồ là rời tháp")
+
+	# Each box opens only once.
+	s.tower_best = 4
+	var box := s.roll_tower_box(5)
+	check(box.map(func(loot: Dictionary) -> String: return loot.kind) == ["iron", "core", "marrow"], "hộp trùm: %s" % [box])
+	var had := [s.irons[-1], s.cores[-1], s.marrow]
+	for loot in box:
+		s.gain_loot(loot)
+	check([s.irons[-1] - had[0], s.cores[-1] - had[1], s.marrow - had[2]] == [Tower.BOSS_IRON, Tower.BOSS_CORES, Tower.BOSS_MARROW], "nhận đủ số lượng trong hộp")
+	s.record_floor(5)
+	check(s.roll_tower_box(5).is_empty(), "hộp đã mở thì không mở lại")
+	box = s.roll_tower_box(10)
+	check(box.size() == 3 and int(box[0].rarity) == 4 and Data.tier_of(box[0]) == Data.TIERS - 1, "đại trùm cho một món Thiên bậc cuối")
+	var scrolls := s.scrolls
+	s.gain_loot(box[1])
+	check(s.scrolls == scrolls + Tower.GIANT_SCROLLS, "nhận đủ Tàn Quyển")
+	var eggs := s.eggs.size() + s.ready_eggs.size() + int(not s.nest.is_empty())
+	s.gain_loot(box[2])
+	check(s.eggs.size() + s.ready_eggs.size() + int(not s.nest.is_empty()) == eggs + 1, "nhận một quả trứng")
+
+
+func _test_tower_save() -> void:
+	var s := _climber()
+	s.save_path = "user://save_tower_test.json"
+	s.tower_best = 27
+	s.tower_seen = true
+	s.enter_tower(26)
+	s.tower = 28
+	s.save()
+	var back := State.new()
+	back.save_path = s.save_path
+	back.load_game()
+	check(back.tower == 28 and back.tower_best == 27 and back.tower_seen, "lưu và mở lại đúng tầng đang leo")
+	var data := s.to_dict().duplicate(true)
+	data.tower = 500
+	_write(s.save_path, data)
+	back.load_game()
+	check(back.tower == 28, "tầng lưu sai thì về tầng kế kỷ lục: %d" % back.tower)
+	data.best_depth = 100
+	_write(s.save_path, data)
+	back.load_game()
+	check(back.tower == 0, "chưa phá đảo thì không ở trong tháp")
+	for key: String in ["tower", "tower_best", "tower_seen"]:
+		data.erase(key)
+	data.best_depth = s.best_depth
+	_write(s.save_path, data)
+	back.load_game()
+	check(back.tower == 0 and back.tower_best == 0 and not back.tower_seen and back.tower_open(), "bản lưu cũ đã phá đảo thì tháp mở sẵn")
+	back.reset()
+	check(back.tower == 0 and back.tower_best == 0 and not back.tower_open(), "chơi lại từ đầu thì tháp đóng")
+	DirAccess.remove_absolute(s.save_path)
+
+
+## Really fights the first floors with a team far too strong for them.
+func _test_tower_battle() -> void:
+	var s := _climber()
+	for hero in s.heroes:
+		hero.level = 270
+		hero.realm = 8
+		hero.train = Data.MAX_TRAIN
+		for slot in Data.SLOTS:
+			hero.equip[slot] = s.make_item(slot, 4, 340)
+	s.enter_tower(1)
+	var sim := Sim.new(s)
+	s.changed.connect(sim.refresh_stats)
+	var boxes := []
+	sim.event.connect(func(kind: String, info: Dictionary) -> void:
+		if kind == "box_open":
+			boxes.append([s.tower, info.items.size()])
+		if kind in ["coin", "level"]:
+			check(false, "tháp không cho %s" % kind))
+	var ticks := 0
+	while s.tower < 7 and ticks < 30 * 900:
+		sim.step(1.0 / 30.0)
+		ticks += 1
+	check(s.tower == 7 and boxes == [[5, 3]] and s.tower_best == 6, "leo qua trùm tầng 5, mở một hộp: tầng %d %s" % [s.tower, boxes])
+	s.enter_tower(1)
+	while s.tower < 7 and s.tower > 0 and ticks < 30 * 1800:
+		sim.step(1.0 / 30.0)
+		ticks += 1
+	check(s.tower == 7 and boxes.size() == 1, "leo lại thì không có hộp nhưng vẫn đi tiếp: tầng %d %s" % [s.tower, boxes])
+	# Leaving while the box is opening still counts the floor and keeps the reward.
+	s.tower_best = 4
+	s.tower = 5
+	sim.restart_stage()
+	var marrow := s.marrow
+	while sim.phase != Sim.Phase.BOX and ticks < 30 * 2400:
+		sim.step(1.0 / 30.0)
+		ticks += 1
+	s.leave_tower()
+	sim.step(1.0 / 30.0)
+	check(s.tower == 0 and s.tower_best == 5 and s.marrow == marrow + Tower.BOSS_MARROW and sim.law == "", "rời tháp lúc hộp đang mở vẫn nhận thưởng")
+	# The fire dragon of floor 60 is a tower boss: no Dragon's Awe, whatever scene the main road is on.
+	s.night = Data.LAST_NIGHT
+	s.heroes[s.team[0]].equip.clear()
+	s.tower = 60
+	sim.restart_stage()
+	sim.wave = Data.WAVES_PER_STAGE
+	sim._spawn_wave()
+	check(sim.boss() != null and sim.boss().kind == Data.VOLCANO_GIANT and sim.boss().awe == 0, "rồng lửa trong tháp không có Long Uy")
+	check(sim.boss().skills == Data.boss_skills(Data.LAST_NIGHT) and is_equal_approx(sim.boss().max_hp, Tower.foe_hp(60) * Data.ENEMIES.hoalong.hp), "trùm tháp dùng đúng chiêu và máu")
+
+
+func _test_tower_laws() -> void:
+	var s := _climber()
+	s.team.assign([0, 1, 4])
+	s.tower = 1
+	var sim := Sim.new(s)
+	check(sim.law == "gale", "tầng 1 theo luật Cuồng Phong")
+	sim._spawn_wave()
+	var foe := sim.enemies[0]
+	var guard: Sim.Unit = sim.heroes.filter(func(u: Sim.Unit) -> bool: return u.melee)[0]
+	var archer: Sim.Unit = sim.heroes.filter(func(u: Sim.Unit) -> bool: return not u.melee)[0]
+	check(sim._law_damage(guard) == 1.0 and sim._law_damage(foe) == 1.0 and sim._heal_rate(guard) == 1.0, "luật tốc độ không đổi sát thương")
+	guard.cooldown = 0.0
+	foe.x = guard.x + 10.0
+	sim._act(guard, sim.enemies, 1.0, 0.0)
+	check(is_equal_approx(guard.cooldown, guard.interval / 1.25), "Cuồng Phong: đánh nhanh hơn 25%%: %s" % guard.cooldown)
+	sim.law = "gloom"
+	check(is_equal_approx(sim._heal_rate(guard), 0.6) and sim._heal_rate(foe) == 1.0, "U Minh: đội hồi máu ít hơn")
+	sim.law = "blaze"
+	check(is_equal_approx(sim._law_damage(foe), 1.15) and sim._law_damage(guard) == 1.0, "Liệt Nhật: quái đánh mạnh hơn")
+	sim.law = "brine"
+	check(is_equal_approx(sim._law_damage(guard), 1.2) and is_equal_approx(sim._law_damage(archer), 0.8) and sim._law_damage(foe) == 1.0, "Trọng Thủy: gần mạnh, xa yếu")
+	sim.law = "bloom"
+	guard.hp = guard.max_hp * 0.5
+	foe.hp = foe.max_hp * 0.5
+	sim._step_law(1.0)
+	check(is_equal_approx(guard.hp, guard.max_hp * 0.515) and is_equal_approx(foe.hp, foe.max_hp * 0.505), "Sinh Cơ: hai phe cùng hồi máu")
+	sim.law = "ember"
+	guard.hp = 0.5
+	sim._step_law(1.0)
+	check(is_equal_approx(foe.hp, foe.max_hp * 0.495) and guard.hp == 0.5 and not guard.dead, "Địa Hỏa: cả hai phe mất máu nhưng không chết vì nó")
+	var angry := []
+	sim.event.connect(func(kind: String, _info: Dictionary) -> void:
+		if kind == "fury":
+			angry.append(kind))
+	sim.siege = Tower.FURY_AFTER - 0.5
+	sim._step_law(1.0)
+	sim.siege = Tower.FURY_AFTER + 10.0
+	sim._step_law(1.0)
+	check(angry.size() == 1 and is_equal_approx(sim._law_damage(foe), 1.33), "đợt quá lâu thì quái đánh mạnh dần: %s" % sim._law_damage(foe))
+	sim._spawn_wave()
+	check(sim.siege == 0.0 and sim._law_damage(foe) == 1.0, "sang đợt mới thì tháp nguôi giận")
+	s.leave_tower()
+	sim.step(0.05)
+	check(sim.law == "", "ra ngoài thì hết luật")

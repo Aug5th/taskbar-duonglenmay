@@ -13,9 +13,12 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const Companions := preload("res://scripts/companions.gd")
+const Tower := preload("res://scripts/tower.gd")
 const SAVE_VERSION := 2
 ## Save version 1 used 10 stages per night.
 const V1_STAGES_PER_NIGHT := 10
+## place_key() of tower floors counts down from here, below every other place.
+const TOWER_KEY := -200000
 
 ## Save file; "" is a view-only state (main menu), save() writes nothing.
 var save_path := "user://save.json"
@@ -43,6 +46,11 @@ var secret_scene := 1
 var secret_stage := 1
 ## Farthest scene unlocked in each secret realm.
 var secret_open: Array[int] = []
+## The floor of the Heavenreach Tower being fought, 0 outside it, and the highest floor ever cleared.
+var tower := 0
+var tower_best := 0
+## Whether the player has opened the tower's page since it opened.
+var tower_seen := false
 ## Bosses killed in each secret realm since the search for its recipe began.
 var recipe_wait: Array[int] = []
 ## Ingredients and pills, numbered as in Alchemy.
@@ -130,6 +138,9 @@ func reset() -> void:
 	secret_scene = 1
 	secret_stage = 1
 	secret_open = _numbers(null, Alchemy.SECRETS.size(), 1)
+	tower = 0
+	tower_best = 0
+	tower_seen = false
 	recipe_wait = _numbers(null, Alchemy.SECRETS.size())
 	seeds = _numbers(null, Alchemy.HERBS.size())
 	cores = _numbers(null, Alchemy.PILLS.size())
@@ -378,6 +389,75 @@ func pill_steps(pill: int) -> Array[Dictionary]:
 	]
 
 
+# --- Heavenreach Tower ------------------------------------------------------
+
+## The tower opens for good once the last great boss has fallen.
+func tower_open() -> bool:
+	return has_finished()
+
+
+## Neither in a secret realm, the tower nor the Grounds of Inheritance.
+func on_road() -> bool:
+	return secret < 0 and tower == 0 and trial_hero < 0
+
+
+## The highest floor the tower can be entered from.
+func tower_door() -> int:
+	return Tower.flight_start(tower_best + 1)
+
+
+func can_enter_tower(level: int) -> bool:
+	return tower_open() and level >= 1 and level <= tower_door() and level == Tower.flight_start(level)
+
+
+func enter_tower(level: int) -> bool:
+	if not can_enter_tower(level):
+		return false
+	trial_hero = -1
+	secret = -1
+	tower = level
+	changed.emit()
+	return true
+
+
+## Return to the main road, resuming the unfinished scene from stage 1.
+func leave_tower() -> void:
+	if tower == 0:
+		return
+	tower = 0
+	stage = 1
+	changed.emit()
+
+
+## What the box of this floor holds. "heaven" stands for a random piece of top gear. Empty for a floor without a boss.
+func tower_goods(level: int) -> Array[Dictionary]:
+	if level % Tower.FLIGHT != 0:
+		return []
+	if Tower.is_giant(level):
+		return [{"kind": "heaven"}, {"kind": "scroll", "count": Tower.GIANT_SCROLLS}, {"kind": "egg", "id": Tower.law_index(level)}]
+	return [
+		{"kind": "iron", "id": Data.TIERS - 1, "count": Tower.BOSS_IRON},
+		{"kind": "core", "id": cores.size() - 1, "count": Tower.BOSS_CORES},
+		{"kind": "marrow", "count": Tower.BOSS_MARROW},
+	]
+
+
+## The Treasure Box of the boss just killed. Empty if this floor's box was already opened.
+func roll_tower_box(level: int) -> Array[Dictionary]:
+	if level <= tower_best:
+		return []
+	var result := tower_goods(level)
+	for i in result.size():
+		if result[i].kind == "heaven":
+			result[i] = roll_item(Data.TIERS - 1, 1.0, Data.RARITY_NAMES.size() - 1)
+	return result
+
+
+## A floor has just been cleared, even if the player left while its box was opening.
+func record_floor(level: int) -> void:
+	tower_best = maxi(tower_best, level)
+
+
 # --- Secret realms ----------------------------------------------------------
 
 ## Team members whose realm is not high enough to enter this secret realm.
@@ -393,6 +473,7 @@ func enter_secret(index: int, scene: int) -> bool:
 	if not can_enter(index, scene):
 		return false
 	trial_hero = -1
+	tower = 0
 	secret = index
 	secret_scene = scene
 	secret_stage = 1
@@ -451,11 +532,13 @@ func gain_loot(loot: Dictionary) -> void:
 			recipes[id] = true
 			notice.emit(Loc.t("NOTICE_RECIPE") % Loc.t(Alchemy.PILLS[id].name))
 		"core":
-			cores[id] += 1
+			cores[id] += int(loot.get("count", 1))
 		"seed":
 			seeds[id] += 1
 		"scroll":
-			scrolls += 1
+			scrolls += int(loot.get("count", 1))
+		"marrow":
+			marrow += int(loot.count)
 		"iron":
 			irons[id] += int(loot.count)
 			_auto_refine()
@@ -484,7 +567,7 @@ func relic_levels() -> Array[int]:
 
 ## Time for the Stele to descend: on the desert or farther along the main road and never seen it.
 func stele_due() -> bool:
-	return not stele and secret < 0 and trial_hero < 0 and night >= Relics.FALL_NIGHT
+	return not stele and on_road() and night >= Relics.FALL_NIGHT
 
 
 ## The Stele has just descended. Players who are already farther on see at once the clues they should have had.
@@ -518,7 +601,7 @@ func _learn_relic(id: String, level: int, by: String) -> void:
 ## The treasure held by the boss just killed, to add to the Treasure Box. Guaranteed on the first kill after the Stele descends.
 func relic_loot() -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if stele and secret < 0 and trial_hero < 0:
+	if stele and on_road():
 		for relic in Relics.RELICS:
 			if int(relic.get("night", 0)) == night and relic_level(relic.id) < Relics.Level.FOUND:
 				result.append({"kind": "relic", "relic": relic.id})
@@ -1020,8 +1103,8 @@ func enter_trial(index: int, id: String) -> bool:
 	if hero.trial.is_empty():
 		scrolls -= trial_cost(index)
 		hero.trial = {"id": id, "step": 1, "wit": 0, "boon": "", "tries": 0}
-	if secret >= 0:
-		secret = -1
+	secret = -1
+	tower = 0
 	stage = 1
 	trial_hero = index
 	changed.emit()
@@ -1180,7 +1263,7 @@ func drop_from_team(slot: int) -> bool:
 
 ## The egg held by the boss just killed, to add to the Treasure Box.
 func egg_loot() -> Array[Dictionary]:
-	if secret >= 0 or trial_hero >= 0:
+	if not on_road():
 		return []
 	if not "first" in egg_gifts:
 		if night == Companions.FIRST_NIGHT:
@@ -2141,36 +2224,56 @@ func current_depth() -> int:
 func place_key() -> int:
 	if trial_hero >= 0:
 		return -100000 - trial_hero
+	if tower > 0:
+		return TOWER_KEY - tower
 	return current_depth() if secret < 0 else -1 - (secret * 100 + secret_scene * 10 + secret_stage)
 
 
-## Difficulty of the stage being fought.
+## Difficulty of the stage being fought, outside the tower.
 func fight_depth() -> int:
 	return current_depth() if secret < 0 else Alchemy.scene_depth(secret, secret_scene, secret_stage)
+
+
+## Base HP and ATK of the enemies being fought.
+func foe_hp() -> float:
+	return Tower.foe_hp(tower) if tower > 0 else Data.enemy_hp(fight_depth())
+
+
+func foe_atk() -> float:
+	return Tower.foe_atk(tower) if tower > 0 else Data.enemy_atk(fight_depth())
+
+
+## The main road scene and stage being drawn and fought: a tower floor borrows those of another place.
+func scene_night() -> int:
+	return Tower.scene(tower) if tower > 0 else night
+
+
+func scene_stage() -> int:
+	return Tower.stage(tower) if tower > 0 else stage
 
 
 func is_first_stage() -> bool:
 	if trial_hero >= 0:
 		return true
-	return (stage if secret < 0 else secret_stage) == 1
+	return (scene_stage() if secret < 0 else secret_stage) == 1
 
 
 func is_boss_stage() -> bool:
 	if trial_hero >= 0:
 		return false
-	return stage == Data.STAGES_PER_NIGHT if secret < 0 else secret_stage == Alchemy.STAGES
+	return scene_stage() == Data.STAGES_PER_NIGHT if secret < 0 else secret_stage == Alchemy.STAGES
 
 
 ## The stage right after this one is the boss stage.
 func is_boss_next() -> bool:
 	if trial_hero >= 0:
 		return false
-	return stage == Data.STAGES_PER_NIGHT - 1 if secret < 0 else secret_stage == Alchemy.STAGES - 1
+	return scene_stage() == Data.STAGES_PER_NIGHT - 1 if secret < 0 else secret_stage == Alchemy.STAGES - 1
 
 
 func wave_enemies(wave: int) -> Array[Dictionary]:
 	if secret < 0:
-		return Data.wave_enemies(night, stage, wave, rng)
+		return Data.wave_enemies(scene_night(), scene_stage(), wave, rng)
 	return Alchemy.wave_enemies(secret, secret_scene, secret_stage, wave, Data.WAVES_PER_STAGE, rng)
 
 
@@ -2188,6 +2291,7 @@ func go_to(target: int) -> bool:
 	night = target
 	stage = 1
 	secret = -1
+	tower = 0
 	trial_hero = -1
 	changed.emit()
 	return true
@@ -2201,6 +2305,11 @@ func _shift_stage(step: int) -> void:
 
 
 func on_stage_cleared() -> void:
+	if tower > 0:
+		record_floor(tower)
+		tower += 1
+		changed.emit()
+		return
 	if secret >= 0:
 		# A secret realm always repeats the scene being fought; killing the boss unlocks the next scene.
 		if secret_stage < Alchemy.STAGES:
@@ -2244,6 +2353,10 @@ func on_party_wiped() -> void:
 		notice.emit(Loc.t("NOTICE_TRIAL_FAIL") % int(trial.step))
 		leave_trial()
 		return
+	if tower > 0:
+		notice.emit(Loc.t("NOTICE_TOWER_FALL") % [tower, Tower.flight_start(tower)])
+		leave_tower()
+		return
 	if secret >= 0:
 		# In a secret realm, fall back one scene; losing at the first scene returns to the main road.
 		if secret_scene > 1:
@@ -2277,6 +2390,7 @@ func to_dict() -> Dictionary:
 		"team": team.map(func(i: int) -> String: return Data.HEROES[i].id),
 		"night": night, "stage": stage, "best_depth": best_depth, "kills": kills, "played": played,
 		"secret": secret, "secret_scene": secret_scene, "secret_stage": secret_stage, "secret_open": secret_open,
+		"tower": tower, "tower_best": tower_best, "tower_seen": tower_seen,
 		"recipe_wait": recipe_wait, "seeds": seeds, "cores": cores, "pills": pills, "recipes": recipes, "fails": fails,
 		"herbs": herbs, "garden": garden, "field_level": field_level, "irons": irons, "scrolls": scrolls, "scroll_wait": scroll_wait, "guide_seen": guide_seen,
 		"stele": stele, "relics": relics, "stele_news": stele_news,
@@ -2431,6 +2545,9 @@ func _load_alchemy(data: Dictionary) -> void:
 	secret_stage = clampi(int(data.get("secret_stage", 1)), 1, Alchemy.STAGES)
 	if secret >= 0 and not can_enter(secret, secret_scene):
 		secret = -1
+	tower_best = _numbers([data.get("tower_best")], 1)[0]
+	tower_seen = data.get("tower_seen", false) == true
+	tower = mini(_numbers([data.get("tower")], 1)[0], tower_best + 1) if tower_open() and secret < 0 else 0
 
 
 static func _is_herb(id: Variant) -> bool:

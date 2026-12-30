@@ -20,6 +20,7 @@ const Sprites := preload("res://scripts/sprites.gd")
 const Skills := preload("res://scripts/skills.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
+const Tower := preload("res://scripts/tower.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
 const Companions := preload("res://scripts/companions.gd")
@@ -115,6 +116,9 @@ var _relic_fresh: Dictionary = {}
 var _relic_since := 0.0
 ## The Map is open on the secret realm section, and the secret realm being viewed.
 var _map_secret := false
+## The Map is open on the tower page, and the floor picked to enter from.
+var _map_tower := false
+var _view_floor := 1
 var _view_secret := 0
 ## Open bag compartment, and the item pinned in the materials or pills compartment.
 var _pocket := Pocket.GEAR
@@ -249,6 +253,8 @@ func open_tab(index: int) -> void:
 	_view_chapter = Data.chapter(state.night)
 	_map_stele = false
 	_map_secret = state.secret >= 0
+	_map_tower = state.tower > 0
+	_view_floor = Tower.flight_start(state.tower) if state.tower > 0 else state.tower_door()
 	_view_secret = maxi(0, state.secret)
 	for i in _tab_buttons.size():
 		_tab_buttons[i].set_pressed_no_signal(i == tab)
@@ -266,6 +272,10 @@ func _process(delta: float) -> void:
 		_stage_label.text = Loc.t("UI_TRIAL_LABEL") % int(state.heroes[state.trial_hero].trial.step)
 		_climb.visible = true
 		_climb.text = Loc.t("UI_TRIAL_LEAVE")
+	elif state.tower > 0:
+		_stage_label.text = "%s · %s" % [Loc.t("UI_TOWER_TAB"), Loc.t("UI_TOWER_FLOOR") % state.tower]
+		_climb.visible = true
+		_climb.text = Loc.t("UI_TOWER_LEAVE")
 	elif state.secret >= 0:
 		_stage_label.text = "%s %d · %d/%d" % [Loc.t(Alchemy.SECRETS[state.secret].name), state.secret_scene, state.secret_stage, Alchemy.STAGES]
 		_climb.visible = true
@@ -363,8 +373,10 @@ func _build_bar() -> void:
 	_quest.pressed.connect(func() -> void:
 		if state.next_breaker() >= 0:
 			open_break(state.next_breaker())
+		elif not state.stele_news.is_empty():
+			_open_stele()
 		else:
-			_open_stele())
+			_open_tower())
 	add_child(_quest)
 	_choices = Control.new()
 	_choices.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -411,6 +423,8 @@ func _build_bar() -> void:
 	_climb.pressed.connect(func() -> void:
 		if state.trial_hero >= 0:
 			state.leave_trial()
+		elif state.tower > 0:
+			state.leave_tower()
 		elif state.secret >= 0:
 			state.leave_secret()
 		else:
@@ -3462,6 +3476,7 @@ func _open_secret_map(index: int) -> void:
 	if tab != Tab.MAP:
 		open_tab(Tab.MAP)
 	_map_secret = true
+	_map_tower = false
 	if index >= 0:
 		_view_secret = index
 	_dirty = true
@@ -3478,10 +3493,11 @@ func _next_step(index: int) -> Dictionary:
 ## Reminder button in the corner of the battle, and opens the guide by itself the first time someone reaches Peak.
 func _update_quest() -> void:
 	var index := state.next_breaker()
-	# When nobody needs a breakthrough, remind to look at the newly revealed words on the Stele.
-	_quest.visible = (index >= 0 or not state.stele_news.is_empty()) and state.trial_hero < 0 and not state.settings.collapsed and not sim.is_cinematic()
+	# When nobody needs a breakthrough, remind to look at the newly revealed words on the Stele, then at the tower.
+	var fresh := state.tower_open() and not state.tower_seen
+	_quest.visible = (index >= 0 or not state.stele_news.is_empty() or fresh) and state.trial_hero < 0 and not state.settings.collapsed and not sim.is_cinematic()
 	if index < 0:
-		_quest.text = Loc.t("UI_STELE_QUEST")
+		_quest.text = Loc.t("UI_TOWER_QUEST" if state.stele_news.is_empty() else "UI_STELE_QUEST")
 		return
 	_quest.text = Loc.t("UI_QUEST") % [Loc.t(Data.HEROES[index].name), _next_step(index).text]
 	if not state.guide_seen and not _panel.visible and _quest.visible:
@@ -3661,6 +3677,9 @@ func _build_map() -> void:
 	if _on_stele():
 		_build_stele()
 		return
+	if _map_tower:
+		_build_tower()
+		return
 	if _map_secret:
 		_build_secret_map()
 		return
@@ -3700,7 +3719,7 @@ func _build_map() -> void:
 		button.name = "scene_%d" % night
 		button.text = Data.scene_label(night)
 		button.toggle_mode = true
-		var here := state.night == night and state.secret < 0
+		var here := state.night == night and state.secret < 0 and state.tower == 0
 		button.button_pressed = here
 		button.disabled = not open
 		button.focus_mode = Control.FOCUS_NONE
@@ -3780,27 +3799,31 @@ func _draw_map(field: Control, points: Array[Vector2], first: int, day: bool) ->
 		field.draw_line(points[i], points[i + 1], GOLD if open else Color("6f8590"), 3.0)
 
 
-## First row of the map: switches between the main road, secret realms, and the Stele once it has descended.
+## First row of the map: switches between the main road, secret realms, the tower from the last chapter on, and
+## the Stele once it has descended.
 func _map_header(note: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 4)
 	_content.add_child(row)
-	for page: Array in [["map_main", Loc.t(Data.MAP_NAME), false, false], ["map_secret", Loc.t("UI_SECRET"), true, false], ["map_stele", Loc.t("UI_STELE"), false, true]]:
-		if page[3] and not state.stele:
+	var tower := state.tower_open() or state.is_open(Data.LAST_NIGHT - Data.SCENES_PER_CHAPTER + 1)
+	var shown := "map_stele" if _on_stele() else "map_tower" if _map_tower else "map_secret" if _map_secret else "map_main"
+	for page: Array in [["map_main", Loc.t(Data.MAP_NAME), true], ["map_secret", Loc.t("UI_SECRET"), true], ["map_tower", Loc.t("UI_TOWER_TAB"), tower], ["map_stele", Loc.t("UI_STELE"), state.stele]]:
+		if not page[2]:
 			continue
 		var button := _small_button(page[1], "")
 		button.name = page[0]
 		button.toggle_mode = true
-		button.button_pressed = _on_stele() == page[3] and (page[3] or _map_secret == page[2])
+		button.button_pressed = page[0] == shown
 		button.custom_minimum_size.y = 24
 		button.pressed.connect(func() -> void:
-			_map_secret = page[2]
-			_map_stele = page[3]
+			_map_secret = page[0] == "map_secret"
+			_map_tower = page[0] == "map_tower"
+			_map_stele = page[0] == "map_stele"
 			_dirty = true)
-		if state.stele:
+		if state.stele or tower:
 			# With a third button added this row gets tight.
 			_squeeze(button)
-		if page[3] and not state.stele_news.is_empty():
+		if page[0] == "map_stele" and not state.stele_news.is_empty() or page[0] == "map_tower" and state.tower_open() and not state.tower_seen:
 			_glow(button)
 		row.add_child(button)
 	var text := _label("  " + note if note != "" else "", 11, DIM)
@@ -3820,6 +3843,7 @@ func _open_stele() -> void:
 	if tab != Tab.MAP:
 		open_tab(Tab.MAP)
 	_map_secret = false
+	_map_tower = false
 	_map_stele = true
 	_dirty = true
 
@@ -4199,6 +4223,161 @@ func _draw_secret_map(field: Control, points: Array[Vector2]) -> void:
 	for i in points.size() - 1:
 		field.draw_line(points[i], points[i + 1], Color("141824"), 6.0)
 		field.draw_line(points[i], points[i + 1], tint if state.can_enter(_view_secret, i + 2) else Color("5c6070"), 3.0)
+
+
+# --- Heavenreach Tower ----------------------------------------------------------
+
+func _open_tower() -> void:
+	if tab != Tab.MAP:
+		open_tab(Tab.MAP)
+	_map_secret = false
+	_map_stele = false
+	_map_tower = true
+	_dirty = true
+
+
+## On the left the tower itself, on the right the flight to enter from, its law, its box and the way in.
+func _build_tower() -> void:
+	var open := state.tower_open()
+	if open:
+		state.tower_seen = true
+	_view_floor = clampi(_view_floor, 1, state.tower_door())
+	var inside := state.tower > 0
+	if inside:
+		_view_floor = Tower.flight_start(state.tower)
+	var boss := Tower.boss_floor(_view_floor)
+	_map_header(Loc.t("UI_TOWER") + (" · " + Loc.t("UI_TOWER_BEST") % state.tower_best if state.tower_best > 0 else ""))
+
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 12)
+	_content.add_child(body)
+	var picture := Control.new()
+	picture.name = "tower_picture"
+	picture.custom_minimum_size = Vector2(150, 0)
+	picture.clip_contents = true
+	picture.draw.connect(_draw_tower.bind(picture))
+	_live.append(picture.queue_redraw)
+	body.add_child(picture)
+	var side := VBoxContainer.new()
+	side.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side.add_theme_constant_override("separation", 5)
+	body.add_child(side)
+
+	var turn := HBoxContainer.new()
+	turn.add_theme_constant_override("separation", 6)
+	side.add_child(turn)
+	for step: int in [-1, 1]:
+		var button := _small_button("‹" if step < 0 else "›", "")
+		button.name = "tower_back" if step < 0 else "tower_next"
+		button.disabled = inside or _view_floor + step * Tower.FLIGHT < 1 or _view_floor + step * Tower.FLIGHT > state.tower_door()
+		button.pressed.connect(func() -> void:
+			_view_floor += step * Tower.FLIGHT
+			_dirty = true)
+		turn.add_child(button)
+		if step < 0:
+			turn.add_child(_label(Loc.t("UI_TOWER_FLOORS") % [_view_floor, boss], 14, GOLD))
+	turn.add_child(_label(Data.map_name(Tower.scene(_view_floor)), 11, DIM))
+
+	var law := Tower.law(_view_floor)
+	side.add_child(_label(Loc.t("UI_TOWER_LAW") % Loc.t(law.name), 13, Color(law.color)))
+	var rule := _paragraph(Tower.law_text(_view_floor), 12, INK)
+	rule.name = "tower_law"
+	side.add_child(rule)
+
+	var chest := HBoxContainer.new()
+	chest.name = "tower_box"
+	chest.add_theme_constant_override("separation", 6)
+	side.add_child(chest)
+	var opened := boss <= state.tower_best
+	chest.add_child(_label(Loc.t("UI_TOWER_BOX") % boss, 11, INK))
+	for loot in state.tower_goods(boss):
+		var icon: TextureRect
+		var about: Dictionary
+		if loot.kind == "heaven":
+			icon = _texture_icon(Sprites.item_icon("weapon", Data.TIERS - 1), 28)
+			about = {"name": Loc.t("UI_TOWER_HEAVEN"), "foot": Loc.t("UI_TIER") % Data.TIERS, "color": Data.RARITY_COLORS[-1]}
+		else:
+			icon = _goods_picture(loot, 28)
+			about = Alchemy.describe(loot)
+		icon.modulate.a = 0.35 if opened else 1.0
+		chest.add_child(icon)
+		_hover.append({"node": icon, "index": -1, "tip": [[about.name, about.color], [about.foot, DIM]]})
+	if opened:
+		chest.add_child(_label(Loc.t("UI_TOWER_BOX_OPENED"), 11, GOOD))
+	var help := _paragraph(Loc.t("UI_TOWER_HELP") % int(Tower.FURY_AFTER), 11, DIM)
+	help.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	side.add_child(help)
+
+	var foot := HBoxContainer.new()
+	_content.add_child(foot)
+	var text := Loc.t("UI_TOWER_READY")
+	var color := DIM
+	if not open:
+		text = Loc.t("UI_TOWER_LOCKED")
+		color = BAD
+	elif inside:
+		text = Loc.t("UI_TOWER_NOW") % state.tower
+		color = GOOD
+	var note := _label(text, 11, color)
+	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foot.add_child(note)
+	if inside:
+		var leave := _go_button(Loc.t("UI_TOWER_LEAVE"), state.leave_tower)
+		leave.name = "tower_leave"
+		foot.add_child(leave)
+	else:
+		var enter := _go_button(Loc.t("UI_TOWER_ENTER") % _view_floor, func() -> void:
+			state.enter_tower(_view_floor)
+			_dirty = true)
+		enter.name = "tower_enter"
+		enter.disabled = not open
+		foot.add_child(enter)
+
+
+## The tower rises out of the clouds and vanishes into them again. Each storey is one flight, lit once it has been
+## cleared; the picked one is framed.
+func _draw_tower(field: Control) -> void:
+	var size := field.size
+	var now := Time.get_ticks_msec() / 1000.0
+	field.draw_style_box(_box(Color("1a2038"), Color("4a5488"), 8), Rect2(Vector2.ZERO, size))
+	for i in 16:
+		var star := Vector2(fposmod(i * 47.0, size.x - 12.0) + 6.0, fposmod(i * 31.0, size.y - 12.0) + 6.0)
+		field.draw_rect(Rect2(star, Vector2(2, 2)), Color(1, 1, 1, 0.25 + 0.25 * sin(now * 1.5 + i * 2.0)))
+	var font := ThemeDB.fallback_font
+	var tall := 31.0
+	var rows := int(size.y / tall) + 1
+	@warning_ignore("integer_division")
+	var picked := (_view_floor - 1) / Tower.FLIGHT
+	var lowest := maxi(0, picked - 2)
+	var middle := size.x * 0.5
+	for row in range(rows - 1, -1, -1):
+		var flight := lowest + row
+		var from := flight * Tower.FLIGHT + 1
+		var last := from + Tower.FLIGHT - 1
+		var base := size.y - 10.0 - row * tall
+		var half := 44.0 - row * 3.0
+		var cleared := last <= state.tower_best
+		var reached := state.tower_open() and from <= state.tower_door()
+		var tint := Color(Tower.law(from).color)
+		var stone := Color("5a5474") if reached else Color("363450")
+		# Curved eaves, then the wall under them.
+		field.draw_colored_polygon([Vector2(middle - half - 14, base - tall + 13), Vector2(middle - half + 4, base - tall + 2), Vector2(middle + half - 4, base - tall + 2), Vector2(middle + half + 14, base - tall + 13)], tint.darkened(0.35 if reached else 0.7))
+		field.draw_line(Vector2(middle - half - 14, base - tall + 13), Vector2(middle + half + 14, base - tall + 13), tint.darkened(0.0 if reached else 0.55), 2.0)
+		field.draw_rect(Rect2(middle - half, base - tall + 14, half * 2.0, tall - 14), stone)
+		for side: float in [-1.0, 1.0]:
+			var window := Rect2(middle + side * (half - 9.0) - 4.0, base - 13.0, 8, 9)
+			field.draw_rect(window, Color("ffd98a") if cleared else Color("201e30"))
+		if flight == picked:
+			field.draw_rect(Rect2(middle - half, base - tall + 14, half * 2.0, tall - 14), Color(GOLD, 0.6 + 0.4 * sin(now * 4.0)), false, 2.0)
+		var words := "%d-%d" % [from, last]
+		var wide := font.get_string_size(words, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+		field.draw_string(font, Vector2(middle - wide * 0.5, base - 5.0), words, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color.WHITE if reached else Color("8a86a0"))
+	for i in 7:
+		var drift := sin(now * 0.4 + i * 1.7) * 6.0
+		field.draw_circle(Vector2(i * 27.0 - 6.0 + drift, 2.0), 13.0 + i % 3 * 3.0, Color("c8d4f4", 0.30))
+		if lowest > 0:
+			field.draw_circle(Vector2(i * 27.0 - 6.0 - drift, size.y), 11.0 + i % 3 * 3.0, Color("c8d4f4", 0.30))
 
 
 func _change_chapter(step: int) -> void:

@@ -11,6 +11,7 @@ extends Node
 ##   --skip=seconds    fast-forward through a stretch first
 ##   --team=anh,trieu  choose the lineup
 ##   --start=scene,stage,wave  jump straight to an enemy wave (scenes are numbered continuously, 11 = 2-1)
+##   --tower=floor,wave  jump into the tower at any floor, opening it if needed
 ##   --secret=realm,scene,stage,wave  jump into a secret realm (0 to 4), ignoring requirements
 ##   --shot=path  capture the window then quit (waits --shotdelay seconds, default 3)
 
@@ -36,7 +37,7 @@ const MUSIC := {
 const MUSIC_FADE := 1.2
 const AUTOSAVE_SECONDS := 20.0
 ## With any of these arguments, go straight into the battle, skipping the main menu.
-const DIRECT_ARGS: Array[String] = ["profile", "slot", "tab", "skip", "team", "start", "secret", "shot"]
+const DIRECT_ARGS: Array[String] = ["profile", "slot", "tab", "skip", "team", "start", "secret", "tower", "shot"]
 
 var state: State
 var sim: Sim
@@ -162,6 +163,13 @@ func _play_direct() -> void:
 		state.secret_stage = int(at[2])
 		sim.restart_stage()
 		sim.wave = int(at[3])
+	if _args.has("tower"):
+		var at := str(_args.tower).split(",")
+		state.best_depth = Data.depth(Data.LAST_NIGHT + 1, 1)
+		state.tower = int(at[0])
+		state.tower_best = maxi(state.tower_best, state.tower - 1)
+		sim.restart_stage()
+		sim.wave = int(at[1])
 	if _args.has("tab"):
 		ui.open_tab(int(_args.tab))
 

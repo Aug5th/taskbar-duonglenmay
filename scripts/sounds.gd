@@ -120,7 +120,7 @@ const EVENTS := {
 ## Events whose attached info must be checked to choose a sound; see _on_event.
 const CHOSEN: Array[String] = ["hit", "shoot", "skill", "death", "boss_intro", "taunt", "smash", "impact", "blast", "level", "mate"]
 ## Deliberately silent: another sound already plays at the same time, or it is not about fighting.
-const SILENT: Array[String] = ["stage_start", "clear", "coin", "box_open", "stele", "choice", "chosen", "charge", "ashes", "bite"]
+const SILENT: Array[String] = ["stage_start", "clear", "coin", "box_open", "stele", "choice", "chosen", "charge", "ashes", "bite", "fury"]
 
 ## {sound name: its takes}. Attack sounds have a few slightly different takes (name_1, name_2...).
 static var _files: Dictionary = {}
