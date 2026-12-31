@@ -9,10 +9,10 @@ const Loc := preload("res://scripts/loc.gd")
 const FLIGHT := 5
 const LAND_FLOORS := 10
 ## The main road stage whose enemies are as strong as those of floor 1, and how many times stronger each floor is
-## than the one before. Far gentler than the main road: levels, training and gear are all near their caps by now.
-const START_DEPTH := 291
-const HP_STEP := 1.027
-const ATK_STEP := 1.018
+## than the one before. Far gentler than the main road: levels, training and gems are all near their caps by now.
+const START_DEPTH := 282
+const HP_STEP := 1.026
+const ATK_STEP := 1.016
 ## A wave that drags on longer than this many seconds angers the tower: enemies hit this % harder every second.
 ## Without it two sides that heal faster than they hurt would fight forever.
 const FURY_AFTER := 120.0
@@ -46,7 +46,7 @@ const BLOOM_FOES := 0.5
 const EMBER_BURN := 1.0
 
 ## What the box of a boss and of a great boss holds. Each box opens only once, so the tower cannot be farmed.
-const BOSS_IRON := 8
+const BOSS_DUST := 120
 const BOSS_CORES := 3
 const BOSS_MARROW := 10
 const GIANT_SCROLLS := 5

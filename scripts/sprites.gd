@@ -2,7 +2,6 @@ extends RefCounted
 ## The game's original pixel art, written directly as characters. Each character is one pixel,
 ## "." is transparent; a dark outline around the sprite is added automatically.
 
-const ItemArt := preload("res://scripts/item_art.gd")
 const Data := preload("res://scripts/data.gd")
 const Skills := preload("res://scripts/skills.gd")
 const SkillArt := preload("res://scripts/skill_art.gd")
@@ -1144,21 +1143,6 @@ static func frames(id: String, white := false) -> Array[Texture2D]:
 	return result
 
 
-## An item's icon by slot and tier. When the icon set runs out, reuse it in another color.
-static func item_icon(slot: String, tier: int) -> Texture2D:
-	var looks: Array = ItemArt.LOOKS[slot]
-	var key := "item/%s/%d" % [slot, tier]
-	if not _cache.has(key):
-		var art: Dictionary = looks[tier % looks.size()]
-		@warning_ignore("integer_division")
-		var cycle := tier / looks.size()
-		var palette := {}
-		for symbol: String in art.pal:
-			palette[symbol] = _retint(Color(art.pal[symbol]), cycle)
-		_cache[key] = _build(art.rows, palette, false, true, ItemArt.SIDE)
-	return _cache[key]
-
-
 static func skill_icon(id: String) -> Texture2D:
 	var key := "skill/" + id
 	if not _cache.has(key):
@@ -1191,14 +1175,6 @@ static func goods_icon(icon: String, tint: String) -> Texture2D:
 		}
 		_cache[key] = _build(GoodsArt.ICONS[icon], palette, false, true)
 	return _cache[key]
-
-
-static func _retint(color: Color, cycle: int) -> Color:
-	if cycle == 0:
-		return color
-	# Rotate the original hue and add a distinct tint, so even greys differ.
-	var turned := Color.from_hsv(fposmod(color.h + cycle * 0.55, 1.0), color.s, color.v)
-	return turned.lerp(Color.from_hsv(fposmod(0.22 + cycle * 0.55, 1.0), 0.6, color.v), 0.3)
 
 
 static func _build(rows: Array, palette: Dictionary, white: bool, outlined: bool, side := 0) -> Texture2D:

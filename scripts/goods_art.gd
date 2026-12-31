@@ -17,7 +17,7 @@ const ICONS: Dictionary = {
 	"furnace": ["....nnnn....", ".....yy.....", "...yyyyyy...", "..aallaaaa..", "yy.aaaaaa.yy", "y.alaaaaad.y", "yyalaaaaadyy", "..aaddddaad.", "..aadyyydad.", "...aadddad..", "..yy....yy..", ".yy......yy."],
 	"sprout": ["............", "............", "............", "............", "............", ".GG.....GG..", ".GGG...GGG..", "..GGg.gGG...", "....ggg.....", ".....g......", ".....g......", ".....g......"],
 	"young": ["............", "............", ".....G......", "....GGG.....", "....gGg.....", ".GG..g..GG..", ".GGGggGGGG..", "...ggGg.....", ".GG..g..GG..", "..GGgggGG...", ".....g......", ".....g......"],
-	"iron": ["............", ".....ll.....", "....lwla....", "...llwaad...", "..lllaaadd..", ".lwllaaadda.", ".llaaaaaddd.", ".aaaaaadddd.", "..daaadddd..", "...ddaddd...", "....dddd....", "............"],
+	"dust": ["............", ".....w......", "...w........", ".......w....", ".....ll.....", "....laal....", "...lwaaaa...", "..laaaaaaa..", ".laawaaaaad.", ".aaaaaalaad.", "..dddddddd..", "............"],
 	"marrow": [".....a......", ".....aa.....", "....laa.....", "....llaa....", "...llaaaa...", "..llwaaaaa..", "..lwwaaaad..", "..lwaaaaad..", "..laaaaadd..", "...aaaddd...", "....dddd....", "............"],
 	"coin": ["............", ".....aa.....", "....alla....", "...alwlaa...", "..alwwlaaa..", "..alwlaaad..", "..aalaaaad..", "...aaaaad...", "....aaad....", ".....ad.....", "............", "............"],
 }

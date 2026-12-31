@@ -13,7 +13,8 @@ const Sim := preload("res://scripts/battle_sim.gd")
 const Sprites := preload("res://scripts/sprites.gd")
 const Skills := preload("res://scripts/skills.gd")
 const SkillArt := preload("res://scripts/skill_art.gd")
-const ItemArt := preload("res://scripts/item_art.gd")
+const Gems := preload("res://scripts/gems.gd")
+const GemArt := preload("res://scripts/gem_art.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
@@ -43,16 +44,21 @@ func _initialize() -> void:
 		if arg.begins_with("--only="):
 			only = arg.trim_prefix("--only=")
 	if only in ["", "logic"]:
-		_test_items()
 		_test_sounds()
-		_test_refine()
-		_test_auto_merge()
-		_test_auto_sell()
-		_test_worn_merge()
-		_test_dress_first()
+		_test_gem_rules()
+		_test_gem_drops()
+		_test_gem_looks()
+		_test_gem_stats()
+		_test_gem_raise()
+		_test_gem_wear()
+		_test_gem_form()
+		_test_gem_merge()
+		_test_gem_scrap()
+		_test_gem_tower()
+		_test_gem_save()
+		_test_old_gear()
+		_test_gem_battle()
 		_test_auto_train()
-		_test_change_gear()
-		_test_sell_items()
 		_test_limits()
 		_test_save()
 		_test_stages()
@@ -146,293 +152,564 @@ func _initialize() -> void:
 	quit(mini(failures, 1))
 
 
-func _test_sell_items() -> void:
-	var s := State.new()
-	s.settings.auto_equip = false
-	for i in 6:
-		s.gain_item(s.make_item("weapon", 0, 3))
-	var keep := s.bag[1]
-	var picks: Array[Dictionary] = [s.bag[0], s.bag[2], s.bag[5], s.make_item("weapon", 0, 3)]
-	var price := Data.sell_price(s.bag[0])
-	s.gold = 0.0
-	s.sell_items(picks)
-	check(s.bag.size() == 3 and is_same(s.bag[0], keep), "Bán đúng những món đã chọn, kể cả khi có món giống hệt")
-	check(is_equal_approx(s.gold, price * 3.0), "Chỉ trả tiền cho món còn trong túi")
-
-
-## Selling gear below a chosen tier as it drops.
-func _test_auto_sell() -> void:
-	var s := State.new()
-	# A lucky piece of the top tier would be put on instead of kept, so the luck is fixed.
-	s.rng.seed = 7
-	s.save_path = "user://save_autosell.json"
-	var piece := func(slot: String, rarity: int, tier: int) -> Dictionary:
-		return s.make_item(slot, rarity, Data.tier_level(tier), tier)
-	s.turn_auto_sell(1)
-	check(s.top_tier() == 0 and s.settings.auto_sell == 0, "mới có Bậc 1 thì chưa có gì để tự bán")
-	s.best_depth = Data.depth(Data.LAST_NIGHT, 1)
-	s.turn_auto_sell(-1)
-	check(s.settings.auto_sell == Data.TIERS - 1, "lùi từ Tắt thì tới bậc cao nhất")
-	s.turn_auto_sell(1)
-	check(s.settings.auto_sell == 0, "tiến tiếp thì quay về Tắt")
-	for i in s.heroes.size():
-		s.heroes[i].train = 200
-		for slot in Data.SLOTS:
-			s.heroes[i].equip[slot] = piece.call(slot, 4, Data.TIERS - 1)
-	s.gold = 0.0
-	s.gain_item(piece.call("weapon", 0, 0))
-	check(s.bag.size() == 1 and s.gold == 0.0, "đang tắt thì không bán gì")
-	s.turn_auto_sell(-1)
-	check(s.bag.size() == 1, "chọn bậc không đụng tới đồ đã có trong túi")
-	var notes: Array[String] = []
-	s.notice.connect(func(text: String) -> void: notes.append(text))
-	var low: Array[Dictionary] = []
-	var price := 0.0
-	for tier in Data.TIERS:
-		for rarity in Data.RARITY_NAMES.size():
-			var item: Dictionary = piece.call("armor", rarity, tier)
-			if tier < Data.TIERS - 1:
-				low.append(item)
-				price += Data.sell_price(item)
-			s.gain_item(item)
-	check(s.bag.size() == 1 + Data.RARITY_NAMES.size() and s.bag.slice(1).all(func(item: Dictionary) -> bool: return Data.tier_of(item) == Data.TIERS - 1), "chọn Bậc 12: bán hết từ Bậc 11 trở xuống, giữ Bậc 12")
-	check(is_equal_approx(s.gold, minf(price, s.purse())) and s.gold > 0.0, "bán đúng giá: %s" % s.gold)
-	s.report_auto_sold()
-	s.report_auto_sold()
-	check(notes.size() == 1 and notes[0].contains(str(low.size())), "báo gộp một lần: %s" % [notes])
-	check(s.low_tier_items().size() == 1, "món cũ trong túi chờ bấm bán luôn")
-	s.sell_items(s.low_tier_items())
-	check(s.low_tier_items().is_empty() and s.bag.size() == Data.RARITY_NAMES.size(), "bấm thì bán nốt")
-
-	# What the player took off by hand can always be put back on.
-	s.settings.auto_equip = false
-	s.bag.clear()
-	var old: Dictionary = piece.call("weapon", 4, 3)
-	var fresh: Dictionary = piece.call("weapon", 4, Data.TIERS - 1)
-	s.heroes[s.team[0]].equip.weapon = old
-	s.bag.append(fresh)
-	s.equip_from_bag(s.team[0], 0)
-	s.gain_item(piece.call("charm", 0, 0))
-	check(s.bag.size() == 1 and is_same(s.bag[0], old), "món tháo bằng tay không bị tự bán")
-	s.bag.clear()
-	s.heroes[s.team[0]].equip.erase("charm")
-	s.gain_item(piece.call("charm", 0, 0))
-	check(s.bag.size() == 1, "món giúp đội mạnh hơn thì giữ lại")
-
-	# With auto-equip on, the worn-out piece is sold once a better one takes its place.
-	s.settings.auto_equip = true
-	s.bag.clear()
-	for i in s.team:
-		s.heroes[i].equip.charm = piece.call("charm", 4, Data.TIERS - 1)
-	s.heroes[s.team[0]].equip.charm = piece.call("charm", 0, 2)
-	s.gain_item(piece.call("charm", 4, Data.TIERS - 1))
-	check(s.bag.is_empty() and Data.tier_of(s.heroes[s.team[0]].equip.charm) == Data.TIERS - 1, "đồ bậc cũ vừa được thay thì bán luôn")
-
-	s.save()
-	var t := State.new()
-	t.save_path = s.save_path
-	t.load_game()
-	check(t.settings.auto_sell == Data.TIERS - 1, "lưu lại bậc đã chọn")
-	for bad: Variant in ["a", null, -3, 99]:
-		var data := s.to_dict().duplicate(true)
-		data.settings.auto_sell = bad
-		_write(s.save_path, data)
-		t.load_game()
-		check(t.settings.auto_sell == (Data.TIERS - 1 if bad is int and bad > 0 else 0), "lựa chọn hỏng %s thành %s" % [bad, t.settings.auto_sell])
-	var before := s.to_dict().duplicate(true)
-	before.settings.erase("auto_sell")
-	_write(s.save_path, before)
-	t.settings.auto_sell = 0
-	t.load_game()
-	check(t.settings.auto_sell == 0, "bản lưu cũ thì đang tắt")
-	s.reset()
-	check(s.settings.auto_sell == 0, "chơi lại từ đầu thì tắt, để không bán hết đồ đầu game")
-	DirAccess.remove_absolute(s.save_path)
-
-
-func _test_auto_merge() -> void:
-	var s := State.new()
-	s.save_path = "user://save_automerge.json"
-	s.settings.auto_equip = false
-	# The team already wears strong gear so that no picked-up item is better.
-	for i in s.heroes.size():
-		for slot in Data.SLOTS:
-			s.heroes[i].equip[slot] = s.make_item(slot, 4, 60)
-	for i in 4:
-		s.gain_item(s.make_item("weapon", 0, i))
-	check(s.count_rarity(0) == 4, "Chưa bật thì không tự ghép")
-	s.set_auto_merge(0, true)
-	check(s.count_rarity(0) == 1 and s.count_rarity(1) == 1, "Bật lên là ghép ngay đồ đang có")
-	for i in 6:
-		s.gain_item(s.make_item("weapon", 0, i))
-	check(s.count_rarity(0) == 1 and s.count_rarity(1) == 3, "Nhặt đủ 3 món thì tự ghép, bậc chưa bật thì giữ nguyên")
-	s.set_auto_merge(1, true)
-	check(s.count_rarity(1) == 0 and s.count_rarity(2) == 1, "Mỗi phẩm cấp bật riêng")
-	for i in 36:
-		s.gain_item(s.make_item("armor", 0, 1))
-	check(s.count_rarity(0) == 1 and s.count_rarity(1) == 0 and s.count_rarity(2) == 5, "Ghép nối tiếp qua nhiều bậc")
-	s.set_auto_merge(0, false)
-	s.bag.clear()
-	for i in Data.BAG_SIZE - 2:
-		s.bag.append(s.make_item("weapon", 3, 9))
-	s.bag.append(s.make_item("weapon", 1, 0))
-	s.bag.append(s.make_item("weapon", 1, 0))
-	s.gold = 0.0
-	s.gain_item(s.make_item("weapon", 1, 0))
-	check(s.count_rarity(2) == 1 and s.gold == 0.0, "Túi đầy thì ghép trước, không bán mất đồ")
-	s.bag.clear()
-	s.heroes[s.team[0]].equip.erase("armor")
-	for i in 3:
-		s.gain_item(s.make_item("armor", 1, 50))
-	check(s.count_rarity(1) == 3, "Giữ lại món đội mặc vào mạnh hơn")
-	s.settings.auto_equip = true
-	s.bag.clear()
-	for i in 3:
-		s.bag.append(s.make_item("weapon", 1, 0))
-	s.heroes[s.team[0]].equip.clear()
-	for id in s.team:
-		s.heroes[id].equip.erase("weapon")
-		s.heroes[id].equip.weapon = s.make_item("weapon", 1, 0)
-		s.heroes[id].equip.erase("charm")
-		s.heroes[id].equip.erase("armor")
-	s.bag.clear()
-	for i in 3:
-		s.bag.append({"slot": "weapon", "rarity": 1, "ilvl": 0, "affixes": [], "name": "x"})
-	s.set_auto_merge(1, true)
-	check(s.team.any(func(i: int) -> bool: return s.heroes[i].equip.values().any(func(it: Dictionary) -> bool: return int(it.rarity) == 2)), "Món ghép ra tốt hơn thì được mặc luôn")
-	s.save()
-	var t := State.new()
-	t.save_path = s.save_path
-	t.load_game()
-	check(t.settings.auto_merge == [false, true, false, false], "Lưu lại lựa chọn tự ghép")
-	var data := s.to_dict().duplicate(true)
-	data.settings.auto_merge = [1, "a"]
-	var file := FileAccess.open(s.save_path, FileAccess.WRITE)
-	file.store_string(JSON.stringify(data))
-	file.close()
-	t.load_game()
-	check(t.settings.auto_merge == [false, false, false, false], "Lựa chọn hỏng thì coi như tắt")
-	DirAccess.remove_absolute(s.save_path)
-
-
-## Merging also counts items the team is wearing: at most one worn item each time, and that hero wears the new item right away.
-func _test_worn_merge() -> void:
-	var s := State.new()
-	s.settings.auto_equip = false
-	s.settings.auto_refine = false
-	var a: int = s.team[0]
-	var b: int = s.team[1]
-	for hero in s.heroes:
-		hero.equip = {}
-	var put := func(rarity: int, plus: int, count: int) -> void:
-		for i in count:
-			s.bag.append(s.make_item("weapon", rarity, Data.tier_level(2, plus), 2))
-	s.heroes[a].equip.weapon = s.make_item("weapon", 0, Data.tier_level(2, 2), 2)
-	put.call(0, 0, 1)
-	check(s.gear_merges(0) == 0 and not s.merge(0), "một món mặc và một món túi thì chưa đủ")
-	put.call(0, 0, 1)
-	var before := s.hero_power(a)
-	check(s.gear_merges(0) == 1 and s.merge(0) and s.bag.is_empty(), "một món mặc và hai món túi thì ghép được")
-	var made: Dictionary = s.heroes[a].equip.weapon
-	check(int(made.rarity) == 1 and Data.tier_of(made) == 2 and Data.plus_of(made) == 2 and s.hero_power(a) > before, "người đó mặc luôn món Linh, giữ +2")
-	# Two heroes wearing them: don't strip one to merge for the other.
-	s.heroes[b].equip.weapon = s.make_item("weapon", 1, Data.tier_level(2), 2)
-	put.call(1, 0, 1)
-	check(s.gear_merges(1) == 0 and not s.merge(1) and s.heroes[b].equip.has("weapon"), "hai món trên hai người và một món túi thì không ghép")
-	put.call(1, 0, 3)
-	var line: Dictionary = made.affixes[0].duplicate()
-	check(s.gear_merges(1) == 2 and s.merge(1) and s.merge(1) and s.bag.is_empty(), "bốn món túi thì hai người cùng lên")
-	check(int(s.heroes[a].equip.weapon.rarity) == 2 and int(s.heroes[b].equip.weapon.rarity) == 2, "mỗi người một món Bảo")
-	var lines: Array = s.heroes[a].equip.weapon.affixes
-	check(lines.size() == 2 and lines[0] == line and lines[1].stat != line.stat, "giữ dòng phụ cũ, thêm một dòng khác loại")
-	# A different tier, a different type, or a benched hero's doesn't count.
-	s.heroes[a].equip = {"armor": s.make_item("armor", 0, Data.tier_level(2), 2), "weapon": s.make_item("weapon", 0, Data.tier_level(1), 1)}
-	s.heroes[b].equip = {}
-	s.heroes[s.bench()[0]].equip.weapon = s.make_item("weapon", 0, Data.tier_level(2), 2)
-	put.call(0, 0, 2)
-	check(s.gear_merges(0) == 0 and not s.merge(0) and s.bag.size() == 2, "món mặc khác bậc, khác loại hay của người nghỉ thì không tính")
-	# Auto-merge: chains several rarities right on the hero, sparing items another hero needs.
-	s.bag.clear()
-	s.heroes[a].equip = {"weapon": s.make_item("weapon", 0, Data.tier_level(2), 2)}
-	for i in s.team:
-		if i != a:
-			s.heroes[i].equip = {"weapon": s.make_item("weapon", 4, Data.tier_level(4), 4)}
-	put.call(1, 0, 2)
-	put.call(0, 0, 2)
-	for item in s.bag:
-		item.affixes.clear()
-	s.settings.auto_merge = [true, true, true, true]
-	s.set_auto_merge(0, true)
-	check(s.bag.is_empty() and int(s.heroes[a].equip.weapon.rarity) == 2, "tự ghép Phàm lên Linh rồi lên Bảo ngay trên người")
-	s.heroes[b].equip = {}
-	put.call(2, 0, 2)
-	s.set_auto_merge(0, true)
-	check(s.bag.size() == 2 and int(s.heroes[a].equip.weapon.rarity) == 2, "người khác đang cần hai món đó thì tự ghép chừa lại")
-	# If putting it into an empty slot completes a set of three, merge right away.
-	s.bag.clear()
-	s.heroes[b].equip = {"weapon": s.make_item("weapon", 4, Data.tier_level(4), 4)}
-	s.heroes[a].equip = {}
-	s.settings.auto_merge = [false, false, false, false]
-	put.call(0, 0, 2)
-	s.settings.auto_merge = [true, true, true, true]
-	s.equip_item(a, s.make_item("weapon", 0, Data.tier_level(2), 2))
-	check(s.bag.is_empty() and int(s.heroes[a].equip.weapon.rarity) == 1, "vừa mặc vào ô trống mà đủ ba món thì tự ghép")
-
-
-## Two refined items are never merged with each other; whoever has an empty slot gets dressed before merging is considered.
-func _test_dress_first() -> void:
-	var s := State.new()
-	s.settings.auto_equip = false
-	s.settings.auto_refine = false
-	var a: int = s.team[0]
-	for hero in s.heroes:
-		hero.equip = {}
-	var put := func(rarity: int, levels: Array) -> void:
-		for plus: int in levels:
-			s.bag.append(s.make_item("weapon", rarity, Data.tier_level(2, plus), 2))
-	put.call(1, [2, 1, 0])
-	check(s.gear_merges(1) == 0 and not s.merge(1) and s.bag.size() == 3, "hai món đã + và một món +0 thì không ghép")
-	put.call(1, [0])
-	check(s.gear_merges(1) == 1 and s.merge(1), "một món + và hai món +0 thì ghép được")
-	check(s.bag.size() == 2 and Data.plus_of(s.bag[0]) == 1 and int(s.bag[0].rarity) == 1 and Data.plus_of(s.bag[1]) == 2 and int(s.bag[1].rarity) == 2, "món ghép ra giữ +2, món +1 còn nguyên trong túi")
-	s.bag.clear()
-	for i in s.team:
-		s.heroes[i].equip.weapon = s.make_item("weapon", 4, Data.tier_level(5), 5)
-	s.heroes[a].equip.weapon = s.make_item("weapon", 1, Data.tier_level(2, 3), 2)
-	put.call(1, [1, 0])
-	check(s.gear_merges(1) == 0 and not s.merge(1) and s.bag.size() == 2, "món đang mặc đã + thì không ghép với món + trong túi")
-	s.set_auto_merge(1, true)
-	check(s.bag.size() == 2 and int(s.heroes[a].equip.weapon.rarity) == 1, "tự ghép cũng vậy")
-	put.call(1, [0])
-	s.set_auto_merge(1, true)
-	check(s.bag.size() == 1 and Data.plus_of(s.bag[0]) == 1 and int(s.heroes[a].equip.weapon.rarity) == 2 and Data.plus_of(s.heroes[a].equip.weapon) == 3, "thêm một món +0 thì ghép, món + trong túi không bị đụng tới")
-
-	# A team of three, one with an item: the new item goes first to someone who has none, even if the other would gain more.
-	var b: int = s.team[1]
-	var c: int = s.team[2]
-	s.settings.auto_equip = true
-	s.settings.auto_merge = [true, true, true, true]
-	s.bag.clear()
-	for i in s.team:
-		s.heroes[i].equip = {}
-	s.heroes[a].equip = {"weapon": s.make_item("weapon", 0, Data.tier_level(2), 2)}
-	s.heroes[a].level = 120
-	for i in 2:
-		s.gain_item(s.make_item("weapon", 0, Data.tier_level(2), 2))
-	check(s.bag.is_empty() and [a, b, c].all(func(i: int) -> bool: return int(s.heroes[i].equip.weapon.rarity) == 0), "hai món nhặt được chia cho hai người chưa có, không ghép vào món đang mặc")
-	s.heroes[c].equip = {}
-	check(s.best_target(s.make_item("weapon", 4, Data.tier_level(2), 2)) == c, "đồ xịn cũng ưu tiên người còn ô trống")
-	put.call(0, [0, 0, 0])
-	check(s.gear_merges(0) == 1 and s.merge(0) and s.bag.is_empty() and s.heroes[c].equip.has("weapon"), "bấm ghép tay thì cũng mặc cho người còn trống trước rồi mới ghép")
-	check([a, b, c].filter(func(i: int) -> bool: return int(s.heroes[i].equip.weapon.rarity) == 1).size() == 1, "hai món còn lại ghép với món đang mặc")
-	s.heroes[c].equip = {}
-	s.settings.auto_equip = false
-	put.call(2, [0])
-	s.set_auto_merge(0, true)
-	check(s.bag.size() == 1 and not s.heroes[c].equip.has("weapon"), "tắt tự mặc đồ thì không tự mặc cho ai")
-
-
 ## Auto-train: off by default, only for the battle team, lowest first, never spends more than is held.
+## Dresses a hero in the six gems that suit them.
+func _dress(s: State, index: int, star: int, rarity: int, plus: int) -> void:
+	var id: String = Data.HEROES[index].id
+	var mains: Array = Gems.KIT_MAINS[1 if id in ["thuan", "quyen"] else 0]
+	for at in Gems.SLOTS:
+		s.heroes[index].gems[at] = Gems.make(s.rng, Gems.KITS[id][at], at + 1, star, rarity, plus, mains[at])
+
+
+## Equal once written to a file and read back, where the last digits of a number may change.
+func _same_gems(a: Array, b: Array) -> bool:
+	return JSON.stringify(a) == JSON.stringify(b)
+
+
+## A gem without sub-stats, for exact numbers.
+func _plain(kind: String, slot: int, star := 6, plus := 12, main := "") -> Dictionary:
+	return {"suit": kind, "slot": slot, "star": star, "rarity": 0, "plus": plus, "main": main if main != "" else Gems.MAINS[slot - 1][0], "subs": [] as Array[Dictionary]}
+
+
+func _test_gem_rules() -> void:
+	var s := State.new()
+	s.rng.seed = 4
+	check(Gems.STARS == 6 and Gems.SETS.size() == 8 and Gems.MAINS.size() == Gems.SLOTS and is_equal_approx(Gems.CHANCES.reduce(func(sum: float, x: float) -> float: return sum + x, 0.0), 100.0), "6 sao, 8 bộ, 6 ô, tỉ lệ phẩm cộng lại đủ 100%")
+	check(is_equal_approx(Gems.star_scale(6), 1.0) and is_equal_approx(Gems.star_scale(1), 0.3), "sao cao hơn thì mạnh hơn")
+	check(is_equal_approx(Gems.main_value(_plain("cong", 1)), 36.0) and is_equal_approx(Gems.main_value(_plain("cong", 1, 6, 0)), 14.4), "chỉ số chính ở +12 và +0")
+	for rarity in Gems.TOP_RARITY + 1:
+		for slot in range(1, 7):
+			var gem := Gems.make(s.rng, "son", slot, 3, rarity)
+			var stats: Array = gem.subs.map(func(sub: Dictionary) -> String: return sub.stat)
+			check(gem.subs.size() == rarity and gem.main in Gems.MAINS[slot - 1] and not gem.main in stats, "phẩm %d có sẵn %d dòng phụ, không trùng chỉ số chính" % [rarity, rarity])
+			for i in stats.size():
+				check(stats.count(stats[i]) == 1, "dòng phụ không trùng nhau")
+				var span: Array = Gems.STATS[stats[i]].sub
+				check(gem.subs[i].value >= span[0] * Gems.star_scale(3) - 0.006 and gem.subs[i].value <= span[1] * Gems.star_scale(3) + 0.006, "dòng phụ %s nằm trong khoảng: %s" % [stats[i], gem.subs[i].value])
+	# Every third level brings a new line, or raises one once there are four.
+	var gem := Gems.make(s.rng, "cong", 4, 6, 0)
+	for level in range(1, 13):
+		var before: Array = gem.subs.map(func(sub: Dictionary) -> float: return sub.value)
+		var at := Gems.level_up(s.rng, gem)
+		check((at >= 0) == (level % 3 == 0), "+%d %s dòng phụ" % [level, "có" if level % 3 == 0 else "không có"])
+		if at >= 0:
+			check(gem.subs.size() == mini(4, level / 3) and (at >= before.size() or gem.subs[at].value > before[at]), "+%d: thêm dòng, đủ 4 thì tăng dòng" % level)
+	# Whatever the rarity, +12 ends with four lines; the better ones have had more of them raised.
+	for rarity in Gems.TOP_RARITY + 1:
+		var full := Gems.make(s.rng, "cong", 1, 6, rarity)
+		var added := 0
+		for level in 12:
+			var had: int = full.subs.size()
+			added += int(Gems.level_up(s.rng, full) >= had)
+		check(full.subs.size() == 4 and added == 4 - rarity, "%s lên +12: thêm %d dòng, tăng %d lần" % [Gems.rarity_name(rarity), added, 4 - added])
+	check(range(5).map(Gems.rarity_name) == ["Phàm", "Linh", "Bảo", "Địa", "Thiên"], "năm phẩm")
+	check(Gems.raise_cost(gem, 12, 0) == 111 * 6 and Gems.raise_cost(gem, 3, 0) == 36 and Gems.raise_cost(gem, 13) == 0, "giá cường hóa theo sao")
+	check(Gems.refund(gem) == roundi(666 * 0.8) and Gems.scrap_value(gem) == 6 + roundi(666 * 0.8), "tán trả lại 80% và thêm phần của phẩm")
+	check(Gems.next_stop({"plus": 0}) == 3 and Gems.next_stop({"plus": 3}) == 6 and Gems.next_stop({"plus": 11}) == 12, "mốc dòng phụ kế tiếp")
+	for bad: Variant in [null, 5, {}, {"slot": 7, "suit": "cong", "main": "atk_pct"}, {"slot": 1, "suit": "la", "main": "atk_pct"}, {"slot": 1, "suit": "cong", "main": "crit"}]:
+		check(Gems.clean(bad).is_empty(), "ngọc hỏng trong bản lưu thì bỏ: %s" % [bad])
+	var odd := Gems.clean({"slot": 2.0, "suit": "cong", "main": "haste", "star": 99, "rarity": 9, "plus": 50, "subs": [{"stat": "la", "value": 5}, {"stat": "hp_pct", "value": 3.0}]})
+	check(odd.star == 6 and odd.rarity == 4 and odd.plus == 12 and odd.subs.size() == 1, "số quá mức được đưa về giới hạn: %s" % odd)
+
+
+func _test_gem_drops() -> void:
+	for chapter in range(1, 7):
+		var seen := {}
+		for scene in range(1, 11):
+			var info := Gems.drops(chapter, scene)
+			check(info.stars.reduce(func(sum: int, entry: Array) -> int: return sum + int(entry[1]), 0) == 100, "%d-%d: tỉ lệ sao đủ 100%%" % [chapter, scene])
+			check(info.slots.size() == (6 if scene % 5 == 0 else 3) and (chapter == 1 or info.sets.size() == (8 if scene % 5 == 0 else 4)), "%d-%d: %s" % [chapter, scene, info])
+			check(info.stars[0][0] == chapter and (scene <= 5 and chapter > 1) == (info.stars.size() == 2), "%d-%d rơi đúng hạng sao" % [chapter, scene])
+			for kind: String in info.sets:
+				for slot: int in info.slots:
+					seen[[kind, slot]] = true
+					check(scene in Gems.scenes(chapter, kind, slot), "%d-%d có trong danh sách chỗ rơi" % [chapter, scene])
+		check(seen.size() == (24 if chapter == 1 else 48), "màn %d rơi đủ mọi bộ ở mọi ô: %d" % [chapter, seen.size()])
+	check(Gems.drops(5, 1) == Gems.drops(5, 6).merged({"stars": Gems.drops(5, 1).stars}, true) and Gems.drops(5, 3).sets == Gems.drops(5, 1).sets, "nửa sau màn lặp lại nếp của nửa đầu")
+	check(Gems.boxes_for(5, 3, "cong", 4) == 6.0 and Gems.boxes_for(5, 5, "cong", 4) == 24.0 and Gems.boxes_for(5, 3, "cong", 0) == 2.0, "số hộp trung bình")
+	# Real boxes match what the map says.
+	var s := State.new()
+	s.rng.seed = 8
+	var count := [0, 0, 0, 0, 0]
+	var total := 0
+	for night: int in [3, 24, 47, 50, 60]:
+		var info := Gems.drops(Data.chapter(night), Data.scene_of(night))
+		var stars := {}
+		for i in 400:
+			var box := s.roll_box(night)
+			check_quiet(box.size() == 3 and box[2].kind == "dust" and box[2].count == 6 * Data.chapter(night), "hộp %d gồm 2 viên và Linh Sa" % night)
+			check_quiet(int(box[0].rarity) >= 1 and (not Data.is_finale(night) or int(box[1].rarity) >= 2), "phẩm tối thiểu của hộp %d" % night)
+			for gem: Dictionary in box.slice(0, 2):
+				check_quiet(gem.suit in info.sets and int(gem.slot) in info.slots and int(gem.plus) == 0, "cảnh %d rơi đúng bộ và ô đã ghi" % night)
+				stars[int(gem.star)] = stars.get(int(gem.star), 0) + 1
+			if not Data.is_finale(night):
+				count[int(box[1].rarity)] += 1
+				total += 1
+		check(stars.size() == info.stars.size() and stars.keys().all(func(star: int) -> bool: return info.stars.any(func(entry: Array) -> bool: return entry[0] == star)), "cảnh %d rơi đúng sao: %s" % [night, stars])
+	for rarity in 5:
+		check(absf(100.0 * count[rarity] / total - Gems.CHANCES[rarity]) < 4.0, "tỉ lệ phẩm %d: %.1f%%" % [rarity, 100.0 * count[rarity] / total])
+
+
+func _test_gem_looks() -> void:
+	var pictures := {}
+	for kind: String in Gems.SETS.keys() + [""]:
+		check(GemArt.SIGNS[kind].size() == 7 and GemArt.SIGNS[kind].all(func(row: String) -> bool: return row.length() == 7), "biểu tượng %s đúng cỡ" % kind)
+		for slot in 7:
+			var icon := GemArt.icon(kind, slot)
+			check(icon.get_size() == Vector2(14, 14), "hình %s ô %d đúng cỡ" % [kind, slot])
+			pictures[icon.get_image().get_data()] = true
+	check(pictures.size() == 9 * 7, "mỗi bộ, mỗi ô một hình riêng: %d" % pictures.size())
+	for id: String in Gems.KITS:
+		check(Data.HEROES.any(func(hero: Dictionary) -> bool: return hero.id == id) and Gems.KITS[id].size() == 6, "bộ gợi ý của %s" % id)
+		var six: Array = range(6).map(func(at: int) -> Dictionary: return _plain(Gems.KITS[id][at], at + 1))
+		check(Gems.working(six).all(func(on: bool) -> bool: return on), "bộ gợi ý của %s đủ bộ cả 6 ô" % id)
+	check(Gems.KITS.size() == Data.HEROES.size(), "nhân vật nào cũng có bộ gợi ý")
+
+
+func _test_gem_stats() -> void:
+	var s := State.new()
+	var bare := s.hero_stats(1)
+	s.heroes[1].gems[0] = _plain("cong", 1)
+	check(is_equal_approx(s.hero_stats(1).atk, bare.atk * 1.36) and s.hero_stats(1).hp == bare.hp, "ngọc Công +36%")
+	for slot in [2, 4, 6]:
+		s.heroes[1].gems[slot - 1] = _plain("cong", slot, 6, 12, "hp_pct")
+	check(is_equal_approx(s.hero_stats(1).atk, bare.atk * 1.76) and is_equal_approx(s.hero_stats(1).hp, bare.hp * 2.08), "đủ 4 viên Cuồng Công thêm 40% Công")
+	s.heroes[1].gems[2] = _plain("sat", 3)
+	check(is_equal_approx(s.hero_stats(1).crit, bare.crit), "một viên Sát Ý chưa đủ bộ")
+	s.heroes[1].gems[4] = _plain("sat", 5)
+	var full := s.hero_stats(1)
+	check(is_equal_approx(full.crit, bare.crit + 0.1) and is_equal_approx(full.guard, 0.12), "đủ 2 viên Sát Ý, ô 5 giảm sát thương")
+	check(Gems.sets_of(s.heroes[1].gems) == [{"suit": "cong", "count": 4, "times": 1}, {"suit": "sat", "count": 2, "times": 1}], "đếm bộ")
+	var six := range(1, 7).map(func(slot: int) -> Dictionary: return _plain("son", slot))
+	check(Gems.sets_of(six)[0].times == 3 and is_equal_approx(Gems.bonus(six).hp_pct, 36.0 + 45.0), "bộ 2 viên lặp lại được ba lần")
+	check(Gems.suit_text("son") == "Máu +15%" and Gems.suit_text("son", 3) == "Máu +45%" and Gems.suit_text("the", 2).contains("+2% ") and Gems.suit_text("the", 2).contains("+24%"), "lời mô tả ghi đúng tổng khi lặp bộ: %s" % Gems.suit_text("the", 2))
+	check(Gems.suit_text("hoan").contains("50%") and Gems.suit_text("hoan").contains("Thiết Cốt") and Gems.suit_text("hoan").contains("25%"), "Liên Hoàn nói cả luật riêng của Thiết Cốt: %s" % Gems.suit_text("hoan"))
+	six[5] = _plain("ho", 6)
+	check(Gems.working(six) == ([true, true, true, true, false, false] as Array[bool]), "viên dư không góp vào bộ nào: %s" % [Gems.working(six)])
+	for kind: String in Gems.SETS:
+		var need := int(Gems.SETS[kind].need)
+		var plain := range(1, need + 1).map(func(slot: int) -> Dictionary: return _plain(kind, slot))
+		var mixed := plain.map(func(gem: Dictionary) -> Dictionary: return gem.merged({"suit": ""}, true))
+		check(State.power_of(s.stats_with(1, plain)) > State.power_of(s.stats_with(1, mixed)), "đủ bộ %s thì mạnh hơn" % kind)
+	# Damage cuts from the skill tree and the gems are taken one after the other.
+	check(is_equal_approx(State._join_guard(50.0, 20.0), 60.0) and is_equal_approx(s.battle_mods(1).guard, 12.0), "giảm sát thương không cộng thẳng: 50% rồi 20% là 60%")
+
+
+func _test_gem_raise() -> void:
+	var s := State.new()
+	s.rng.seed = 2
+	check(not s.settings.auto_raise, "chơi mới thì tự cường hóa tắt sẵn")
+	s.heroes[0].gems[0] = Gems.make(s.rng, "cong", 1, 2, 0)
+	check(s.raise(0, 1) == -2 and s.raise(0, 2) == -2, "hết Linh Sa hoặc ô trống thì không cường hóa được")
+	s.dust = 12
+	check(s.raise(0, 1) == -1 and s.raise(0, 1) == -1 and s.raise(0, 1) == 0 and s.dust == 0, "ba mức đầu tốn 4 mỗi mức, mức 3 thêm dòng đầu tiên")
+	s.dust = 1000000
+	while s.raise(0, 1) > -2:
+		pass
+	check(int(s.heroes[0].gems[0].plus) == 12, "dừng ở +12")
+	for i in s.team:
+		_dress(s, i, 2, 0, 0)
+	_dress(s, s.bench()[0], 2, 0, 0)
+	s.heroes[1].gems[3].plus = 2
+	s.dust = 4 * 17
+	s.set_auto_raise(true)
+	var levels: Array = []
+	for i in s.team:
+		levels.append_array(s.heroes[i].gems.map(func(gem: Dictionary) -> int: return int(gem.plus)))
+	check(levels.min() == 1 and levels.max() == 2 and s.dust == 0, "tự cường hóa nâng viên thấp nhất trước: %s" % [levels])
+	check(s.heroes[s.bench()[0]].gems.all(func(gem: Dictionary) -> bool: return int(gem.plus) == 0), "người đang nghỉ thì không tốn gì")
+	s.gain_loot({"kind": "dust", "count": 4})
+	check(s.dust == 0, "nhận Linh Sa là dùng tiếp")
+	s.set_auto_raise(false)
+	s.gain_loot({"kind": "dust", "count": 40})
+	check(s.dust == 40, "tắt thì để dành")
+
+
+func _test_gem_wear() -> void:
+	var s := State.new()
+	s.rng.seed = 2
+	s.settings.auto_equip = false
+	var old := _plain("cong", 1, 2, 6)
+	s.heroes[0].gems[0] = old
+	for i in Gems.BAG_SIZE:
+		s.bag.append(Gems.make(s.rng, "sat", 1 if i < 3 else 2, 2, 1))
+	check(not s.can_unequip(0, 1), "túi đầy thì chưa tháo được")
+	s.unequip(0, 1)
+	check(is_same(s.heroes[0].gems[0], old), "nên viên đang mặc vẫn ở nguyên")
+	var picked := s.bag[1]
+	s.equip_from_bag(0, 1)
+	check(is_same(s.heroes[0].gems[0], picked) and is_same(s.bag[1], old) and s.bag.size() == Gems.BAG_SIZE, "đổi viên thì viên cũ nằm đúng chỗ vừa lấy")
+	s.equip_from_bag(0, 1)
+	check(is_same(s.heroes[0].gems[0], old) and is_same(s.bag[1], picked), "bấm lại thì về như cũ")
+	s.bag.pop_back()
+	s.unequip(0, 1)
+	check(s.heroes[0].gems[0].is_empty() and is_same(s.bag[-1], old), "tháo ra thì vào túi")
+	s.bag.pop_front()
+	s.equip_from_bag(0, s.bag.size() - 1)
+	check(is_same(s.heroes[0].gems[0], old) and s.bag.size() == Gems.BAG_SIZE - 2, "mặc vào ô trống thì túi vơi một viên")
+	# A fresh gem is judged as if it were as enhanced as the worn one.
+	var fresh := _plain("cong", 1, 3, 0)
+	check(s.equip_gain(0, fresh) < 0.0 and s.fair_gain(0, fresh) > 0.0 and s.fair_plus(0, fresh) == 6 and int(fresh.plus) == 0, "viên +0 tốt hơn không bị chê oan, và không bị đổi mức")
+	check(s.best_fit(fresh) >= 0 and s.is_useful(fresh), "nên được coi là có ích")
+	# Breaking and completing sets.
+	for slot in 4:
+		s.heroes[1].gems[slot] = _plain("cong", slot + 1)
+	s.heroes[1].gems[4] = _plain("sat", 5)
+	check(s.set_change(1, _plain("sat", 6)) == {"lost": [], "won": ["sat"]} and s.set_change(1, _plain("sat", 1)) == {"lost": ["cong"], "won": ["sat"]}, "báo bộ nào vỡ, bộ nào đủ")
+	# Picked up with automatic wearing on.
+	var t := State.new()
+	t.rng.seed = 6
+	t.gain_gem(_plain("cong", 1, 1, 0))
+	check(t.bag.is_empty() and t.team.any(func(i: int) -> bool: return not t.heroes[i].gems[0].is_empty()), "nhặt được thì mặc cho người còn ô trống")
+	for i in 2:
+		t.gain_gem(_plain("cong", 1, 1, 0))
+	check(t.team.all(func(i: int) -> bool: return not t.heroes[i].gems[0].is_empty()) and t.bag.is_empty(), "ba viên cho ba người")
+	for i in t.team:
+		t.heroes[i].gems[0].plus = 6
+	t.gain_gem(_plain("cong", 1, 2, 0))
+	check(t.bag.size() == 1 and int(t.bag[0].star) == 2, "viên +0 chưa mạnh hơn viên +6 thì vào túi")
+	t.dust = 1000
+	t.settings.auto_raise = true
+	t.gain_gem(_plain("cong", 1, 2, 0))
+	var up: Array = t.team.filter(func(i: int) -> bool: return int(t.heroes[i].gems[0].star) == 2)
+	check(up.size() == 1 and int(t.heroes[up[0]].gems[0].plus) >= 6 and t.dust < 1000, "bật tự cường hóa thì nâng viên mới ngang viên cũ rồi mặc")
+	for i in 200:
+		t.settings.auto_equip = false
+		t.gain_gem(Gems.make(t.rng, "sat", 1 + i % 6, 1 + i % 3, i % 3))
+	check(t.bag.size() == Gems.BAG_SIZE and t.dust > 0, "túi đầy thì tán viên kém nhất, túi không vượt giới hạn")
+
+
+func _test_gem_form() -> void:
+	var s := State.new()
+	s.rng.seed = 12
+	s.settings.auto_equip = false
+	for i in 90:
+		s.bag.append(Gems.make(s.rng, Gems.SETS.keys()[i % 8], 1 + s.rng.randi() % 6, 3, Gems.roll_rarity(s.rng), 3 * (i % 3)))
+	s.bag.append(Gems.make(s.rng, "", 4, 6, 4))
+	var all := s.bag.duplicate()
+	var power: Array = s.team.map(func(i: int) -> float: return s.hero_power(i))
+	var gain := s.form_up(s.team)
+	check(gain > 0.3 and s.can_undo(), "lập bộ cả đội mạnh lên %.0f%%" % (gain * 100.0))
+	var held: Array = s.bag.duplicate()
+	for i in s.team:
+		held.append_array(s.heroes[i].gems)
+		check(s.heroes[i].gems.all(func(gem: Dictionary) -> bool: return not gem.is_empty() and not Gems.is_wild(gem)), "ai cũng đủ 6 viên, không ai mặc viên chưa định bộ")
+		check(Gems.working(s.heroes[i].gems).count(true) >= 4, "phần lớn các viên góp vào bộ: %s" % [Gems.sets_of(s.heroes[i].gems)])
+		for at in 6:
+			check(int(s.heroes[i].gems[at].slot) == at + 1, "viên nào vào đúng ô nấy")
+	check(held.size() == all.size() and all.all(func(gem: Dictionary) -> bool: return held.filter(func(other: Dictionary) -> bool: return is_same(gem, other)).size() == 1), "không mất và không nhân đôi viên nào")
+	check(s.form_up([s.team[0]]) >= 0.0, "lập lại cho một người thì không yếu đi")
+	var better := s.team.map(func(i: int) -> float: return s.hero_power(i))
+	for i in s.team.size():
+		check(better[i] > power[i], "người thứ %d mạnh hơn" % i)
+	# Taking it back, with a gem arriving in between.
+	var t := State.new()
+	t.rng.seed = 3
+	t.settings.auto_equip = false
+	var first := _plain("son", 1, 1, 0)
+	t.heroes[0].gems[0] = first
+	t.bag.assign([_plain("cong", 1), _plain("cong", 2)])
+	t.form_up(t.team)
+	check(t.can_undo() and t.bag.size() < 2, "có thay đổi")
+	t.gain_gem(_plain("ho", 3))
+	t.undo_form()
+	check(is_same(t.heroes[0].gems[0], first) and t.heroes[0].gems[1].is_empty() and t.bag.size() == 3 and not t.can_undo(), "hoàn tác thì về như cũ, viên mới nhặt vẫn còn")
+	t.form_up(t.team)
+	t.unequip(t.team.filter(func(i: int) -> bool: return not t.heroes[i].gems[0].is_empty())[0], 1)
+	check(not t.can_undo(), "tự tay đổi ngọc rồi thì thôi hoàn tác")
+	check(State.new().form_up([0, 1, 2]) == 0.0, "không có ngọc thì không đổi gì")
+
+
+func _test_gem_merge() -> void:
+	var s := State.new()
+	s.rng.seed = 5
+	s.settings.auto_equip = false
+	var three := [_plain("cong", 4, 3, 0, "crit"), _plain("cong", 4, 3, 0, "crit"), _plain("cong", 4, 3, 6, "crit")]
+	s.bag.assign(three)
+	check(s.merge([three[0], three[1]]).is_empty() and s.bag.size() == 3, "thiếu một viên thì không ghép")
+	var made := s.merge(three)
+	check(made.suit == "cong" and int(made.slot) == 4 and made.main == "crit" and int(made.star) == 3 and int(made.rarity) == 1 and int(made.plus) == 0 and made.subs.size() == 1, "ba viên giống nhau thì giữ bộ, ô và chỉ số chính: %s" % made)
+	check(s.bag.size() == 1 and is_same(s.bag[0], made) and s.dust == roundi(21 * 3 * 0.8), "trả lại 80% Linh Sa: %d" % s.dust)
+	check(s.merge([made, made, made]).is_empty(), "một viên không ghép với chính nó")
+	for other: Dictionary in [_plain("cong", 4, 2, 0, "crit"), made, _plain("", 4, 3, 0, "crit")]:
+		check(not Gems.can_merge([_plain("cong", 4, 3), _plain("cong", 4, 3), other]), "khác sao, khác phẩm hay chưa định bộ thì không ghép được")
+	check(not Gems.can_merge(range(3).map(func(_i: int) -> Dictionary: return Gems.make(s.rng, "cong", 1, 3, 4))), "phẩm Thiên thì không ghép nữa")
+	for i in 60:
+		var mixed := [_plain("cong", 2, 3, 0, "haste"), _plain("sat", 4, 3, 0, "crit"), _plain("cong", 5, 3, 0)]
+		var gem := Gems.merged(s.rng, mixed)
+		check_quiet(gem.main in Gems.MAINS[gem.slot - 1] and int(gem.slot) in [2, 4, 5] and gem.suit in ["cong", "sat"] and mixed.any(func(part: Dictionary) -> bool: return part.slot == gem.slot and part.main == gem.main), "ô và chỉ số chính đi cùng nhau: %s" % gem)
+	# Suggestions share as much as possible.
+	s.bag.assign([_plain("cong", 1, 3, 0), _plain("sat", 2, 3, 0, "hp_pct"), _plain("ho", 3, 3, 0), _plain("son", 4, 3, 0, "hp_pct"), _plain("son", 4, 3, 0, "hp_pct"), _plain("son", 4, 3, 0, "hp_pct")])
+	for i in s.team:
+		_dress(s, i, 6, 4, 12)
+	var pick := s.suggest_merge()
+	check(pick.size() == 3 and pick.all(func(gem: Dictionary) -> bool: return gem.suit == "son"), "chọn giúp ba viên giống nhau nhất")
+	s.bag.resize(2)
+	check(s.suggest_merge().is_empty(), "không đủ ba viên thì thôi")
+	# By itself: same set only, never enhanced gems, and chains upward.
+	s.bag.clear()
+	s.settings.auto_merge = [true, true, false, false]
+	for i in 9:
+		s.gain_gem(_plain("sat", 1 + i % 6, 2, 0))
+	check(s.bag.size() == 1 and int(s.bag[0].rarity) == 2 and s.bag[0].suit == "sat", "chín viên Phàm cùng bộ thành một viên Bảo: %s" % [s.bag.map(func(gem: Dictionary) -> int: return int(gem.rarity))])
+	s.bag.clear()
+	for kind: String in ["sat", "sat", "cong"]:
+		s.gain_gem(_plain(kind, 1, 2, 0))
+	s.gain_gem(_plain("sat", 1, 2, 3))
+	check(s.bag.size() == 4, "khác bộ hoặc đã cường hóa thì không tự ghép")
+
+
+func _test_gem_scrap() -> void:
+	var s := State.new()
+	s.settings.auto_equip = false
+	for i in s.team:
+		_dress(s, i, 6, 4, 12)
+	s.best_depth = Data.depth(41, 1)
+	check(not s.settings.auto_scrap and s.spare_gems().is_empty(), "chơi mới thì không tự tán")
+	var kept := _plain("cong", 1, 1, 0)
+	s.bag.append(kept)
+	s.settings.auto_scrap = true
+	s.gain_gem(_plain("cong", 1, 1, 0))
+	check(s.bag.size() == 1 and is_same(s.bag[0], kept) and s.dust == 1, "viên mới thừa thì tán ngay, viên có sẵn không đụng tới")
+	s.gain_gem(_plain("cong", 1, 2, 0))
+	s.gain_gem(Gems.make(s.rng, "cong", 1, 1, 1))
+	check(s.bag.size() == 3, "đủ sao hoặc đủ phẩm thì giữ")
+	var stars: Array = []
+	for i in 6:
+		stars.append(int(s.settings.scrap_star))
+		s.turn_scrap_star()
+	check(stars == [2, 3, 4, 5, State.SCRAP_ALL, 2], "chọn được tới sao mới nhất, rồi mọi sao: %s" % [stars])
+	for rarity in 5:
+		check(int(s.settings.scrap_rarity) == rarity % 4, "phẩm Thiên không bao giờ nằm trong mức tán")
+		s.turn_scrap_rarity()
+	s.settings.scrap_star = State.SCRAP_ALL
+	s.settings.scrap_rarity = 2
+	s.heroes[1].gems[0] = {}
+	check(s.spare_gems().size() < 3 or s.bag.all(func(gem: Dictionary) -> bool: return not s.is_useful(gem)), "viên giúp đội mạnh hơn thì được giữ")
+	_dress(s, 1, 6, 4, 12)
+	s.bag.append(Gems.make(s.rng, "", 1, 1, 0))
+	check(s.spare_gems().size() == 3 and s.scrap(s.spare_gems()) > 0 and s.bag.size() == 1 and Gems.is_wild(s.bag[0]), "tán hết ngọc thừa, chừa viên chưa định bộ")
+	check(s.scrap([kept]) == 0, "viên không còn trong túi thì bỏ qua")
+	s.report_scrapped()
+	var said: Array[String] = []
+	s.notice.connect(func(text: String) -> void: said.append(text))
+	s.gain_gem(_plain("cong", 1, 1, 0))
+	s.report_scrapped()
+	s.report_scrapped()
+	check(said == [Loc.t("NOTICE_AUTO_SCRAPPED") % [1, "1"]], "mỗi hộp báo một lần: %s" % [said])
+	s.reset()
+	check(not s.settings.auto_scrap, "chơi lại từ đầu thì tắt tự tán")
+
+
+func _test_gem_tower() -> void:
+	var s := State.new()
+	s.rng.seed = 9
+	var gem := Gems.make(s.rng, "", 4, 6, 4)
+	s.gain_gem(gem)
+	check(s.bag.size() == 1 and s.best_target(gem) == -1 and s.best_fit(gem) == -1, "viên chưa định bộ nằm chờ trong túi, không ai tự mặc")
+	s.equip_from_bag(0, 0)
+	check(s.bag.size() == 1 and s.heroes[0].gems[3].is_empty(), "chưa chọn bộ thì không mặc được")
+	s.choose_set(gem, "khongco")
+	check(Gems.is_wild(gem), "bộ lạ thì bỏ qua")
+	s.choose_set(gem, "hoan")
+	s.choose_set(gem, "cong")
+	check(gem.suit == "hoan", "chọn một lần là xong")
+	s.equip_from_bag(0, 0)
+	check(is_same(s.heroes[0].gems[3], gem), "chọn rồi thì mặc được")
+
+
+func _test_gem_save() -> void:
+	var s := State.new()
+	s.rng.seed = 5
+	s.save_path = "user://save_gem_test.json"
+	_dress(s, 0, 3, 2, 7)
+	s.bag.assign([Gems.make(s.rng, "the", 2, 4, 1, 4), Gems.make(s.rng, "", 6, 6, 4)])
+	s.dust = 321
+	s.settings.auto_merge = [true, false, true, true]
+	s.settings.scrap_star = 4
+	s.settings.scrap_rarity = 2
+	s.settings.auto_raise = true
+	s.save()
+	var back := State.new()
+	back.save_path = s.save_path
+	back.load_game()
+	check(_same_gems(back.heroes[0].gems, s.heroes[0].gems) and back.heroes[1].gems == Gems.empty() and _same_gems(back.bag, s.bag), "ngọc lưu rồi mở lại y nguyên")
+	check(back.dust == 321 and back.settings.auto_merge == [true, false, true, true] and back.settings.scrap_star == 4 and back.settings.scrap_rarity == 2 and back.settings.auto_raise, "Linh Sa và cài đặt cũng vậy")
+	check(not FileAccess.file_exists(s.save_path + ".v2"), "bản lưu mới thì không cần bản sao cũ")
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(s.save_path))
+	data.heroes[0].gems[2] = {"slot": 3, "suit": "la"}
+	data.heroes[0].gems[3] = 5
+	data.heroes[2].gems = "hỏng"
+	data.bag.append({"slot": 99})
+	data.dust = -50
+	data.settings.scrap_star = 99
+	_write(s.save_path, data)
+	back.load_game()
+	check(back.heroes[0].gems[2].is_empty() and back.heroes[0].gems[3].is_empty() and not back.heroes[0].gems[0].is_empty() and back.heroes[2].gems == Gems.empty() and back.bag.size() == 2 and back.dust == 0 and back.settings.scrap_star == State.SCRAP_ALL, "file sửa bậy thì chỉ mất viên hỏng")
+	DirAccess.remove_absolute(s.save_path)
+
+
+## Saves from before gems: gear turns into gems already in place, the rest into dust.
+func _test_old_gear() -> void:
+	var s := State.new()
+	s.rng.seed = 5
+	s.save_path = "user://save_old_gear_test.json"
+	s.best_depth = 230
+	var data := s.to_dict().duplicate(true)
+	data.version = 2
+	data.erase("dust")
+	for hero: Dictionary in data.heroes:
+		hero.erase("gems")
+		hero.equip = {}
+	# Tier 10 (counted from 0: 9) Heaven weapon at +3, tier 9 Rare armor at +0, no charm.
+	data.heroes[1].equip = {
+		"weapon": {"slot": "weapon", "rarity": 4, "ilvl": 9 * 25 - 1 + 15, "tier": 9, "affixes": [{"stat": "gold", "value": 9.0}]},
+		"armor": {"slot": "armor", "rarity": 2, "ilvl": 8 * 25 - 1, "tier": 8, "affixes": []},
+	}
+	data.bag = [{"slot": "weapon", "rarity": 3, "ilvl": 9 * 25 - 1, "tier": 9, "affixes": []}, {"slot": "charm", "rarity": 0, "ilvl": 0, "affixes": []}]
+	data.irons = [3, 0, 2]
+	data.settings.auto_sell = 5
+	data.settings.auto_merge = [true, true, true, true]
+	data.settings.auto_refine = true
+	_write(s.save_path, data)
+	DirAccess.remove_absolute(s.save_path + ".v2")
+	var t := State.new()
+	t.save_path = s.save_path
+	t.load_game()
+	var gems: Array = t.heroes[1].gems
+	check(gems[0].suit == "cong" and int(gems[0].star) == 5 and int(gems[0].rarity) == 4 and int(gems[0].plus) == 9 and gems[0].main == "atk_pct", "pháp khí Thiên bậc 10 +3 thành viên Thiên 5 sao +9 ở ô 1: %s" % gems[0])
+	check(int(gems[3].rarity) == 3 and int(gems[3].slot) == 4 and gems[3].main == "crit", "và một viên Địa ở ô 4")
+	check(int(gems[2].rarity) == 2 and int(gems[2].plus) == 6 and int(gems[4].rarity) == 1 and gems[1].is_empty() and gems[5].is_empty(), "đạo bào thành ô 3 và 5, chưa có ngọc bội thì ô 2 và 6 trống")
+	check(t.heroes[0].gems == Gems.empty() and t.bag.is_empty() and t.dust == 5 * 7 + 1 + 3 * 1 + 2 * 2, "đồ trong túi và Tinh Thiết thành Linh Sa: %d" % t.dust)
+	check(not t.settings.auto_scrap and not t.settings.auto_raise and t.settings.auto_merge == [true, true, true, true], "tự bán theo bậc cũ thì tắt")
+	check(not FileAccess.file_exists(s.save_path + ".v2"), "mới xem thì chưa cần bản sao")
+	t.save()
+	check(FileAccess.file_exists(s.save_path + ".v2") and JSON.parse_string(FileAccess.get_file_as_string(s.save_path + ".v2")).heroes[1].has("equip"), "lưu đè thì giữ một bản sao của bản lưu cũ")
+	t.save()
+	var again := State.new()
+	again.save_path = s.save_path
+	again.load_game()
+	check(_same_gems(again.heroes[1].gems, t.heroes[1].gems) and again.dust == t.dust, "lưu lại rồi thì không đổi lần nữa")
+	# Saves of the first gem version knew four rarities, the highest one numbered 3. Every line stays.
+	var three: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(s.save_path))
+	three.version = 3
+	var best := Gems.make(t.rng, "cong", 1, 5, 4, 3)
+	three.heroes[1].gems[0] = best.merged({"rarity": 3}, true)
+	three.bag = [Gems.make(t.rng, "ho", 2, 5, 3).merged({"rarity": 2}, true), Gems.make(t.rng, "ho", 2, 5, 1).merged({"rarity": 0}, true)]
+	three.settings.auto_merge = [true, false, true]
+	_write(s.save_path, three)
+	again.load_game()
+	check(int(again.heroes[1].gems[0].rarity) == 4 and _same_gems(again.heroes[1].gems[0].subs, best.subs), "viên Thiên của bản 4 phẩm vẫn là Thiên, đủ dòng phụ")
+	check(int(again.bag[0].rarity) == 2 and again.bag[0].subs.size() == 3 and int(again.bag[1].rarity) == 0 and again.bag[1].subs.size() == 1, "viên khác giữ tên phẩm và mọi dòng phụ đã có")
+	check(again.settings.auto_merge == [true, false, true, false], "công tắc tự ghép của phẩm mới tắt sẵn")
+	again.save()
+	again.load_game()
+	check(int(again.heroes[1].gems[0].rarity) == 4 and int(again.bag[0].rarity) == 2, "lưu lại rồi thì không đổi lần nữa")
+	# A full old set comes out as a complete formation, whoever wore it.
+	for i in Data.HEROES.size():
+		var six := Gems.empty()
+		for slot: String in Gems.OLD_SLOTS:
+			for gem in Gems.from_gear(t.rng, Data.HEROES[i].id, slot, {"slot": slot, "rarity": 4, "ilvl": 299, "tier": 11}):
+				six[gem.slot - 1] = gem
+		check(Gems.working(six).all(func(on: bool) -> bool: return on) and six.all(func(gem: Dictionary) -> bool: return int(gem.star) == 6 and int(gem.plus) == 11), "%s mặc đủ đồ cũ thì ra đủ bộ" % Data.HEROES[i].id)
+	DirAccess.remove_absolute(s.save_path)
+	DirAccess.remove_absolute(s.save_path + ".v2")
+
+
+## The three sets that act in battle.
+func _test_gem_battle() -> void:
+	# Guardian: a shield at the start of every wave, for as long as it lasts.
+	var s := State.new()
+	s.rng.seed = 5
+	s.settings.auto_equip = false
+	for slot in 2:
+		s.heroes[0].gems[slot] = _plain("ho", slot + 1)
+	var sim := Sim.new(s)
+	sim._spawn_wave()
+	var tank := sim.heroes[0]
+	check(is_equal_approx(tank.shield, tank.max_hp * 0.2) and sim.heroes[1].shield == 0.0, "Hộ Thể: vào đợt quái có khiên 20% máu")
+	for slot in [2, 3]:
+		s.heroes[0].gems[slot] = _plain("ho", slot + 1)
+	sim.refresh_stats()
+	sim._spawn_wave()
+	check(is_equal_approx(tank.shield, tank.max_hp * 0.4), "hai bộ Hộ Thể thì khiên 40% máu")
+	for slot in [2, 3]:
+		s.heroes[0].gems[slot] = {}
+	sim.refresh_stats()
+	tank.shield = 1.0
+	sim._spawn_wave()
+	check(is_equal_approx(tank.shield, tank.max_hp * 0.2), "đợt sau có lại")
+	tank.shield = tank.max_hp
+	sim._spawn_wave()
+	check(is_equal_approx(tank.shield, tank.max_hp), "khiên đang dày hơn thì giữ nguyên")
+
+	# Momentum: 2% per basic hit on the same target, up to 12%, gone on a new target.
+	s = State.new()
+	s.settings.auto_equip = false
+	for slot in 2:
+		s.heroes[1].gems[slot] = _plain("the", slot + 1)
+	sim = _arena({"slime": 500.0, "soi": 520.0}, s)
+	var archer := sim.heroes[1]
+	var one := sim.enemies[0]
+	var two := sim.enemies[1]
+	for foe in [one, two]:
+		foe.max_hp = 1e9
+		foe.hp = 1e9
+	var plain := sim._bonus(archer, one)
+	var steps: Array = []
+	for i in 8:
+		sim._on_basic(archer, one, 1.0)
+		steps.append(roundi((sim._bonus(archer, one) / plain - 1.0) * 100.0))
+	check(steps == [2, 4, 6, 8, 10, 12, 12, 12], "Tích Thế: mỗi đòn +2%%, tối đa +12%%: %s" % [steps])
+	check(is_equal_approx(sim._bonus(archer, two), plain), "mục tiêu khác thì không được cộng")
+	sim._on_basic(archer, two, 1.0)
+	check(is_equal_approx(sim._bonus(archer, one), plain) and is_equal_approx(sim._bonus(archer, two), plain * 1.02), "đổi mục tiêu thì tính lại")
+	check(is_equal_approx(sim._bonus(sim.heroes[0], one), plain), "người không mặc bộ thì không có gì")
+
+	# Echo: about half the casts come back at once, never twice in a row.
+	s = State.new()
+	s.rng.seed = 21
+	s.settings.auto_equip = false
+	for slot in 4:
+		s.heroes[1].gems[slot] = _plain("hoan", slot + 1)
+	sim = _arena({"slime": 400.0}, s)
+	sim.enemies[0].max_hp = 1e12
+	sim.enemies[0].hp = 1e12
+	archer = sim.heroes[1]
+	var rings := [0]
+	sim.event.connect(func(kind: String, _info: Dictionary) -> void: rings[0] += int(kind == "echo"))
+	var fresh := 0
+	var again := false
+	for i in 400:
+		sim._cast(archer, sim.enemies, 0)
+		check_quiet(not (again and archer.waits[0] == 0.0), "không nối tiếp hai lần")
+		fresh += int(not again)
+		again = archer.waits[0] == 0.0
+	check(absf(100.0 * rings[0] / fresh - 50.0) < 9.0, "Liên Hoàn: %d%% số lần dùng được hồi ngay" % (100 * rings[0] / fresh))
+
+	# The body cultivator has no cooldowns: his moves go off twice instead.
+	s = State.new()
+	s.rng.seed = 3
+	s.settings.auto_equip = false
+	s.team.assign([5])
+	for slot in 4:
+		s.heroes[5].gems[slot] = _plain("hoan", slot + 1)
+	sim = _arena({"slime": 380.0}, s)
+	var foe := sim.enemies[0]
+	foe.max_hp = 1e12
+	foe.hp = 1e12
+	var blows := [0]
+	sim.event.connect(func(kind: String, info: Dictionary) -> void: blows[0] += int(kind == "skill" and info.id == "quyen"))
+	for i in 400:
+		foe.x = 380.0
+		sim._crush(sim.heroes[0], foe)
+	check(blows[0] > 460 and blows[0] < 545, "Thiết Cốt: khoảng một phần tư số chiêu tung hai lần (%d/400)" % blows[0])
+
+	# Without any gems nothing changes.
+	s = State.new()
+	check(s.battle_mods(1).echo == 0.0 and s.battle_mods(1).ward == 0.0 and s.battle_mods(1).press == 0.0 and s.battle_mods(1).guard == float(s.hero_mods(1).get("guard", 0.0)), "không mặc ngọc thì không có hiệu ứng")
+
+
 func _test_auto_train() -> void:
 	var s := State.new()
 	check(not s.settings.auto_train, "chơi mới thì tự luyện tắt sẵn")
@@ -472,36 +749,6 @@ func _test_auto_train() -> void:
 	DirAccess.remove_absolute(s.save_path)
 
 
-func _test_items() -> void:
-	var s := State.new()
-	s.settings.auto_equip = false
-	for kind: Array in [["weapon", 2], ["weapon", 2], ["weapon", 1], ["armor", 2]]:
-		s.gain_item(s.make_item(kind[0], 0, Data.tier_level(kind[1]), kind[1]))
-	check(s.bag.size() == 4 and s.gear_merges(0) == 0 and not s.merge(0) and s.bag.size() == 4, "khác bậc hay khác loại thì không ghép được")
-	s.gain_item(s.make_item("weapon", 0, Data.tier_level(2), 2))
-	check(s.gear_merges(0) == 1 and s.merge(0), "đủ 3 pháp khí Phàm cùng bậc 3 thì ghép được")
-	var made: Dictionary = s.bag.pop_back()
-	check(made.slot == "weapon" and int(made.rarity) == 1 and Data.tier_of(made) == 2 and Data.plus_of(made) == 0, "ra 1 pháp khí Linh bậc 3")
-	check(s.bag.size() == 2 and s.bag.any(func(item: Dictionary) -> bool: return item.slot == "armor") and s.bag.any(func(item: Dictionary) -> bool: return Data.tier_of(item) == 1), "các món khác bậc, khác loại còn nguyên")
-	s.bag.assign([made])
-	check(s.bag[0].affixes.size() == 1, "số dòng phụ theo độ hiếm")
-	check(not s.merge(1), "thiếu đồ thì không ghép")
-	s.bag.clear()
-	s.gain_item(s.make_item("weapon", 1, 4))
-	var before: float = s.hero_stats(1).atk
-	s.equip_from_bag(1, 0)
-	check(s.hero_stats(1).atk > before and s.bag.is_empty(), "mặc đồ tăng công")
-	s.unequip(1, "weapon")
-	check(is_equal_approx(s.hero_stats(1).atk, before) and s.bag.size() == 1, "tháo đồ")
-	s.sell(0)
-	check(s.gold > 0.0 and s.bag.is_empty(), "bán đồ")
-	for i in 60:
-		s.gain_item(s.make_item("armor", i % 5, i))
-	check(s.bag.size() == Data.BAG_SIZE, "túi không vượt giới hạn")
-	s.gold = 0.0
-	check(not s.train(0), "thiếu vàng không luyện được")
-
-
 ## Training ranks and spirit stones stop at the maximum, no number overflows into negatives.
 func _test_limits() -> void:
 	check(Data.MAX_TRAIN == 250, "bậc luyện cao nhất là 250")
@@ -518,14 +765,13 @@ func _test_limits() -> void:
 	for value: float in shown:
 		check(Data.fmt(value) == shown[value], "%s hiện là %s, được %s" % [value, shown[value], Data.fmt(value)])
 	check(Data.fmt(Data.max_gold()).length() <= 7, "linh thạch tối đa vẫn hiện gọn: %s" % Data.fmt(Data.max_gold()))
-	for ilvl in range(0, 8000, 40):
-		check_quiet(Data.sell_price({"rarity": 4, "ilvl": ilvl}) > 0.0 and Data.sell_price({"rarity": 4, "ilvl": ilvl}) <= Data.max_gold(), "Giá bán nằm trong mức cho phép (cấp đồ %d)" % ilvl)
 	var s := State.new()
 	s.settings.auto_equip = false
 	# The purse grows with the highest training rank, benched heroes included; surplus spirit stones are discarded.
 	var said: Array[String] = []
 	s.notice.connect(func(text: String) -> void: said.append(text))
-	check(is_equal_approx(s.add_gold(100.0), 100.0) and said.is_empty(), "túi còn chỗ thì nhận đủ và không báo gì")
+	check(is_equal_approx(s.add_gold(100.0), 100.0 * Data.stone_flow(1)) and said.is_empty(), "túi còn chỗ thì nhận đủ và không báo gì")
+	check(Data.stone_flow(1) < Data.stone_flow(2) and Data.stone_flow(2) == Data.stone_flow(6), "từ màn 2 linh thạch vào nhiều hơn, bù cho dòng phụ cũ")
 	s.gold = INF
 	check(s.gold == Data.purse(0) and s.purse() == Data.purse(0), "chưa luyện thì túi ở mức thấp nhất")
 	check(s.add_gold(1e6) == 0.0 and s.gold == s.purse() and said.is_empty(), "đầy rồi thì không nhận thêm")
@@ -552,13 +798,6 @@ func _test_limits() -> void:
 	check(s.train(0) and int(s.heroes[0].train) == Data.MAX_TRAIN and s.gold == Data.max_gold() - Data.train_cost(Data.MAX_TRAIN - 1), "đủ linh thạch để luyện tới bậc cuối")
 	s.gold = INF
 	check(not s.train(0) and int(s.heroes[0].train) == Data.MAX_TRAIN and s.gold == Data.max_gold(), "bậc cuối thì không luyện nữa, không đổi linh thạch")
-	s.gold = 0.0
-	var items: Array[Dictionary] = []
-	for i in 5:
-		items.append(s.make_item("weapon", 4, 5000))
-		s.bag.append(items[i])
-	s.sell_items(items)
-	check(s.bag.is_empty() and s.gold == Data.max_gold(), "bán nhiều món rất đắt vẫn dừng ở mức tối đa")
 	# Saving and reloading doesn't lose spirit stones when the purse is full.
 	s.save_path = "user://save_limits_test.json"
 	s.heroes[0].train = Data.MAX_TRAIN - 1
@@ -592,8 +831,8 @@ func _test_save() -> void:
 	s.save_path = "user://sim_test_save.json"
 	s.gold = 1234.0
 	s.heroes[2].level = 7
-	s.equip_item(0, s.make_item("charm", 3, 5))
-	s.bag.append(s.make_item("armor", 2, 3))
+	s.heroes[0].gems[1] = Gems.make(s.rng, "son", 2, 1, 2, 4)
+	s.bag.append(Gems.make(s.rng, "ho", 3, 2, 1))
 	s.best_depth = 7
 	s.night = 2
 	s.stage = 3
@@ -602,7 +841,7 @@ func _test_save() -> void:
 	loaded.save_path = s.save_path
 	loaded.load_game()
 	check(loaded.gold == 1234.0 and int(loaded.heroes[2].level) == 7, "nạp vàng và cấp")
-	check(is_equal_approx(loaded.hero_stats(0).atk, s.hero_stats(0).atk), "nạp trang bị")
+	check(is_equal_approx(loaded.hero_stats(0).atk, s.hero_stats(0).atk), "nạp ngọc đang mặc")
 	check(loaded.bag.size() == 1 and loaded.current_depth() == 7, "nạp túi và chặng")
 	var data := s.to_dict()
 	data.time = Time.get_unix_time_from_system() - 7200.0
@@ -627,6 +866,7 @@ func _test_save() -> void:
 	loaded.load_game()
 	check(loaded.night == 3 and loaded.stage == 4 and loaded.best_depth == 13, "chuyển bản lưu cũ")
 	DirAccess.remove_absolute(s.save_path)
+	DirAccess.remove_absolute(s.save_path + ".v2")
 
 
 func _test_stages() -> void:
@@ -1652,10 +1892,7 @@ func _test_team() -> void:
 	check(s.put_in_team(1, 4) and s.put_in_team(2, 0) and s.team == [3, 4, 0], "thêm người")
 	check(not s.put_in_team(3, 1) and s.team.size() == 3, "không quá 3 người")
 
-	# Picked-up items are only auto-equipped on team members, and benched heroes' gear adds no spirit stones.
-	s.equip_item(1, {"slot": "charm", "name": "", "rarity": 1, "ilvl": 0, "affixes": [{"stat": "gold", "value": 50.0}]})
-	check(s.gold_bonus() == 0.0, "đồ của người nghỉ không cộng linh thạch")
-	check(s.best_target(s.make_item("weapon", 4, 40)) in s.team, "đồ chỉ gợi ý cho người trong đội")
+	check(s.best_target(Gems.make(s.rng, "cong", 1, 6, 4)) in s.team, "ngọc chỉ gợi ý cho người trong đội")
 
 	s.save_path = "user://sim_test_team.json"
 	s.save()
@@ -1829,7 +2066,7 @@ func _test_late_balance() -> void:
 		check_quiet(Data.enemy_hp(d + 1) > Data.enemy_hp(d) and Data.enemy_atk(d + 1) > Data.enemy_atk(d), "Quái chặng sau luôn mạnh hơn (%d)" % d)
 	for level in range(1, 150):
 		check_quiet(Data.xp_need(level + 1) > Data.xp_need(level), "Cấp sau luôn cần nhiều kinh nghiệm hơn (%d)" % level)
-	check(is_equal_approx(Data.enemy_hp(49), 30.0 * pow(1.165, 49)) and is_equal_approx(Data.xp_need(60), 45.0 * pow(1.24, 59)), "Màn 1 giữ nguyên độ khó")
+	check(is_equal_approx(Data.enemy_hp(49), 30.0 * pow(Data.HP_STEP[0], 49)) and is_equal_approx(Data.xp_need(60), 45.0 * pow(1.24, 59)), "Màn 1 giữ nguyên độ khó")
 	var wins := 0
 	for seed_value in 6:
 		var s := State.new()
@@ -1840,8 +2077,7 @@ func _test_late_balance() -> void:
 		for i in s.team:
 			s.heroes[i].level = 72
 			s.heroes[i].train = 80
-			for slot in Data.SLOTS:
-				s.heroes[i].equip[slot] = s.make_item(slot, 4, Data.depth(13, 5))
+			_dress(s, i, 2, 2, 6)
 		s.night = 14
 		var sim := Sim.new(s)
 		s.changed.connect(sim.refresh_stats)
@@ -1854,7 +2090,7 @@ func _test_late_balance() -> void:
 			if result[0] != "":
 				break
 		wins += int(result[0] == "box_open")
-	check(wins >= 5, "Đủ đồ Thiên của cảnh 2-3 thì qua được 2-4 (%d/6)" % wins)
+	check(wins >= 5, "Đủ bộ ngọc Bảo 2 sao +6 thì qua được 2-4 (%d/6)" % wins)
 
 
 func check_quiet(ok: bool, label: String) -> void:
@@ -1866,7 +2102,7 @@ func _test_level_gain() -> void:
 	var s := State.new()
 	s.team.assign([1])
 	s.heroes[1].level = 5
-	s.heroes[1].equip = {"weapon": {"slot": "weapon", "rarity": 2, "ilvl": 4, "affixes": [{"stat": "atk_pct", "value": 10.0}]}}
+	_dress(s, 1, 1, 2, 3)
 	var sim := _arena({"slime": 700.0}, s)
 	var seen: Array[Dictionary] = []
 	sim.event.connect(func(kind: String, info: Dictionary) -> void:
@@ -1927,11 +2163,11 @@ func _test_box() -> void:
 		if sim.phase == Sim.Phase.BOX:
 			break
 		check(s.bag.is_empty(), "không có đồ trước khi hạ trùm")
-	check(intro and sim.phase == Sim.Phase.BOX and sim.box_items.size() == Data.BOX_ITEMS, "có cảnh trùm rồi tới hộp")
-	check(sim.box_items.any(func(item: Dictionary) -> bool: return int(item.get("rarity", 0)) >= 1), "hộp có ít nhất một món Bền")
+	check(intro and sim.phase == Sim.Phase.BOX and sim.box_items.size() == Gems.BOX_GEMS + 1, "có cảnh trùm rồi tới hộp")
+	check(sim.box_items.any(func(item: Dictionary) -> bool: return int(item.get("rarity", 0)) >= 1), "hộp có ít nhất một viên từ phẩm Linh")
 	sim.claim_box()
 	sim.claim_box()
-	check(s.bag.size() == Data.BOX_GEAR and s.irons[0] == Data.BOX_IRON[0] and s.night == 2 and s.stage == 1, "nhận hộp đúng một lần và sang cảnh 1-2")
+	check(s.bag.size() == Gems.BOX_GEMS and s.dust == Gems.BOX_DUST and s.night == 2 and s.stage == 1, "nhận hộp đúng một lần và sang cảnh 1-2")
 
 
 func _test_theme() -> void:
@@ -1968,7 +2204,6 @@ func _test_theme() -> void:
 	check(hot.keys().all(func(kind: String) -> bool: return not kind in BASIC and not dark.has(kind) and not dry.has(kind) and not wet.has(kind) and not wood.has(kind)) and hot.size() == 13, "màn núi lửa có 7 quái, 5 trùm và đại trùm riêng: %s" % [hot.keys()])
 	for hero in Data.HEROES:
 		check(Sprites.frames(hero.id).size() > 0, "hình %s" % hero.id)
-	_test_item_looks()
 	# Every scene boss must have its own picture (not a recoloured normal enemy) and an attack pose of the same frame size.
 	for night in range(1, 61):
 		var king := Data.boss_kind(night)
@@ -1979,32 +2214,6 @@ func _test_theme() -> void:
 		check(Sprites.has(king + "_danh") and Sprites.frames(king)[0].get_size() == Sprites.frames(king + "_danh")[0].get_size(), "trùm %s có dáng ra đòn cùng khổ" % king)
 	for kind: String in Data.ENEMIES:
 		check(Sprites.frames(kind).size() > 0 and Sprites.frames(kind, true).size() > 0, "hình %s" % kind)
-
-
-func _test_item_looks() -> void:
-	var s := State.new()
-	for slot in Data.SLOTS:
-		var looks: Array = ItemArt.LOOKS[slot]
-		check(looks.size() == Data.ITEM_NAMES[slot].size(), "%s đủ tên và hình" % slot)
-		var pictures := {}
-		var names := {}
-		for look in looks.size() * 3:
-			var icon := Sprites.item_icon(slot, look)
-			check(icon.get_size() == Vector2(16, 16), "%s mốc %d đúng cỡ" % [slot, look])
-			pictures[icon.get_image().get_data()] = true
-			names[Data.item_name(slot, look)] = true
-		check(pictures.size() == looks.size() * 3 and names.size() == looks.size() * 3, "%s mỗi bậc một hình và tên mới" % slot)
-		for art: Dictionary in looks:
-			for row: String in art.rows:
-				check(row.length() == ItemArt.SIDE, "%s có dòng dài %d: %s" % [slot, row.length(), row])
-	# Previewing stats must not change the worn gear, and must match actually wearing it.
-	var item := s.make_item("weapon", 3, 12)
-	s.equip_item(1, s.make_item("weapon", 1, 3))
-	var worn: Dictionary = s.heroes[1].equip.weapon
-	var preview := s.stats_if_worn(1, item)
-	check(is_same(s.heroes[1].equip.weapon, worn), "xem thử không đổi đồ")
-	s.equip_item(1, item)
-	check(preview == s.hero_stats(1), "xem thử khớp khi mặc thật")
 
 
 func _test_realms() -> void:
@@ -2430,8 +2639,7 @@ func _simulate_path(start: int, seed_value: int) -> void:
 			s.heroes[i].level = start * 30 + 28
 			s.heroes[i].realm = start
 			s.heroes[i].train = roundi((start * 30 + 28) * 1.1)
-			for slot in Data.SLOTS:
-				s.heroes[i].equip[slot] = {"slot": slot, "rarity": 3, "ilvl": start * 30 + 32, "affixes": [], "name": ""}
+			_dress(s, i, mini(Gems.STARS, start + 1), 2, 6)
 		s.best_depth = start * 30 + 35
 		# A player this far has used demon cores of the previous tier to upgrade the Spirit Field.
 		s.field_level = start + 1
@@ -2553,27 +2761,23 @@ func _simulate_teams(part: String) -> void:
 		var waiting := {}
 		for kind: String in idle:
 			waiting[kind] = roundi(100.0 * idle[kind] / engaged)
-			check(waiting[kind] < 15, "%s không đứng chờ quá lâu: %d%%" % [kind, waiting[kind]])
+			# Pan Shi beside two fast killers waits the longest: they finish what comes close before he reaches it.
+			check(waiting[kind] < 18, "%s không đứng chờ quá lâu: %d%%" % [kind, waiting[kind]])
 		print("  đội %s: sâu %s, %% thời gian đứng chờ %s" % ["+".join(teams[index].map(func(i: int) -> String: return Data.HEROES[i].id)), depths, waiting])
 		check(depths.min() >= 1, "đội nào cũng qua được chặng đầu")
 		if teams[index].size() == Data.TEAM_MAX:
 			check(depths.min() >= 10, "đội 3 người nào cũng qua được cảnh 1-2")
 
 
-## The player drops by: spends spirit stones, merges and equips, and goes back up a scene after 2 boxes.
+## The player drops by: spends spirit stones, puts on the best gems, enhances them, and goes back up a scene after 2 boxes.
 func _visit(s: State, boxes: int) -> void:
 	if not s.settings.auto_advance and boxes >= 2:
 		s.climb()
 	for i in s.team:
 		while s.train(i):
 			pass
-	for r in 4:
-		while s.merge(r):
-			pass
-	for k in range(s.bag.size() - 1, -1, -1):
-		var target := s.best_target(s.bag[k])
-		if target >= 0:
-			s.equip_from_bag(target, k)
+	s.form_up(s.team)
+	s.set_auto_raise(true)
 
 
 func _simulate(seed_value: int) -> void:
@@ -3006,8 +3210,7 @@ func _build_time(plan: Array) -> float:
 	for i in s.heroes.size():
 		s.heroes[i].level = 72
 		s.heroes[i].train = 80
-		for slot in Data.SLOTS:
-			s.heroes[i].equip[slot] = {"slot": slot, "rarity": 3, "ilvl": 50, "affixes": [], "name": ""}
+		_dress(s, i, 2, 1, 6)
 	if plan[1] >= 0:
 		_spend(s, index, plan[1])
 		# The body cultivator carries no moves.
@@ -3802,7 +4005,7 @@ func _test_forest_traits() -> void:
 	sim._hit(dummy, buds[0], 1e12, false)
 	_run_arena(sim, 0.05)
 	check(sim.enemies.size() == 1, "Khuẩn Nhân con chết thì không tách nữa: %d" % sim.enemies.size())
-	check(is_equal_approx(sim.state.gold - gold, Data.enemy_gold(d) * Data.BUD_WORTH), "thưởng của Khuẩn Nhân con chỉ bằng một phần: %.2f" % (sim.state.gold - gold))
+	check(is_equal_approx(sim.state.gold - gold, Data.enemy_gold(d) * Data.BUD_WORTH * Data.stone_flow(sim.state.top_chapter())), "thưởng của Khuẩn Nhân con chỉ bằng một phần: %.2f" % (sim.state.gold - gold))
 
 	# Bloom Fairy: targets the lowest-HP hero, each strike slows that hero's skill cooldown further.
 	sim = _arena({"hoatien": 300.0})
@@ -4013,126 +4216,6 @@ func _test_forest_bosses() -> void:
 	var left := Data.FRUIT_COUNT - 1
 	check(ripened[0] == left and is_equal_approx(tree.gain, gain * left) and is_equal_approx(tree.atk, base * (1.0 + gain * left / 100.0)), "hạ được một quả, hai quả còn lại chín: cây thêm %d%%%% công" % int(gain * left))
 	check(grove.enemies.all(func(e: Sim.Unit) -> bool: return e.kind != "linhqua") and named.get("ketqua", 0) == 1, "quả chín xong thì biến mất, cây không kết quả lần nữa")
-
-
-## Item tiers, refining, level transfer when swapping items, auto-refine, and old saves.
-func _test_refine() -> void:
-	check(Data.TIERS == 12 and Data.tier_at(1) == 0 and Data.tier_at(5) == 0 and Data.tier_at(6) == 1 and Data.tier_at(60) == 11, "mỗi bậc đồ dài năm cảnh, cả game có 12 bậc")
-	for tier in Data.TIERS:
-		for plus in range(0, Data.MAX_PLUS + Data.OVER_PLUS + 1):
-			var item := {"slot": "weapon", "rarity": 0, "tier": tier, "ilvl": Data.tier_level(tier, plus)}
-			check_quiet(Data.plus_of(item) == plus and Data.tier_of(item) == tier, "Bậc %d +%d đọc lại đúng" % [tier + 1, plus])
-		if tier > 0:
-			check_quiet(Data.tier_level(tier) == Data.tier_level(tier - 1, Data.MAX_PLUS), "Bậc %d +0 bằng bậc trước +5" % (tier + 1))
-
-	# Each scene unlocks one more level; without enough Refined Iron or the scene it can't be refined, and nothing is lost.
-	var s := State.new()
-	s.settings.auto_equip = false
-	s.settings.auto_refine = false
-	s.best_depth = Data.depth(12, 1)
-	var sword := s.make_item("weapon", 2, Data.tier_level(2), 2)
-	s.equip_item(1, sword)
-	check(s.plus_cap(sword) == 2 and not s.refine(1, "weapon"), "chưa có Tinh Thiết thì không tôi được")
-	s.irons[1] = 50
-	check(not s.can_refine(sword), "Tinh Thiết bậc thấp không dùng được cho đồ bậc cao")
-	s.irons[3] = 10
-	check(not s.can_refine(sword), "Tinh Thiết bậc cao cũng không dùng được cho đồ bậc thấp")
-	s.irons[2] = 5
-	var before: float = s.hero_stats(1).atk
-	check(s.refine(1, "weapon") and Data.plus_of(sword) == 1 and s.irons[2] == 3 and s.irons[3] == 10 and s.hero_stats(1).atk > before, "tôi +1 tốn 2 viên đúng bậc")
-	check(s.refine(1, "weapon") and Data.plus_of(sword) == 2 and s.irons[2] == 0, "tôi +2 tốn 3 viên")
-	s.irons[2] = 20
-	check(not s.refine(1, "weapon") and s.irons[2] == 20 and s.irons[3] == 10 and s.irons[1] == 50, "tới cảnh thứ hai của bậc thì chỉ tôi tới +2")
-	s.best_depth = Data.depth(13, 1)
-	check(s.can_refine(sword), "qua cảnh kế thì tôi tiếp được")
-
-	# Swapping items of the same tier moves the level over; swapping back restores things exactly.
-	var better := s.make_item("weapon", 3, Data.tier_level(2), 2)
-	var shown := s.stats_if_worn(1, better)
-	check(s.inherits(1, better) == 2 and int(better.ilvl) == Data.tier_level(2) and Data.plus_of(sword) == 2, "xem thử không làm đổi mức của món nào")
-	var old_stats := s.hero_stats(1)
-	s.bag.append(better)
-	s.equip_from_bag(1, 0)
-	check(Data.plus_of(better) == 2 and Data.plus_of(sword) == 0 and s.hero_stats(1) == shown, "món mới nhận +2 của món cũ, đúng như lúc xem thử")
-	s.equip_from_bag(1, 0)
-	check(is_same(s.heroes[1].equip.weapon, sword) and Data.plus_of(sword) == 2 and Data.plus_of(better) == 0 and s.hero_stats(1) == old_stats, "đổi lại thì về đúng như trước")
-	# Across different tiers each item keeps its own level.
-	s.best_depth = Data.depth(16, 1)
-	sword.ilvl = Data.tier_level(2, 5)
-	var low := s.make_item("weapon", 1, Data.tier_level(3), 3)
-	var twin := s.make_item("weapon", 2, Data.tier_level(3), 3)
-	check(s.inherits(1, low) < 0 and Data.item_main("weapon", 1, int(low.ilvl)) < Data.item_main("weapon", 2, int(sword.ilvl)), "sang bậc mới, món phẩm thấp hơn không đè được món cũ +5")
-	check(is_equal_approx(Data.item_main("weapon", 2, int(twin.ilvl)), Data.item_main("weapon", 2, int(sword.ilvl))), "món cùng phẩm bậc mới +0 mạnh ngang món cũ +5")
-	check(s.plus_cap(sword) == 7 and s.refine_info(sword).tier == 2 and s.refine_info(sword).have == 20, "đồ bậc cũ tôi thêm được tới +7, vẫn bằng Tinh Thiết bậc của nó")
-	s.bag.clear()
-	s.bag.append(twin)
-	s.equip_from_bag(1, 0)
-	check(Data.plus_of(twin) == 0 and Data.plus_of(sword) == 5, "đổi khác bậc thì không ai mất mức nào")
-
-	# Auto-refine: runs on receiving Refined Iron or clearing a scene, not when the player swaps gear by hand.
-	var a := State.new()
-	a.settings.auto_equip = false
-	a.settings.auto_refine = true
-	a.best_depth = Data.depth(3, 1)
-	for i in a.team:
-		for slot in Data.SLOTS:
-			a.heroes[i].equip[slot] = a.make_item(slot, 1, Data.tier_level(0), 0)
-	a.heroes[a.bench()[0]].equip.weapon = a.make_item("weapon", 1, Data.tier_level(0), 0)
-	var total := func() -> int:
-		var sum := 0
-		for hero in a.heroes:
-			for item: Dictionary in hero.equip.values():
-				sum += Data.plus_of(item)
-		return sum
-	a.gain_loot({"kind": "iron", "id": 0, "count": 5})
-	check(total.call() == 2 and a.irons[0] <= 1, "nhận Tinh Thiết thì tự tôi: %d mức, còn %d viên" % [total.call(), a.irons[0]])
-	check(Data.plus_of(a.heroes[a.bench()[0]].equip.weapon) == 0, "chỉ tôi đồ của người ra trận")
-	a.set_auto_refine(false)
-	a.gain_loot({"kind": "iron", "id": 0, "count": 40})
-	check(total.call() == 2 and a.irons[0] >= 40, "tắt thì để dành")
-	a.settings.auto_refine = true
-	a.bag.append(a.make_item("weapon", 0, Data.tier_level(0), 0))
-	var iron: int = a.irons[0]
-	a.equip_from_bag(a.team[0], 0)
-	check(a.irons[0] == iron, "tự tay đổi đồ thì không tốn Tinh Thiết")
-	a.set_auto_refine(true)
-	check(total.call() > 2 and a.team.all(func(i: int) -> bool: return a.heroes[i].equip.values().all(func(item: Dictionary) -> bool: return Data.plus_of(item) <= 3)), "bật lại thì dùng ngay, không vượt mức của cảnh")
-
-	# A merged item keeps the same tier and type, regardless of what the team lacks. Lower tiers merge first, spare items are left.
-	var g := State.new()
-	g.settings.auto_equip = false
-	g.settings.auto_refine = false
-	for tier: int in [4, 3]:
-		for plus: int in [0, 2, 0, 0]:
-			g.bag.append(g.make_item("charm", 3, Data.tier_level(tier, plus), tier))
-	check(g.gear_merges(3) == 2, "bốn món mỗi bậc thì ghép được hai lần")
-	for tier: int in [3, 4]:
-		check(g.merge(3) and g.bag[-1].slot == "charm" and int(g.bag[-1].rarity) == 4 and Data.tier_of(g.bag[-1]) == tier and Data.plus_of(g.bag[-1]) == 2, "ghép ra ngọc bội Thiên bậc %d, giữ +2 của món đã tôi luyện" % (tier + 1))
-	check(not g.merge(3) and g.count_rarity(3) == 2, "món dư còn lại không ghép chéo bậc")
-
-	# Save and reload, and a save from before item tiers: each item's power is unchanged.
-	a.save_path = "user://save_refine_test.json"
-	a.save()
-	var b := State.new()
-	b.save_path = a.save_path
-	b.load_game()
-	check(b.irons == a.irons and Data.SLOTS.all(func(slot: String) -> bool: return ["ilvl", "tier", "rarity"].all(func(key: String) -> bool: return b.heroes[0].equip[slot][key] == a.heroes[0].equip[slot][key])) and b.settings.auto_refine, "lưu và nạp lại đủ Tinh Thiết và mức tôi luyện")
-	var data := a.to_dict().duplicate(true)
-	data.erase("irons")
-	data.settings.erase("auto_refine")
-	data.best_depth = Data.depth(60, 1)
-	data.heroes[0].equip = {"weapon": {"slot": "weapon", "rarity": 4, "ilvl": 294, "affixes": []}, "armor": {"slot": "armor", "rarity": 2, "ilvl": 124, "affixes": []}, "charm": {"slot": "charm", "rarity": 0, "ilvl": 4, "affixes": []}}
-	data.bag = [{"slot": "weapon", "rarity": 1, "ilvl": 299, "affixes": []}]
-	_write(a.save_path, data)
-	var c := State.new()
-	c.save_path = a.save_path
-	c.load_game()
-	var worn: Dictionary = c.heroes[0].equip
-	check(int(worn.weapon.ilvl) == 294 and Data.tier_of(worn.weapon) == 11 and Data.plus_of(worn.weapon) == 4, "đồ Thiên 6-9 của bản lưu cũ thành Bậc 12 +4")
-	check(int(worn.armor.ilvl) == 124 and Data.tier_of(worn.armor) == 4 and Data.plus_of(worn.armor) == 5 and Data.plus_of(worn.charm) == 1 and int(c.bag[0].ilvl) == 299 and Data.plus_of(c.bag[0]) == 5, "các món khác cũng giữ nguyên sức mạnh")
-	check(c.irons == State.new().irons and not c.settings.auto_refine, "chưa có Tinh Thiết, tự tôi luyện tắt sẵn")
-	check(State.new().settings.backdrop and not State.new().settings.auto_refine, "chơi mới thì vẽ nền trời, chưa tự tôi luyện")
-	DirAccess.remove_absolute(a.save_path)
 
 
 ## Every event, enemy and skill has its own sound (or is deliberately silent), and every file really exists.
@@ -4762,7 +4845,7 @@ func _test_mate_auras() -> void:
 				want += share
 			check(is_equal_approx(now[key], want), "bị động %s: %s = %s, đúng %s" % [info.id, key, now[key], want])
 		var gained := s.add_gold(100.0)
-		check(is_equal_approx(gained, 100.0 * (1.0 + (share if info.id == "ca" else 0.0))), "bị động %s: linh thạch %s" % [info.id, gained])
+		check(is_equal_approx(gained, 100.0 * (Data.stone_flow(s.top_chapter()) + (share if info.id == "ca" else 0.0))), "bị động %s: linh thạch %s" % [info.id, gained])
 		s.add_xp(0, 1.0)
 		check(is_equal_approx(s.heroes[0].xp, 1.0 + (share if info.id == "moclinh" else 0.0)), "bị động %s: kinh nghiệm %s" % [info.id, s.heroes[0].xp])
 		var sim := Sim.new(s)
@@ -4957,7 +5040,7 @@ func _test_mate_skills() -> void:
 func _test_localization() -> void:
 	var tables := Loc.parse(Loc.PATH)
 	check(tables.keys().slice(0, 2) == ["EN", "VI"] and tables.VI.size() > 600, "đọc được file Excel: %s, %d dòng" % [tables.keys(), tables.get("VI", {}).size()])
-	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|BOSS_ACT|ENEMY|SLOT|RARITY|AFFIX|ITEM|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
+	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|BOSS_ACT|ENEMY|GEM|RARITY|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
 	var used := {"LANGUAGE_NAME": true}
 	for file in DirAccess.get_files_at("res://scripts"):
 		if file.ends_with(".gd"):
@@ -4986,7 +5069,7 @@ func _test_localization() -> void:
 	check(Loc.t("GUIDE_PEAK_TEXT").contains("\n\n") and not Loc.t("GUIDE_PEAK_TEXT").contains("\r"), "chữ nhiều dòng giữ đúng chỗ xuống dòng")
 	var s := State.new()
 	check(s.settings.lang == "VI", "mặc định là tiếng Việt")
-	check(not s.make_item("weapon", 1, 3).has("name"), "tên đồ không lưu theo món nên đổi ngôn ngữ là đổi theo")
+	check(not Gems.make(s.rng, "cong", 1, 1, 1).has("name"), "tên ngọc không lưu theo viên nên đổi ngôn ngữ là đổi theo")
 
 
 ## A Ling Wei who has reached Void Refining, with enough points in this branch.
@@ -5440,10 +5523,8 @@ func _test_volcano() -> void:
 		s.team.assign(plan[1])
 		s.best_depth = 400
 		s.go_to(night)
-		# The fire dragon only loses to a team wearing the full Heaven set from scenes 6-9.
 		for i in s.team:
-			for slot in Data.SLOTS:
-				s.heroes[i].equip[slot] = s.make_item(slot, Data.RARITY_NAMES.size() - 1, Data.depth(Data.LAST_NIGHT - 1, Data.STAGES_PER_NIGHT))
+			_dress(s, i, Gems.STARS, 4, Gems.MAX_PLUS)
 		var sim := Sim.new(s)
 		var start := s.current_depth()
 		var bad := false
@@ -5620,8 +5701,7 @@ func _test_volcano_bosses() -> void:
 	s.stage = Data.STAGES_PER_NIGHT
 	# Good gear, so the team lives through this part.
 	for i in s.team:
-		for slot in Data.SLOTS:
-			s.heroes[i].equip[slot] = s.make_item(slot, Data.RARITY_NAMES.size() - 1, Data.depth(Data.LAST_NIGHT - 1, Data.STAGES_PER_NIGHT))
+		_dress(s, i, Gems.STARS, 4, Gems.MAX_PLUS)
 	var nest := Sim.new(s)
 	nest.wave = Data.WAVES_PER_STAGE
 	var log := {"longviem": 0, "breath": 0, "puffs": 0}
@@ -5653,8 +5733,6 @@ func _test_volcano_bosses() -> void:
 ## The game stops at chapter 6: killing the fire dragon beats the game. No gear is asked for; its burning lair asks for healing.
 func _test_finale() -> void:
 	var last := Data.LAST_NIGHT
-	var drop := Data.depth(last - 1, Data.STAGES_PER_NIGHT)
-	var top := Data.RARITY_NAMES.size() - 1
 	check(Data.LAST_CHAPTER == 6 and last == 60 and Data.scene_label(last) == "6-10" and Data.boss_kind(last) == Data.VOLCANO_GIANT, "màn cuối là màn 6, đại trùm cuối là rồng lửa")
 	var s := State.new()
 	s.best_depth = 9999
@@ -5684,42 +5762,6 @@ func _test_finale() -> void:
 	old.load_game()
 	check(old.night == last and old.stage == 1 and old.has_finished() and old.best_depth == Data.depth(last + 1, 1), "bản lưu đi quá màn 6 thì về lại 6-10: %s chặng %d" % [Data.scene_label(old.night), old.stage])
 	DirAccess.remove_absolute(s.save_path)
-
-	var m := State.new()
-	m.settings.auto_equip = false
-	m.night = last - 1
-	m.stage = Data.STAGES_PER_NIGHT
-	check(m.roll_box(m.night).all(func(item: Dictionary) -> bool: return item.has("kind") or (Data.tier_of(item) == Data.TIERS - 1 and Data.plus_of(item) == 0)), "Bảo Hạp của 6-9 cho đồ bậc cuối ở +0")
-	var fresh := m.make_item("weapon", top, Data.tier_level(Data.TIERS - 1), Data.TIERS - 1)
-	fresh.affixes.clear()
-	m.irons[Data.TIERS - 1] = 99
-	m.heroes[0].equip.weapon = fresh
-	for step in 4:
-		m.best_depth = Data.depth(last - 4 + step, 1)
-		check(m.refine(0, "weapon") and not m.refine(0, "weapon"), "tới 6-%d thì tôi được đúng tới +%d" % [6 + step, step + 1])
-	check(Data.plus_of(fresh) == 4 and int(fresh.ilvl) == drop, "tới 6-9 tôi lên được +4")
-	for i in 3:
-		m.bag.append(m.make_item("weapon", top - 1, drop))
-	check(not m.merge(top - 1) and m.bag.size() == 3, "ba món Địa đều đã +4 thì không ghép với nhau")
-	m.bag.clear()
-	for plus: int in [0, 4, 0]:
-		m.bag.append(m.make_item("weapon", top - 1, Data.tier_level(Data.TIERS - 1, plus), Data.TIERS - 1))
-	check(m.merge(top - 1) and m.bag.size() == 1 and int(m.bag[0].rarity) == top and Data.plus_of(m.bag[0]) == 4, "món Địa +4 ghép với hai món +0 ra món Thiên +4")
-	m.bag.clear()
-	for tier: int in [Data.TIERS - 1, Data.TIERS - 2, Data.TIERS - 1]:
-		m.bag.append(m.make_item("weapon", top - 1, Data.tier_level(tier), tier))
-	check(not m.merge(top - 1) and m.bag.size() == 3, "lẫn một món bậc trước thì không ghép được")
-
-	# Gear goes to whoever gains the most, whatever its rarity: an Earth piece that is stronger replaces a Heaven one.
-	var t := State.new()
-	t.settings.auto_equip = false
-	for i in t.heroes.size():
-		for slot in Data.SLOTS:
-			t.heroes[i].equip[slot] = t.make_item(slot, top, drop)
-			t.heroes[i].equip[slot].affixes.clear()
-	var strong := {"slot": "weapon", "rarity": top - 1, "ilvl": Data.depth(last, Data.STAGES_PER_NIGHT) + 5, "affixes": [{"stat": "atk_pct", "value": 10.0}]}
-	check(Data.item_main("weapon", top - 1, int(strong.ilvl)) > Data.item_main("weapon", top, drop) and t.best_target(strong) in t.team, "món Địa mạnh hơn thì tự thay món Thiên")
-	check(t.best_target({"slot": "weapon", "rarity": top, "ilvl": drop - 20, "affixes": []}) < 0, "món Thiên yếu hơn thì không")
 
 	# After its flight the lair burns: a share of everyone's health every second, the same whatever they wear. Only on
 	# the main road, and never the last blow.
@@ -5874,7 +5916,7 @@ func _test_stele() -> void:
 	check(s.heroes.all(func(hero: Dictionary) -> bool: return hero.relic == ""), "tắt tự mặc đồ thì không tự mang")
 	check(s.relic_level(id) == Relics.Level.FOUND and s.relics[id].by == Data.HEROES[strongest].id and s.night == 26, "nhận pháp bảo, khắc tên người mạnh nhất: %s" % s.relics)
 	check(s.stele_news == {id: 0, "hatvi": 0}, "chưa mở bia xem thì vẫn nhớ mức cũ để hiện rõ dần: %s" % s.stele_news)
-	check(s.team.map(func(i: int) -> float: return s.hero_power(i)) == power and s.bag.size() == Data.BOX_GEAR, "pháp bảo không cộng thẳng vào chỉ số, không chiếm chỗ trong túi")
+	check(s.team.map(func(i: int) -> float: return s.hero_power(i)) == power and s.bag.size() == Gems.BOX_GEMS, "pháp bảo không cộng thẳng vào chỉ số, không chiếm chỗ trong túi")
 	s.night = 25
 	s.stage = Data.STAGES_PER_NIGHT
 	check(s.relic_loot().is_empty(), "đã có rồi thì không rơi nữa")
@@ -6156,36 +6198,6 @@ func _test_relic_powers() -> void:
 	check(hall._roster[1].relic == "salau", "ra ngoài thì lại có tác dụng")
 
 
-## Changing and removing gear: after a wrong swap the old item is still intact in the bag, even with a full bag and auto-merge on.
-func _test_change_gear() -> void:
-	var s := State.new()
-	s.rng.seed = 2
-	s.settings.auto_equip = false
-	var old := s.make_item("weapon", 1, 10)
-	s.heroes[0].equip.weapon = old
-	for i in Data.BAG_SIZE:
-		s.bag.append(s.make_item("weapon" if i < 3 else "armor", 1, 10 + i))
-	s.settings.auto_merge = [true, true, true, true]
-	check(not s.can_unequip(0, "weapon"), "túi đầy thì chưa tháo được")
-	s.unequip(0, "weapon")
-	check(is_same(s.heroes[0].equip.weapon, old), "nên món đang mặc vẫn ở nguyên")
-	var picked := s.bag[1]
-	s.equip_from_bag(0, 1)
-	check(is_same(s.heroes[0].equip.weapon, picked) and is_same(s.bag[1], old) and s.bag.size() == Data.BAG_SIZE, "đổi món thì món cũ nằm đúng chỗ vừa lấy, không bị ghép hay bán")
-	s.equip_from_bag(0, 1)
-	check(is_same(s.heroes[0].equip.weapon, old) and is_same(s.bag[1], picked), "bấm lại thì về như cũ")
-	var choices := s.choices_for(0, "weapon")
-	check(choices.size() == 3 and choices.all(func(choice: Dictionary) -> bool: return s.bag[choice.index].slot == "weapon"), "chỉ liệt kê món cùng loại")
-	check(choices[0].gain >= choices[1].gain and choices[1].gain >= choices[2].gain and is_equal_approx(choices[0].gain, s.equip_gain(0, s.bag[choices[0].index])), "món mạnh nhất đứng trước")
-	s.bag.pop_back()
-	var power := s.hero_power(0)
-	var cost := s.unequip_cost(0, "weapon")
-	check(cost < 0.0 and is_equal_approx(s.hero_power(0), power) and s.can_unequip(0, "weapon"), "xem trước mức mất khi tháo, chưa đụng gì tới đồ")
-	s.unequip(0, "weapon")
-	check(is_equal_approx(s.hero_power(0) / power - 1.0, cost) and is_same(s.bag[-1], old) and not s.can_unequip(0, "weapon"), "tháo thật thì mất đúng chừng đó")
-	check(is_same(s.bag[s.choices_for(0, "weapon").filter(func(choice: Dictionary) -> bool: return is_same(s.bag[choice.index], old))[0].index], old), "món vừa tháo có trong danh sách để mặc lại")
-
-
 # --- Heavenreach Tower ------------------------------------------------------
 
 ## A player who has beaten the game.
@@ -6251,15 +6263,15 @@ func _test_tower_climb() -> void:
 	# Each box opens only once.
 	s.tower_best = 4
 	var box := s.roll_tower_box(5)
-	check(box.map(func(loot: Dictionary) -> String: return loot.kind) == ["iron", "core", "marrow"], "hộp trùm: %s" % [box])
-	var had := [s.irons[-1], s.cores[-1], s.marrow]
+	check(box.map(func(loot: Dictionary) -> String: return loot.kind) == ["dust", "core", "marrow"], "hộp trùm: %s" % [box])
+	var had := [s.dust, s.cores[-1], s.marrow]
 	for loot in box:
 		s.gain_loot(loot)
-	check([s.irons[-1] - had[0], s.cores[-1] - had[1], s.marrow - had[2]] == [Tower.BOSS_IRON, Tower.BOSS_CORES, Tower.BOSS_MARROW], "nhận đủ số lượng trong hộp")
+	check([s.dust - had[0], s.cores[-1] - had[1], s.marrow - had[2]] == [Tower.BOSS_DUST, Tower.BOSS_CORES, Tower.BOSS_MARROW], "nhận đủ số lượng trong hộp")
 	s.record_floor(5)
 	check(s.roll_tower_box(5).is_empty(), "hộp đã mở thì không mở lại")
 	box = s.roll_tower_box(10)
-	check(box.size() == 3 and int(box[0].rarity) == 4 and Data.tier_of(box[0]) == Data.TIERS - 1, "đại trùm cho một món Thiên bậc cuối")
+	check(box.size() == 3 and int(box[0].rarity) == 4 and int(box[0].star) == Gems.STARS and Gems.is_wild(box[0]), "đại trùm cho một viên Thiên 6 sao chưa định bộ")
 	var scrolls := s.scrolls
 	s.gain_loot(box[1])
 	check(s.scrolls == scrolls + Tower.GIANT_SCROLLS, "nhận đủ Tàn Quyển")
@@ -6303,12 +6315,9 @@ func _test_tower_save() -> void:
 ## Really fights the first floors with a team far too strong for them.
 func _test_tower_battle() -> void:
 	var s := _climber()
-	for hero in s.heroes:
-		hero.level = 270
-		hero.realm = 8
-		hero.train = Data.MAX_TRAIN
-		for slot in Data.SLOTS:
-			hero.equip[slot] = s.make_item(slot, 4, 340)
+	for i in s.heroes.size():
+		s.heroes[i].merge({"level": 270, "realm": 8, "train": Data.MAX_TRAIN * 40}, true)
+		_dress(s, i, Gems.STARS, 4, Gems.MAX_PLUS)
 	s.enter_tower(1)
 	var sim := Sim.new(s)
 	s.changed.connect(sim.refresh_stats)
@@ -6341,7 +6350,7 @@ func _test_tower_battle() -> void:
 	check(s.tower == 0 and s.tower_best == 5 and s.marrow == marrow + Tower.BOSS_MARROW and sim.law == "", "rời tháp lúc hộp đang mở vẫn nhận thưởng")
 	# The fire dragon of floor 60 is a tower boss: its lair does not burn, whatever scene the main road is on.
 	s.night = Data.LAST_NIGHT
-	s.heroes[s.team[0]].equip.clear()
+	s.heroes[s.team[0]].gems = Gems.empty()
 	s.tower = 60
 	sim.restart_stage()
 	sim.wave = Data.WAVES_PER_STAGE

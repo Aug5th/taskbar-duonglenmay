@@ -6,8 +6,8 @@ extends RefCounted
 const Data := preload("res://scripts/data.gd")
 const Loc := preload("res://scripts/loc.gd")
 const Companions := preload("res://scripts/companions.gd")
-## Color of Refined Iron.
-const IRON := Color("4fb8c4")
+## Color of gem dust.
+const DUST := Color("ffd98a")
 const SCENES := 5
 const STAGES := 3
 ## Extra difficulty after each scene within the same secret realm.
@@ -230,8 +230,8 @@ static func describe(loot: Dictionary) -> Dictionary:
 			return {"name": Loc.t("LOOT_SCROLL"), "foot": _amount(loot, "LOOT_SCROLL_FOOT"), "color": Color("ffd98a"), "icon": "page", "tint": "ffd98a"}
 		"marrow":
 			return {"name": Loc.t("UI_PEN_MARROW"), "foot": _amount(loot, "UI_PEN"), "color": Color("5fc8f0"), "icon": "marrow", "tint": "5fc8f0"}
-		"iron":
-			return {"name": Loc.t("LOOT_IRON"), "foot": "+%d · %s" % [int(loot.count), Loc.t("UI_TIER") % (id + 1)], "color": IRON, "icon": "iron", "tint": IRON.to_html(false)}
+		"dust":
+			return {"name": Loc.t("LOOT_DUST"), "foot": _amount(loot, "LOOT_DUST_FOOT"), "color": DUST, "icon": "dust", "tint": DUST.to_html(false)}
 		"herb":
 			return {"name": Loc.t(HERBS[id].name), "foot": Loc.t("UI_YEARS") % int(loot.years), "color": Color(HERBS[id].color), "icon": HERBS[id].icon, "tint": HERBS[id].color}
 		"egg":

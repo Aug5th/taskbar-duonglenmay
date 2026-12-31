@@ -26,11 +26,8 @@ const WAVES_PER_STAGE := 3
 const ENEMY_PACE := 1.8
 ## Each enemy stops a random distance beyond its base range so they don't stack on each other.
 const ENEMY_REACH_SPREAD := 16.0
-## Number of rewards in the Treasure Box from a scene's last boss. On the main road BOX_GEAR of them are gear,
-## the rest Refined Iron.
+## Number of rewards in the Treasure Box of a secret realm boss.
 const BOX_ITEMS := 3
-const BOX_GEAR := 2
-const BOX_LUCK := 1.45
 ## Six themes rotating by chapter: day with wild beasts, night with evil creatures, desert with sand beasts,
 ## ocean with sea beasts, old forest with the forest peoples, volcano with fire beasts.
 enum Land { DAY, NIGHT, DESERT, OCEAN, FOREST, VOLCANO }
@@ -97,14 +94,12 @@ const PHASES: Array[String] = ["REALM_PHASE_1", "REALM_PHASE_2", "REALM_PHASE_3"
 const LAYER_GAIN: Array[float] = [1.068, 1.118]
 const PHASE_GAIN: Array[float] = [1.0787, 1.14]
 const BREAK_GAIN := 2.0
-const BAG_SIZE := 40
-const MERGE_COUNT := 3
 const OFFLINE_CAP_HOURS := 8.0
 ## Units for showing large numbers. Past the end of this list, two letters are used: aa, ab... (see fmt).
 const UNITS: Array[String] = ["K", "M", "B", "T"]
 ## Highest training rank, and the share of base ATK and HP that each rank adds.
 ## Each rank costs TRAIN_STEP times the previous one; spirit stones dropped by enemies grow 1.15 times per
-## stage, so a steady player reaches the last rank right when farming gear in scene 6-9 to fight the final
+## stage, so a steady player reaches the last rank right when farming gems in scene 6-9 to fight the final
 ## great boss (see tests/campaign.gd).
 const MAX_TRAIN := 250
 const TRAIN_GAIN := 0.075
@@ -114,21 +109,20 @@ const TRAIN_STEP := 1.2
 ## idle, hoard money and then train it all at once. A new player counts as already having rank PURSE_FLOOR.
 const PURSE_TRAINS := 5.0
 const PURSE_FLOOR := 20
-## How many times enemy HP and ATK grow per stage, per chapter. Gear refined to keep pace with each scene
-## grows 11% stronger per stage; enemies growing slightly faster means each chapter demands a higher gear
-## rarity than the one before (see tests/campaign.gd).
-## Pacing measured with 5 kinds of team at x1 speed: chapter 1 about 3 hours, chapters 2 to 4 about 8 hours
-## each, chapter 5 from 6 to 14 hours, chapter 6 from 8 to 30 hours including farming the full last-tier
-## Heaven set at 6-9 (usually 65 to 80 boxes, over 90 with bad luck). Carrying every treasure does not change
-## this pacing. From chapter 2 on, each normal scene needs 4 to 12 boxes of re-farming the previous scene to
-## get through. To make it slower still, raise that chapter's HP_STEP and ATK_STEP by the same amount.
-## Chapter 6 alone must keep ATK_STEP low: by 6-8 levels and training ranks have hit their caps, and if
-## enemies hit any harder, a team with no one to take the hits gets completely stuck at 6-8 and 6-9 even
-## when fully dressed in Heaven gear from the previous scene.
+## Spirit stones come in this many times over, by the farthest chapter reached (the last entry is for every later
+## one). Training was priced for teams whose gear used to raise their income by about this much.
+const STONE_FLOW: Array[float] = [1.25, 1.4]
+## How many times enemy HP and ATK grow per stage, per chapter. Levels and training carry the team most of the way;
+## gems, one more star per chapter, decide how much of a scene has to be farmed again (see tests/campaign.gd).
+## Pacing measured on 2026-12-31 with 5 healing teams at x1 speed: chapter 1 about 3.5 hours, chapter 2 about 9,
+## chapters 3 to 5 about 6 to 8 each, scenes 6-1 to 6-9 about 5.5, and the last great boss about 5 more, from 1 to 13
+## with luck. To make a chapter slower, raise its HP_STEP and ATK_STEP by the same amount.
+## Chapter 6 alone must keep ATK_STEP low: by 6-8 levels and training ranks have hit their caps, and if enemies hit
+## any harder, a team with no one to take the hits gets completely stuck.
 const HP_START := 30.0
 const ATK_START := 6.0
-const HP_STEP: Array[float] = [1.165, 1.115, 1.117, 1.118, 1.117, 1.126]
-const ATK_STEP: Array[float] = [1.143, 1.114, 1.118, 1.1205, 1.1175, 1.074]
+const HP_STEP: Array[float] = [1.1643, 1.1128, 1.123, 1.1184, 1.1194, 1.128]
+const ATK_STEP: Array[float] = [1.1423, 1.1113, 1.1218, 1.1207, 1.1196, 1.0755]
 ## From this level on, each level needs less extra XP.
 const SOFT_LEVEL := 60
 const SOFT_XP := 1.16
@@ -349,7 +343,7 @@ const BOSS_STAGES: Dictionary = {
 	"tatphuong": {"hp": 1.45, "atk": 1.1, "acts": [[50.0, "hoadiem"]]},
 	"hoakylan": {"hp": 1.2, "atk": 1.1, "acts": [[60.0, "phanno"]]},
 	"nhamtam": {"hp": 1.15, "atk": 1.1, "acts": [[40.0, "lolo"]]},
-	"hoalong": {"hp": 0.6, "atk": 0.95, "acts": [[70.0, "longphi"], [40.0, "nghichlan"], [0.0, "longhon"]]},
+	"hoalong": {"hp": 0.33, "atk": 0.75, "acts": [[70.0, "longphi"], [40.0, "nghichlan"], [0.0, "longhon"]]},
 }
 ## A scene boss met again later in its chapter also goes berserk at this % HP: attack speed and damage, in %.
 const FURY_AT := 20.0
@@ -873,53 +867,11 @@ const BREATH_HIT := 18.0
 const EMBER_BURN := 14.0
 const EMBER_TIME := 6.0
 
-const SLOTS: Array[String] = ["weapon", "armor", "charm"]
-const SLOT_NAMES: Dictionary = {"weapon": "SLOT_WEAPON", "armor": "SLOT_ARMOR", "charm": "SLOT_CHARM"}
+## The five rarities of gems, also the five grades of a pet's aptitude.
 const RARITY_NAMES: Array[String] = ["RARITY_1", "RARITY_2", "RARITY_3", "RARITY_4", "RARITY_5"]
 const RARITY_COLORS: Array[Color] = [
-	Color("9aa79f"), Color("7fc46b"), Color("5fb8d9"), Color("f0a63c"), Color("e06a9c"),
+	Color("eef1f4"), Color("5fd056"), Color("4a96f5"), Color("b06cf5"), Color("ffd23f"),
 ]
-const RARITY_POWER: Array[float] = [1.0, 1.4, 1.95, 2.7, 3.8]
-
-const AFFIXES: Dictionary = {
-	"atk_pct": {"name": "AFFIX_ATK_PCT", "min": 4.0, "max": 10.0},
-	"hp_pct": {"name": "AFFIX_HP_PCT", "min": 4.0, "max": 10.0},
-	"crit": {"name": "AFFIX_CRIT", "min": 2.0, "max": 6.0},
-	"haste": {"name": "AFFIX_HASTE", "min": 3.0, "max": 7.0},
-	"gold": {"name": "AFFIX_GOLD", "min": 5.0, "max": 12.0},
-	"leech": {"name": "AFFIX_LEECH", "min": 1.0, "max": 3.0},
-}
-
-## Gear is split into tiers, each tier used for this many scenes, with its own name and look. Dropped gear is
-## always +0; one refine level makes it as much stronger as going one more scene. +0 of the next tier equals
-## exactly the MAX_PLUS level of the previous tier (same rarity).
-## An item records `tier` (counted from 0) and `ilvl` (power, 11% per level); the refine level is derived from
-## those two (plus_of).
-const SCENES_PER_TIER := 5
-const TIER_LEVELS := SCENES_PER_TIER * STAGES_PER_NIGHT
-const TIERS := (LAST_NIGHT + SCENES_PER_TIER - 1) / SCENES_PER_TIER
-const MAX_PLUS := 5
-## Gear of an old tier can be refined this many levels further, to hold out while waiting for a new piece.
-const OVER_PLUS := 2
-## Refined Iron needed for the next level, counting from +0; and the amount of Refined Iron in the Treasure Box
-## at each scene of a tier.
-const REFINE_COST: Array[int] = [2, 3, 4, 5, 6, 7, 8]
-const BOX_IRON: Array[int] = [4, 4, 5, 6, 6]
-## Names per milestone, in the same order as ItemArt.LOOKS.
-const ITEM_NAMES: Dictionary = {
-	"weapon": [
-		"ITEM_WEAPON_01", "ITEM_WEAPON_02", "ITEM_WEAPON_03", "ITEM_WEAPON_04", "ITEM_WEAPON_05",
-		"ITEM_WEAPON_06", "ITEM_WEAPON_07", "ITEM_WEAPON_08", "ITEM_WEAPON_09", "ITEM_WEAPON_10",
-	],
-	"armor": [
-		"ITEM_ARMOR_01", "ITEM_ARMOR_02", "ITEM_ARMOR_03", "ITEM_ARMOR_04", "ITEM_ARMOR_05",
-		"ITEM_ARMOR_06", "ITEM_ARMOR_07", "ITEM_ARMOR_08", "ITEM_ARMOR_09", "ITEM_ARMOR_10",
-	],
-	"charm": [
-		"ITEM_CHARM_01", "ITEM_CHARM_02", "ITEM_CHARM_03", "ITEM_CHARM_04", "ITEM_CHARM_05",
-		"ITEM_CHARM_06", "ITEM_CHARM_07", "ITEM_CHARM_08", "ITEM_CHARM_09", "ITEM_CHARM_10",
-	],
-}
 
 
 ## Absolute difficulty of a stage: scene 1-1 stage 1 = 0.
@@ -1135,6 +1087,11 @@ static func xp_need(level: int) -> float:
 	return 45.0 * pow(1.24, mini(level, SOFT_LEVEL) - 1) * pow(SOFT_XP, maxi(level - SOFT_LEVEL, 0))
 
 
+## How many times over spirit stones really come in, by the farthest chapter reached.
+static func stone_flow(chapter_reached: int) -> float:
+	return STONE_FLOW[mini(chapter_reached, STONE_FLOW.size()) - 1]
+
+
 ## Cost of training from rank `rank` to the next one.
 static func train_cost(rank: int) -> float:
 	return floorf(TRAIN_PRICE * pow(TRAIN_STEP, mini(rank, MAX_TRAIN - 1)))
@@ -1148,60 +1105,6 @@ static func purse(rank: int) -> float:
 ## The largest possible purse, once someone has trained to the last rank.
 static func max_gold() -> float:
 	return purse(MAX_TRAIN)
-
-
-## Tier of the gear dropped in this scene.
-static func tier_at(night: int) -> int:
-	@warning_ignore("integer_division")
-	return (night - 1) / SCENES_PER_TIER
-
-
-## Power of an item at this tier and refine level.
-static func tier_level(tier: int, plus := 0) -> int:
-	return maxi(0, tier * TIER_LEVELS - 1 + plus * STAGES_PER_NIGHT)
-
-
-static func tier_of(item: Dictionary) -> int:
-	@warning_ignore("integer_division")
-	return int(item.get("tier", int(item.get("ilvl", 0)) / TIER_LEVELS))
-
-
-static func plus_of(item: Dictionary) -> int:
-	@warning_ignore("integer_division")
-	return clampi((int(item.get("ilvl", 0)) + 1 - tier_of(item) * TIER_LEVELS) / STAGES_PER_NIGHT, 0, MAX_PLUS + OVER_PLUS)
-
-
-## One name per tier. When the set of names runs out, it starts over and appends the round number.
-static func item_name(slot: String, tier: int) -> String:
-	var names: Array = ITEM_NAMES[slot]
-	@warning_ignore("integer_division")
-	var cycle := tier / names.size()
-	return Loc.t(names[tier % names.size()]) + (" %s" % _roman(cycle + 1) if cycle > 0 else "")
-
-
-static func _roman(value: int) -> String:
-	var result := ""
-	for step: Array in [[10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]]:
-		while value >= int(step[0]):
-			value -= int(step[0])
-			result += step[1]
-	return result
-
-
-static func item_main(slot: String, rarity: int, ilvl: int) -> float:
-	var power: float = RARITY_POWER[rarity] * pow(1.11, ilvl)
-	match slot:
-		"weapon":
-			return 3.0 * power
-		"armor":
-			return 24.0 * power
-		_:
-			return 1.3 * power
-
-
-static func sell_price(item: Dictionary) -> float:
-	# Even very high level gear cannot sell for more spirit stones than can be held.
-	return minf(ceilf(6.0 * RARITY_POWER[int(item.rarity)] * pow(1.13, int(item.ilvl))), max_gold())
 
 
 ## The list of enemies of one wave.

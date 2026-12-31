@@ -10,6 +10,8 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Tower := preload("res://scripts/tower.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
+const Gems := preload("res://scripts/gems.gd")
+const GemArt := preload("res://scripts/gem_art.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
 const Companions := preload("res://scripts/companions.gd")
 
@@ -1097,6 +1099,9 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			_burst(head + Vector2(0, 20), Color("ff9ac8"), 14, 100.0)
 		"shield":
 			_ring(unit.x, Color("8fe0ff"), 34.0, 0.6)
+		"echo":
+			_popup(head + Vector2(0, -6), Loc.t("BATTLE_ECHO"), Color("cdb0ff"), 11, 0.8)
+			_ring(unit.x, GemArt.color("hoan"), 30.0, 0.4)
 		"bolt":
 			_flares.append({"kind": "bolt", "x": unit.x, "y": -unit.fly - 14.0, "t": 0.0, "life": BOLT_TIME, "seed": randi()})
 			_ring(unit.x, Color("ffe27a"), 34.0, 0.4)
@@ -1154,7 +1159,7 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			_shake = 1.0
 			_burst(Vector2(BOX_X, -30), Color("fff0a8"), 34, 190.0)
 			for item: Dictionary in info.items:
-				var color: Color = RelicArt.RUNE if item.has("relic") else Alchemy.describe(item).color if item.has("kind") else Data.RARITY_COLORS[int(item.rarity)]
+				var color: Color = RelicArt.RUNE if item.has("relic") else Alchemy.describe(item).color if item.has("kind") else Gems.rarity_color(int(item.rarity))
 				_burst(Vector2(BOX_X, -30), color, 8, 150.0)
 		"wipe":
 			var lost := int(info.night)
@@ -1949,17 +1954,17 @@ func _draw_cards(t: float) -> void:
 			rare = item.kind in ["recipe", "egg"]
 		else:
 			var rarity := int(item.rarity)
-			var slot: String = item.slot
-			var tier := Data.tier_of(item)
+			var kind: String = item.suit
+			var slot := int(item.slot)
 			if not settled:
 				var roll := int(since * 16.0) + i * 2
-				rarity = roll % Data.RARITY_COLORS.size()
-				slot = Data.SLOTS[roll % Data.SLOTS.size()]
-				tier = roll % 10
-			color = Data.RARITY_COLORS[rarity]
-			icon = Sprites.item_icon(slot, tier)
-			title = Data.item_name(item.slot, tier)
-			foot = "%s · %s" % [Loc.t(Data.RARITY_NAMES[rarity]), Loc.t("UI_TIER") % (tier + 1)]
+				rarity = roll % (Gems.TOP_RARITY + 1)
+				kind = Gems.SETS.keys()[roll % Gems.SETS.size()]
+				slot = roll % Gems.SLOTS + 1
+			color = Gems.rarity_color(rarity)
+			icon = GemArt.icon(kind, slot)
+			title = Gems.title(item)
+			foot = Loc.t("GEM_CARD") % [int(item.star), Gems.rarity_name(rarity), slot]
 			rare = rarity >= 2
 		var pop := 1.0 + 0.14 * maxf(0.0, 1.0 - (since - stop) * 5.0) if settled else 1.0
 		var size := card * rise * pop
@@ -1972,7 +1977,7 @@ func _draw_cards(t: float) -> void:
 		if rise < 0.98:
 			continue
 		# Eggs are taller than wide.
-		var shape := icon.get_size() * 32.0 / maxf(icon.get_width(), icon.get_height())
+		var shape := icon.get_size() * (32.0 if loot else 28.0) / maxf(icon.get_width(), icon.get_height())
 		draw_texture_rect(icon, Rect2((middle + Vector2(-shape.x * 0.5, 2.0 - shape.y)).round(), shape), false, Color(1, 1, 1, fade))
 		if settled:
 			var title_size := 12
@@ -1986,13 +1991,13 @@ func _draw_cards(t: float) -> void:
 			_text(middle + Vector2(0, 14), "? ? ?", 12, Color(color, fade))
 
 
-## If an item is better than the one worn, write the name of who can use it in the card's corner, with the refine
-## level it will receive.
+## If a gem would make someone in the team stronger, enhanced as far as the one they wear, write their name in the
+## card's corner.
 func _mark_fit(index: int, item: Dictionary, rect: Rect2, fade: float) -> void:
 	if not is_same(_fits_for, sim.box_items):
 		# Computed only once per box.
 		_fits_for = sim.box_items
-		_fits = sim.box_items.map(func(loot: Dictionary) -> int: return -1 if loot.has("kind") else sim.state.best_target(loot))
+		_fits = sim.box_items.map(func(loot: Dictionary) -> int: return -1 if loot.has("kind") else sim.state.best_fit(loot))
 	var who: int = _fits[index] if index < _fits.size() else -1
 	if who < 0:
 		return
@@ -2000,10 +2005,6 @@ func _mark_fit(index: int, item: Dictionary, rect: Rect2, fade: float) -> void:
 	var at := rect.position + Vector2(5, 13)
 	draw_colored_polygon([at + Vector2(0, -1), at + Vector2(7, -1), at + Vector2(3.5, -7)], tint)
 	_corner(at + Vector2(10, 0), Loc.t(Data.HEROES[who].name), tint)
-	var kept := sim.state.inherits(who, item)
-	if kept >= 0:
-		var text := Loc.t("UI_GEAR_KEEPS") % kept
-		_corner(Vector2(rect.end.x - 5.0 - _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x, at.y), text, Color(GOLD, fade))
 
 
 func _corner(at: Vector2, text: String, color: Color) -> void:

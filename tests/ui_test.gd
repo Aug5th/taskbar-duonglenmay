@@ -14,10 +14,6 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 
 
-func _item_name(item: Dictionary) -> String:
-	return main.ui.Data.item_name(item.slot, main.ui.Data.tier_of(item))
-
-
 func _initialize() -> void:
 	# The tests keep modifying progress, so they must never run on a real save file.
 	if not "--profile=uitest" in OS.get_cmdline_user_args():
@@ -28,128 +24,302 @@ func _initialize() -> void:
 	_run()
 
 
-func _test_bulk_sell(state: RefCounted) -> void:
-	var bag: Array = state.bag.duplicate()
-	var worn: Array = state.heroes.map(func(h: Dictionary) -> Dictionary: return h.equip)
-	for hero: Dictionary in state.heroes:
-		hero.equip = {"weapon": state.make_item("weapon", 4, 60), "armor": state.make_item("armor", 4, 60)}
-	state.bag.clear()
-	for i in 12:
-		state.bag.append(state.make_item("weapon", i % 4, 5))
-	state.bag.append(state.make_item("charm", 2, 60))
+## A gem of the game, made on the state's own dice.
+func _gem(kind: String, slot: int, star := 5, rarity := 1, plus := 0, stat := "") -> Dictionary:
+	return main.ui.Gems.make(main.state.rng, kind, slot, star, rarity, plus, stat)
+
+
+## Dresses a hero in six gems.
+func _dress(index: int, star := 5, rarity := 4, plus := 12) -> void:
+	var kit: Array = main.ui.Gems.KITS[main.ui.Data.HEROES[index].id]
+	for at in 6:
+		main.state.heroes[index].gems[at] = _gem(kit[at], at + 1, star, rarity, plus)
+
+
+## Everything the gem tests touch, to put back afterwards.
+func _keep_gems() -> Dictionary:
+	var state: RefCounted = main.state
+	return {"gems": state.heroes.map(func(hero: Dictionary) -> Array: return hero.gems.duplicate()), "bag": state.bag.duplicate(), "dust": state.dust, "depth": state.best_depth, "night": state.night, "stage": state.stage, "settings": state.settings.duplicate(true)}
+
+
+func _give_back(kept: Dictionary) -> void:
+	var state: RefCounted = main.state
+	for i in state.heroes.size():
+		state.heroes[i].gems.assign(kept.gems[i])
+	state.bag.assign(kept.bag)
+	state.dust = kept.dust
+	state.best_depth = kept.depth
+	state.night = kept.night
+	state.stage = kept.stage
+	state.settings = kept.settings
 	state.changed.emit()
 	await _frames(3)
-	await _click("Bán nhiều")
-	check(_named("sell_all").disabled and _named("merge_0") == null, "vào chế độ bán, chưa chọn gì thì chưa bán được")
-	var grid: Node = main.ui.find_children("*", "GridContainer", true, false)[0]
-	await _press(grid.get_child(3))
-	check(_has_button("Bán 1 món") and state.bag.size() == 13, "bấm vào món thì chỉ đánh dấu, chưa bán")
-	check(_has_text("Giá bán"), "rê chuột vẫn xem được chỉ số")
-	await _press(_named("sell_rarity_0"))
-	check(_has_button("Bán 4 món"), "chọn cả phẩm cấp Phàm")
-	await _press(_named("sell_rarity_0"))
-	check(_has_button("Bán 1 món"), "bấm lại thì bỏ chọn phẩm cấp đó")
-	await _press(_named("sell_pick_all"))
-	check(_has_button("Bán 12 món"), "chọn tất cả thì chừa món đội mặc vào mạnh hơn")
-	check(main.ui._panel.size == Vector2(712, 276) and main.ui._panel.get_combined_minimum_size().x <= 712.0, "bảng bán vừa khung %s" % main.ui._panel.get_combined_minimum_size())
-	grid = main.ui.find_children("*", "GridContainer", true, false)[0]
-	await _press(grid.get_child(12))
+
+
+## Opens a page afresh, whichever was open: the button of an open page closes it.
+func _open_page(tab: int) -> void:
+	if main.ui.tab == tab:
+		main.ui.open_tab(tab)
+	main.ui.open_tab(tab)
+
+
+func _in_panel() -> bool:
+	return main.ui._tip.visible and main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect())
+
+
+func _bag_button(gem: Dictionary) -> Control:
+	return _named("gem_%d" % main.ui._bag_index(gem))
+
+
+## The bag: filters, looking at a gem, wearing it, swapping back.
+func _test_gem_bag(state: RefCounted) -> void:
+	var kept := _keep_gems()
+	state.settings.auto_equip = false
+	for hero: Dictionary in state.heroes:
+		hero.gems = main.ui.Gems.empty()
+	var old := _gem("son", 1, 2, 0)
+	state.heroes[1].gems[0] = old
+	state.bag.clear()
+	for i in 30:
+		state.bag.append(_gem(main.ui.Gems.SETS.keys()[i % 8], 1 + i % 6, 3, i % 3))
+	var star := _gem("cong", 1, 5, 4)
+	state.bag.append(star)
+	_open_page(1)
+	await _frames(3)
+	check(_named("gem_grid").get_child_count() == 31 and _has_text("31/120") and _fits(), "túi hiện đủ ngọc, vừa khung %s" % main.ui._panel.get_combined_minimum_size())
+	check(is_same(state.bag[int(str(_named("gem_grid").get_child(0).name).trim_prefix("gem_"))], star), "viên nhiều sao nhất đứng đầu")
+	await _press(_named("bag_set_cong"))
+	check(_named("gem_grid").get_child_count() == 5, "lọc theo bộ: %d" % _named("gem_grid").get_child_count())
+	await _press(_named("bag_slot_1"))
+	check(_named("gem_grid").get_child_count() == 3, "lọc thêm theo ô: %d" % _named("gem_grid").get_child_count())
+	await _press(_named("bag_set_cong"))
+	await _press(_named("bag_slot_1"))
+	check(_named("gem_grid").get_child_count() == 31, "bấm lần nữa thì bỏ lọc")
+	await _point(_bag_button(star))
+	check(_has_text("Ngọc Cuồng Công") and _has_text("Rơi ở cảnh 5-1, 5-5, 5-6, 5-10") and _has_text("% sức mạnh"), "rê vào là thấy chỉ số, chỗ rơi và ai hợp")
+	check(_named("wear_1") == null and _named("scrap_one") == null, "chưa bấm thì chưa có nút mặc hay tán")
+	await _press(_bag_button(star))
 	await _point(main.ui._bar)
-	check(_has_button("Bán 13 món") and _has_text("Trong số đã chọn có 1 món"), "chọn tay món tốt thì có nhắc")
-	await _press(grid_child(12))
-	state.bag.remove_at(0)
-	state.changed.emit()
-	await _frames(3)
-	check(_has_button("Bán 11 món"), "món bị ghép mất thì tự bỏ khỏi danh sách")
-	# With a full spirit stone purse, selling adds nothing, so empty the purse before measuring.
-	state.gold = 0.0
-	var gold: float = state.gold
-	await _press(_named("sell_all"))
-	check(state.bag.size() == 1 and state.gold > gold and not main.ui._selling, "bán một lần hết các món đã chọn")
-	await _click("Bán nhiều")
-	await _press(_named("sell_pick_none") if not _named("sell_pick_none").disabled else _named("bulk"))
-	check(not main.ui._selling and _named("merge_0") != null, "bấm Thôi bán thì về như cũ")
-	for i in worn.size():
-		state.heroes[i].equip = worn[i]
-	state.bag.assign(bag)
-	state.changed.emit()
-	await _frames(3)
+	check(main.ui._shown == main.ui._bag_index(star) and _named("wear_1") != null and _fits(), "bấm thì ghim lại, rời chuột vẫn còn")
+	await _press(_named("wear_1"))
+	check(is_same(state.heroes[1].gems[0], star) and state.bag.size() == 31 and is_same(main.ui._picked, old), "mặc thì viên cũ về túi và được chọn sẵn")
+	await _press(_named("wear_1"))
+	check(is_same(state.heroes[1].gems[0], old) and is_same(main.ui._picked, star), "bấm Mặc lần nữa là đổi lại")
+	for at in 6:
+		state.heroes[state.team[0]].gems[at] = _gem(["cong", "phong", "huyet", "hoan", "son", "sat"][at], at + 1, 3, 3)
+	await _press(_named("bag_better"))
+	check(_named("gem_grid").get_child_count() < 31 and _bag_button(star) != null, "chỉ hiện viên giúp mạnh hơn")
+	await _press(_named("bag_better"))
+	await _press(_bag_button(star))
+	var dust: int = state.dust
+	await _press(_named("scrap_one"))
+	check(state.bag.size() == 31 and _has_button("Chắc chưa?"), "tán một viên phải bấm hai lần")
+	await _press(_named("scrap_one"))
+	check(state.bag.size() == 30 and state.dust == dust + 60, "bấm lần nữa thì tán, được 60 Linh Sa")
+	await _give_back(kept)
+	_open_page(1)
 
 
-func grid_child(index: int) -> Control:
-	return main.ui.find_children("*", "GridContainer", true, false)[0].get_child(index)
-
-
-func _test_auto_merge(state: RefCounted) -> void:
-	var bag: Array = state.bag.duplicate()
+## Merging three gems by hand and by itself.
+func _test_fuse(state: RefCounted) -> void:
+	var kept := _keep_gems()
+	state.settings.auto_equip = false
+	for i in state.team:
+		_dress(i)
 	state.bag.clear()
-	for i in 3:
-		state.bag.append({"slot": "weapon", "rarity": 0, "ilvl": 0, "affixes": [], "name": "Thử"})
-	var worn: Array = state.heroes.map(func(h: Dictionary) -> Dictionary: return h.equip)
-	for hero: Dictionary in state.heroes:
-		hero.equip = {"weapon": state.make_item("weapon", 4, 60)}
-	state.changed.emit()
+	for i in 4:
+		state.bag.append(_gem("sat", 2, 3, 0, 0, "haste"))
+	state.bag.append(_gem("ho", 5, 3, 0))
+	state.bag.append(_gem("ho", 5, 4, 0))
+	_open_page(1)
 	await _frames(3)
+	await _press(_named("fuse"))
+	check(_named("fuse_go").disabled and _has_text("giữ nếu 3 viên giống nhau") and _fits(), "chế độ ghép nói luật trước")
+	await _press(_bag_button(state.bag[4]))
+	check(_named("gem_grid").get_child_count() == 5 and _has_button("Còn thiếu 2 viên"), "chọn một viên thì chỉ còn các viên cùng sao, cùng phẩm")
+	await _press(_named("fuse_0"))
+	check(main.ui._fuse.is_empty(), "bấm viên đã chọn thì bỏ ra")
+	await _press(_named("fuse_suggest"))
+	check(main.ui._fuse.size() == 3 and _has_text("Sát Ý, giữ nguyên") and _has_text("Tốc đánh, giữ nguyên") and _has_text("Linh, 1 dòng phụ mới") and _fits(), "Chọn giúp lấy ba viên giống nhau nhất")
+	await _press(_named("fuse_go"))
+	var made: Dictionary = main.ui._picked
+	check(state.bag.size() == 4 and int(made.rarity) == 1 and made.suit == "sat" and int(made.slot) == 2 and made.main == "haste" and not main.ui._fusing, "ghép xong thì chọn sẵn viên mới")
+	await _press(_named("fuse"))
 	await _point(_named("auto_merge_0"))
-	check(main.ui._tip.visible and _has_text("Tự ghép Phàm: Đang tắt"), "rê vào icon phẩm cấp thì có giải thích")
-	check(main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "khung giải thích nằm trong bảng")
+	check(_in_panel() and _has_text("Tự ghép Phàm: Đang tắt"), "rê vào công tắc tự ghép thì có giải thích")
 	await _press(_named("auto_merge_0"))
-	check(state.settings.auto_merge[0] and state.count_rarity(0) == 0 and state.count_rarity(1) == 1, "bấm icon thì bật tự ghép và ghép ngay")
-	await _point(_named("auto_merge_0"))
-	check(_has_text("Tự ghép Phàm: Đang bật"), "khung giải thích đổi theo")
+	check(state.settings.auto_merge[0], "bấm thì bật")
 	await _press(_named("auto_merge_0"))
 	check(not state.settings.auto_merge[0], "bấm lần nữa thì tắt")
-	check(main.ui._panel.size == Vector2(712, 276) and main.ui._panel.get_combined_minimum_size().x <= 712.0, "hàng ghép đồ vừa khung %s" % main.ui._panel.get_combined_minimum_size())
-	for i in worn.size():
-		state.heroes[i].equip = worn[i]
-	state.bag.assign(bag)
-	state.changed.emit()
-	await _frames(3)
+	await _give_back(kept)
+	_open_page(1)
 
 
-func _test_auto_sell(state: RefCounted) -> void:
-	var bag: Array = state.bag.duplicate()
-	var worn: Array = state.heroes.map(func(h: Dictionary) -> Dictionary: return h.equip)
-	var depth: int = state.best_depth
-	for hero: Dictionary in state.heroes:
-		hero.equip = {}
-		for slot: String in state.Data.SLOTS:
-			hero.equip[slot] = state.make_item(slot, 4, state.Data.tier_level(11), 11)
+## The rule for spare gems.
+func _test_scrap(state: RefCounted) -> void:
+	var kept := _keep_gems()
+	for i in state.team:
+		_dress(i, 6)
+	state.best_depth = main.ui.Data.depth(41, 1)
+	state.settings.scrap_star = 2
+	state.settings.scrap_rarity = 0
+	state.settings.auto_scrap = false
 	state.bag.clear()
-	for i in 40:
-		state.bag.append(state.make_item("armor", 0, state.Data.tier_level(i % 12), i % 12))
-	state.best_depth = 1
+	for i in 12:
+		state.bag.append(_gem("cong", 1 + i % 6, 1 + i % 4, i % 2))
+	_open_page(1)
+	await _frames(3)
+	check(_named("scrap_all").text == "Tán 3 viên" and _has_button("dưới 2★") and _has_button("tới phẩm Phàm"), "hàng tán đếm đúng: %s" % _named("scrap_all").text)
+	await _press(_named("scrap_star"))
+	await _press(_named("scrap_rarity"))
+	check(_named("scrap_all").text == "Tán 6 viên" and _has_button("dưới 3★") and _has_button("tới phẩm Linh"), "đổi mức thì đếm lại: %s" % _named("scrap_all").text)
+	await _point(_named("scrap_star"))
+	check(_in_panel() and _has_text("Giữ lại"), "rê vào thì có luật")
+	await _press(_named("scrap_all"))
+	check(state.bag.size() == 12 and _has_button("Chắc chưa?"), "bấm lần đầu chưa mất gì")
+	await _press(_named("scrap_star"))
+	check(not main.ui._scrap_sure, "đổi mức thì phải hỏi lại")
+	for i in 4:
+		await _press(_named("scrap_star"))
+	check(int(state.settings.scrap_star) == 3, "vòng qua mọi sao rồi về 2★: %d" % state.settings.scrap_star)
+	await _press(_named("scrap_all"))
+	await _press(_named("scrap_all"))
+	check(state.bag.size() == 6 and _named("scrap_all").disabled, "bấm lần nữa thì tán hết phần thừa")
+	await _press(_named("scrap_auto"))
+	check(state.settings.auto_scrap and _has_button("Tự động: Bật"), "có công tắc tự động")
+	await _give_back(kept)
+	_open_page(1)
+
+
+## The gem from the tower waits for its set.
+func _test_wild(state: RefCounted) -> void:
+	var kept := _keep_gems()
+	var gem := _gem("", 4, 6, 4)
+	state.bag.append(gem)
+	_open_page(1)
+	await _frames(3)
+	check(_bag_button(gem).get_index() == 0, "viên chưa định bộ đứng đầu túi")
+	await _press(_bag_button(gem))
+	check(_named("wild_seal").disabled and _named("wear_0") == null and _fits(), "chưa chọn bộ thì chưa chốt, chưa mặc được")
+	await _press(_named("wild_the"))
+	check(main.ui.Gems.is_wild(gem) and _has_button("Chốt bộ Tích Thế") and _fits(), "chọn bộ mới chỉ là xem trước")
+	await _press(_named("wild_seal"))
+	check(gem.suit == "the" and _named("wear_%d" % state.team[0]) != null, "bấm chốt thì xong, mặc được ngay")
+	await _give_back(kept)
+	_open_page(1)
+
+
+## The Team page and the ring of six.
+func _test_ring(state: RefCounted) -> void:
+	var kept := _keep_gems()
+	state.settings.auto_equip = false
+	state.settings.auto_raise = false
+	for i in state.team:
+		_dress(i, 5, 2, 6)
+	var who: int = state.team[0]
+	state.heroes[who].gems[5] = {}
+	state.bag.clear()
+	state.bag.append(_gem("the", 6, 5, 4))
+	state.dust = 0
+	_open_page(0)
+	await _frames(3)
+	check(_named("gem_%d_1" % who) != null and _named("gem_%d_6" % who).text == "6" and _fits(), "thẻ nhân vật có sáu ô, ô trống ghi số: %s" % main.ui._panel.get_combined_minimum_size())
+	check(_has_text("Sơn Nhạc 2") and _has_text("Hộ Thể 2"), "ghi tên bộ đã đủ")
+	var pairs: Array = state.heroes[who].gems.duplicate()
+	for at in 4:
+		state.heroes[who].gems[at] = _gem("son", at + 1, 5, 2, 6)
 	state.changed.emit()
 	await _frames(3)
-	check(_named("auto_sell_up").disabled and _named("auto_sell_down").disabled and _named("auto_sell_now") == null, "mới Bậc 1 thì chưa chọn được")
-	state.best_depth = state.Data.depth(60, 1)
+	check(_has_text("Sơn Nhạc 2 ×2"), "hai bộ 2 viên ghi là ×2 trên thẻ")
+	await _press(_named("gem_%d_1" % who))
+	check(_has_text("×2") and _has_text("Máu +30%") and _fits(), "vòng ngọc ghi ×2 và tổng hiệu ứng")
+	await _press(_named("ring_back"))
+	state.heroes[who].gems.assign(pairs)
 	state.changed.emit()
 	await _frames(3)
-	await _point(_named("auto_sell_down"))
-	check(_has_text("Tự bán đồ: đang tắt"), "rê vào thì có giải thích")
-	await _press(_named("auto_sell_down"))
-	check(_named("auto_sell_value").text == "Bậc 12" and state.bag.size() == 40, "một lần bấm lùi là tới Bậc 12, chưa bán gì trong túi")
-	await _point(_named("auto_sell_down"))
-	check(_has_text("Đang tự bán đồ mới từ Bậc 11 trở xuống"), "giải thích nói rõ bán tới bậc nào")
-	check(main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "khung giải thích nằm trong bảng")
-	check(_has_button("Bán luôn 37 món"), "nút bán luôn đếm đúng số món")
-	for code: String in ["EN", "VI"]:
-		main.ui.set_language(code)
-		await _frames(3)
-		check(main.ui._panel.size == Vector2(712, 276) and main.ui._panel.get_combined_minimum_size().x <= 712.0 and main.ui._panel.get_combined_minimum_size().y <= 276.0, "%s: hàng tự bán vừa khung %s" % [code, main.ui._panel.get_combined_minimum_size()])
-	await _press(_named("auto_sell_now"))
-	check(state.bag.size() == 3 and _named("auto_sell_now") == null, "bấm thì chỉ còn đồ Bậc 12")
-	await _press(_named("bulk"))
-	check(_named("auto_sell_up") == null, "đang bán nhiều thì ẩn hàng tự bán")
-	await _press(_named("bulk"))
-	await _press(_named("auto_sell_up"))
-	check(state.settings.auto_sell == 0 and _named("auto_sell_value").text == "Tắt", "bấm tiến thì về Tắt")
-	for i in worn.size():
-		state.heroes[i].equip = worn[i]
-	state.bag.assign(bag)
-	state.best_depth = depth
+	await _point(_named("gem_%d_1" % who))
+	check(_in_panel() and _has_text("Bấm để mở Trận Ngọc"), "rê vào viên ngọc thì hiện thông tin")
 	state.changed.emit()
 	await _frames(3)
+	check(main.ui._tip.visible, "bảng dựng lại thì khung vẫn còn")
+	await _point(main.ui._bar)
+	check(not main.ui._tip.visible, "rời chuột thì ẩn khung")
+	var worn: Dictionary = state.heroes[who].gems[0]
+	await _press(_named("gem_%d_1" % who))
+	check(is_same(state.heroes[who].gems[0], worn) and _named("ring_off") != null and _fits(), "bấm vào thì mở vòng sáu ô, không tháo: %s" % main.ui._panel.get_combined_minimum_size())
+	check(_named("raise").disabled and _has_button("Còn thiếu"), "thiếu Linh Sa thì nói thiếu bao nhiêu")
+	state.dust = 50 * 3
+	state.changed.emit()
+	await _frames(3)
+	var lines: float = worn.subs.reduce(func(sum: float, sub: Dictionary) -> float: return sum + sub.value, 0.0)
+	for i in 3:
+		await _press(_named("raise"))
+	check(int(worn.plus) == 9 and state.dust == 0 and worn.subs.reduce(func(sum: float, sub: Dictionary) -> float: return sum + sub.value, 0.0) > lines, "cường hóa tới +9, một dòng phụ đổi")
+	await _press(_named("ring_6"))
+	check(main.ui._ring_slot == 6 and _has_text("Ô 6 đang trống") and _named("ring_off") == null and _fits(), "ô trống nói chỉ số chính có thể có")
+	await _press(_named("ring_change"))
+	check(main.ui.tab == 1 and main.ui._aim == who and _named("gem_grid").get_child_count() == 1, "Đổi viên mở túi, lọc sẵn ô và người")
+	await _press(_named("gem_grid").get_child(0))
+	await _press(_named("wear_%d" % who))
+	check(not state.heroes[who].gems[5].is_empty() and state.bag.is_empty() and _fits(), "mặc luôn từ đó")
+	_open_page(0)
+	await _frames(3)
+	await _press(_named("gem_%d_2" % who))
+	await _press(_named("ring_off"))
+	check(state.heroes[who].gems[1].is_empty() and state.bag.size() == 1, "chỉ nút Tháo mới tháo")
+	await _press(_named("form_up"))
+	check(not state.heroes[who].gems[1].is_empty() and _named("form_undo") != null, "Tự lập bộ mặc lại")
+	await _press(_named("form_undo"))
+	check(state.heroes[who].gems[1].is_empty() and _named("form_undo") == null, "Hoàn tác thì về như cũ")
+	await _press(_named("face_%d" % state.bench()[0]))
+	check(main.ui._ring_who == state.bench()[0] and _fits(), "xem được cả người đang nghỉ")
+	await _press(_named("ring_back"))
+	check(_named("form_up") != null and _named("auto_raise") != null and main.ui._ring_who == -1, "về trang Đội")
+	await _press(_named("form_up"))
+	check(state.team.all(func(i: int) -> bool: return not state.heroes[i].gems.any(func(gem: Dictionary) -> bool: return gem.is_empty())), "Lập bộ cả đội lấp ô trống")
+	state.dust = 25
+	await _press(_named("auto_raise"))
+	check(state.settings.auto_raise and state.dust < 25, "bật tự cường hóa thì dùng Linh Sa ngay")
+	while state.bag.size() < 120:
+		state.bag.append(_gem("ho", 3, 1, 0))
+	await _press(_named("gem_%d_1" % who))
+	check(_named("ring_off").disabled and _has_button("Túi đầy"), "túi đầy thì nút tháo tắt và nói lý do")
+	await _give_back(kept)
+	_open_page(0)
+
+
+## The map says what every scene drops, and finds a gem.
+func _test_map_gems(state: RefCounted) -> void:
+	var kept := _keep_gems()
+	state.best_depth = main.ui.Data.depth(47, 1)
+	state.go_to(46)
+	_open_page(3)
+	await _frames(3)
+	check(_named("map_go").disabled and _has_button("Đang ở đây") and _named("drops_46") != null and _fits(), "mở ra ở cảnh đang đánh: %s" % main.ui._panel.get_combined_minimum_size())
+	await _press(_named("scene_43"))
+	check(state.night == 46 and _has_text("Cuồng Công") and _has_text("5★ 50% · 4★ 50%") and _has_button("Vào cảnh"), "bấm một cảnh chỉ để xem ngọc rơi ra")
+	await _press(_named("seek_set_phong"))
+	await _press(_named("seek_slot_2"))
+	check(_has_text("Không rơi loại đang tìm") and _named("scene_43").modulate.a < 0.5 and _named("scene_42").modulate.a == 1.0 and _named("scene_45").modulate.a == 1.0, "lọc thì cảnh không rơi mờ đi")
+	await _press(_named("scene_42"))
+	check(_has_text("Trung bình 6 hộp một viên") and _fits(), "nói trung bình mấy hộp")
+	await _press(_named("seek_clear"))
+	check(_named("seek_clear") == null and _named("scene_43").modulate.a == 1.0, "bỏ lọc")
+	await _press(_named("scene_50"))
+	check(_named("map_go").disabled and _has_button("Chưa mở"), "cảnh chưa mở thì xem được, chưa vào được")
+	await _press(_named("scene_42"))
+	await _press(_named("map_go"))
+	check(state.night == 42 and state.stage == 1, "bấm Vào cảnh mới đi")
+	# From a gem slot straight to the right scene.
+	_dress(state.team[0], 5, 1, 0)
+	state.heroes[state.team[0]].gems[3] = _gem("huyet", 4, 5, 1)
+	_open_page(0)
+	await _frames(3)
+	await _press(_named("gem_%d_4" % state.team[0]))
+	await _press(_named("ring_find"))
+	check(main.ui.tab == 3 and main.ui._seek_set == "huyet" and main.ui._seek_slot == 4 and main.ui._view_scene == 4 and _fits(), "Tìm chỗ cày mở bản đồ ở cảnh 5-4: %d" % main.ui._view_scene)
+	await _give_back(kept)
+	_open_page(3)
 
 
 func _run() -> void:
@@ -190,77 +360,28 @@ func _run() -> void:
 	await _test_tree(state)
 	await _test_trial(state)
 	state.settings.auto_equip = false
-	for i in 4:
-		state.gain_item(state.make_item("weapon", 0, i))
-	await _click("Túi đồ")
-	await _point(_named("merge_0"))
-	check(_has_text("Lúc này ghép được: 1 lần") and main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()) and _named("merge_1").disabled, "nút ghép nói luật và số lần ghép được")
-	await _click("Phàm (1)")
-	check(state.bag.size() == 2 and int(state.bag[1].rarity) == 1, "ghép 3 món")
-	var grid: Node = main.ui.find_children("*", "GridContainer", true, false)[0]
-	check(main.ui._panel.size == Vector2(712, 276), "bảng túi đồ vừa khung %s" % main.ui._panel.size)
-	await _point(grid.get_child(1))
-	check(_has_text("Bấm để ghim") and _has_text(_item_name(state.bag[1])), "rê chuột vào túi là thấy chỉ số")
-	check(_has_text("Đang mặc") and _has_text("Sức mạnh"), "có bảng so sánh")
-	check(main.ui.find_child("wear_1", true, false) == null, "chưa ghim thì chưa có nút mặc")
-	await _press(grid.get_child(1))
-	await _point(main.ui._bar)
-	check(main.ui._shown == 1, "ghim rồi thì rời chuột vẫn còn")
-	grid = main.ui.find_children("*", "GridContainer", true, false)[0]
-	await _point(grid.get_child(0))
-	check(main.ui._shown == 0, "rê sang món khác thì xem tạm món đó")
-	await _point(main.ui._bar)
-	check(main.ui._shown == 1, "rời ra thì về lại món đã ghim")
-	var top_item: Dictionary = state.make_item("charm", 4, 40)
-	top_item.affixes = [{"stat": "leech", "value": 3.0}, {"stat": "gold", "value": 12.0}, {"stat": "crit", "value": 6.0}, {"stat": "haste", "value": 7.0}]
-	state.bag.append(top_item)
-	state.changed.emit()
-	await _frames(3)
-	grid = main.ui.find_children("*", "GridContainer", true, false)[0]
-	await _point(grid.get_child(2))
-	check(_has_text("Hút máu") and main.ui._panel.size == Vector2(712, 276) and main.ui._panel.get_combined_minimum_size().x <= 712.0, "đồ nhiều dòng vẫn vừa khung %s" % main.ui._panel.size)
-	state.bag.pop_back()
-	state.changed.emit()
-	await _frames(3)
-	await _press(main.ui.find_child("wear_1", true, false))
-	check(state.heroes[1].equip.size() == 1 and state.bag.size() == 1, "mặc đồ từ túi")
-	await _click("Đội")
-	var worn: Dictionary = state.heroes[1].equip.values()[0]
-	for entry: Dictionary in main.ui._hover:
-		if is_same(entry.get("item"), worn):
-			await _point(entry.node)
-			break
-	check(main.ui._tip.visible and _has_text(_item_name(worn)), "rê chuột vào đồ đang mặc thì hiện khung thông tin")
-	check(main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "khung thông tin nằm trong bảng")
-	state.changed.emit()
-	await _frames(3)
-	check(main.ui._tip.visible, "bảng dựng lại thì khung vẫn còn")
-	await _point(main.ui._bar)
-	check(not main.ui._tip.visible, "rời chuột thì ẩn khung")
+	await _test_gem_bag(state)
+	await _test_fuse(state)
+	await _test_scrap(state)
+	await _test_wild(state)
+	await _test_ring(state)
 	check(main.ui._panel.size == Vector2(712, 276), "bảng Đội vừa khung %s" % main.ui._panel.size)
-	await _test_gear(state)
-	await _test_refine(state)
 	await _test_innate(state)
 	await _test_team(state)
 	await _test_breakthrough(state)
 	await _test_pen(state)
-	await _click("Túi đồ")
-	await _test_auto_merge(state)
-	await _test_auto_sell(state)
-	await _test_bulk_sell(state)
-	await _click("Bán Phàm")
-	check(state.bag.is_empty(), "bán đồ thô")
 
 	state.best_depth = 5
-	state.stage = 3
+	state.night = 2
+	state.stage = 1
 	await _click("Bản đồ")
-	await _press(_named("scene_1"))
-	check(state.night == 1 and state.stage == 1, "bấm cảnh trên bản đồ thì vào từ chặng 1")
-	await _press(_named("scene_3"))
-	check(state.night == 1 and _named("scene_3").disabled, "cảnh chưa mở thì không bấm được")
+	await _go("scene_1")
+	check(state.night == 1 and state.stage == 1, "vào cảnh trên bản đồ thì từ chặng 1")
+	await _go("scene_3")
+	check(state.night == 1 and _named("map_go").disabled, "cảnh chưa mở thì không vào được")
 	check(_named("scene_10") != null and _named("scene_11") == null and _named("map_next").disabled, "một trang có đúng 10 cảnh")
 	check(not _has_button("Trùm"), "không còn nút vào thẳng trùm")
-	check(main.ui._panel.size == Vector2(560, 276), "bản đồ vừa khung %s" % main.ui._panel.size)
+	check(main.ui._panel.size == Vector2(712, 276), "bản đồ vừa khung %s" % main.ui._panel.size)
 	await _click("Khi hết cảnh: Lên cảnh tiếp theo")
 	check(state.settings.auto_advance == false, "chọn chơi lại cảnh")
 	await _click("Lên cảnh 1-2")
@@ -271,36 +392,37 @@ func _run() -> void:
 	await _frames(3)
 	await _press(_named("map_next"))
 	check(_has_text("Màn 2 · Buổi tối") and _named("scene_11") != null and _named("scene_1") == null, "trang sau là màn 2")
-	await _press(_named("scene_12"))
+	await _go("scene_12")
 	check(state.night == 12 and state.stage == 1 and _has_text("Cảnh 2-2"), "đêm 12 cũ là cảnh 2-2")
-	check(main.ui._panel.size == Vector2(560, 276), "trang 2 vừa khung %s" % main.ui._panel.size)
+	check(main.ui._panel.size == Vector2(712, 276), "trang 2 vừa khung %s" % main.ui._panel.size)
 	state.best_depth = 105
 	state.changed.emit()
 	await _frames(3)
 	await _press(_named("map_next"))
 	check(_has_text("Màn 3 · Sa mạc") and _named("scene_21") != null and _has_text("Rìa Cát Bỏng") and _has_text("Long Huyệt Sa Hải") == false, "trang 3 là màn sa mạc với tên cảnh riêng")
-	await _press(_named("scene_21"))
+	await _go("scene_21")
 	await _frames(20)
 	check(state.night == 21 and state.stage == 1 and _has_text("Cảnh 3-1"), "vào được cảnh 3-1 của sa mạc")
-	check(main.ui._panel.size == Vector2(560, 276), "trang 3 vừa khung %s" % main.ui._panel.size)
+	check(main.ui._panel.size == Vector2(712, 276), "trang 3 vừa khung %s" % main.ui._panel.size)
 	state.best_depth = 155
 	state.changed.emit()
 	await _frames(3)
 	await _press(_named("map_next"))
 	check(_has_text("Màn 4 · Đại dương") and _named("scene_31") != null and _has_text("Bãi Cạn San Hô") and _has_text("Huyền Quy Thâm Cung") == false, "trang 4 là màn đại dương với tên cảnh riêng")
-	await _press(_named("scene_31"))
+	await _go("scene_31")
 	await _frames(20)
 	check(state.night == 31 and state.stage == 1 and _has_text("Cảnh 4-1"), "vào được cảnh 4-1 của đại dương")
-	check(main.ui._panel.size == Vector2(560, 276), "trang 4 vừa khung %s" % main.ui._panel.size)
+	check(main.ui._panel.size == Vector2(712, 276), "trang 4 vừa khung %s" % main.ui._panel.size)
 	state.best_depth = 205
 	state.changed.emit()
 	await _frames(3)
 	await _press(_named("map_next"))
 	check(_has_text("Màn 5 · Rừng già") and _named("scene_41") != null and _has_text("Bìa Rừng Sương Sớm") and _has_text("Thánh Địa Kiến Mộc") == false, "trang 5 là màn rừng già với tên cảnh riêng")
-	await _press(_named("scene_41"))
+	await _go("scene_41")
 	await _frames(20)
 	check(state.night == 41 and state.stage == 1 and _has_text("Cảnh 5-1"), "vào được cảnh 5-1 của rừng già")
-	check(main.ui._panel.size == Vector2(560, 276), "trang 5 vừa khung %s" % main.ui._panel.size)
+	check(main.ui._panel.size == Vector2(712, 276), "trang 5 vừa khung %s" % main.ui._panel.size)
+	await _test_map_gems(state)
 	state.best_depth = 5
 	state.go_to(2)
 	await _test_tower(state)
@@ -367,19 +489,20 @@ func _run() -> void:
 ## leftover Vietnamese text.
 func _test_language(state: RefCounted) -> void:
 	var Loc: GDScript = main.ui.Loc
-	var kept: Dictionary = {"best": state.best_depth, "bag": state.bag.duplicate(), "heroes": state.heroes.duplicate(true), "herbs": state.herbs.duplicate(true), "pills": state.pills.duplicate(), "recipes": state.recipes.duplicate(), "seeds": state.seeds.duplicate(), "cores": state.cores.duplicate(), "docked": state.settings.docked}
+	var kept: Dictionary = {"best": state.best_depth, "bag": state.bag.duplicate(), "heroes": state.heroes.duplicate(true), "herbs": state.herbs.duplicate(true), "pills": state.pills.duplicate(), "recipes": state.recipes.duplicate(), "seeds": state.seeds.duplicate(), "cores": state.cores.duplicate(), "docked": state.settings.docked, "dust": state.dust}
 	state.stele = true
 	for i in state.heroes.size():
 		state.heroes[i].level = 149
 		state.heroes[i].realm = 4
 		state.heroes[i].train = 160
-		for slot: String in ["weapon", "armor", "charm"]:
-			state.heroes[i].equip[slot] = state.make_item(slot, 4, 34)
+		_dress(i, 6, 4, 12)
 	state.heroes[state.team[1]].level = 150
 	state.best_depth = 249
 	state.bag.clear()
 	for i in 12:
-		state.bag.append(state.make_item(["weapon", "armor", "charm"][i % 3], 1 + i % 4, 29 + i * 5))
+		state.bag.append(_gem(main.ui.Gems.SETS.keys()[i % 8], 1 + i % 6, 3 + i % 4, i % 5, 12 if i < 6 else 0))
+	state.bag.append(_gem("", 4, 6, 4))
+	state.dust = 123456
 	state.herbs.assign([{"id": 0, "years": 90}, {"id": 0, "years": 9999}, {"id": 5, "years": 320}])
 	state.pills.assign([2, 1, 1, 1, 1, 1, 0, 12])
 	state.recipes.assign([true, true, false, true, true, true, true, true])
@@ -418,19 +541,17 @@ func _test_language(state: RefCounted) -> void:
 		await _frames(2)
 		_check_page(code, "thay người")
 		main.ui._filling = -1
-		for slot: String in ["weapon", "armor", "charm"]:
-			main.ui._open_gear(state.team[0], slot)
+		for slot in range(1, 7):
+			main.ui._open_ring(state.team[0], slot)
 			await _frames(2)
-			_check_page(code, "đổi %s" % slot)
-			for choice: Node in main.ui.find_children("gear_*", "Button", true, false):
-				# The text in an item slot is placed by hand, so check for ourselves that it doesn't overlap.
-				var words: Array = choice.get_children().filter(func(node: Node) -> bool: return node is Label)
-				for a in words.size():
-					var inside := Rect2(Vector2.ZERO, choice.size).encloses(Rect2(words[a].position, words[a].get_combined_minimum_size()))
-					for b in a:
-						if not inside or Rect2(words[a].position, words[a].get_combined_minimum_size()).grow(-1.5).intersects(Rect2(words[b].position, words[b].get_combined_minimum_size()).grow(-1.5)):
-							check(false, "%s: chữ trong ô đổi đồ đè nhau hoặc tràn: %s / %s" % [code, words[a].text, words[b].text])
-		main.ui._open_gear(-1, "")
+			_check_page(code, "vòng ngọc ô %d" % slot)
+		var off: Dictionary = state.heroes[state.team[0]].gems[3]
+		state.heroes[state.team[0]].gems[3] = {}
+		main.ui._open_ring(state.team[0], 4)
+		await _frames(2)
+		_check_page(code, "ô ngọc trống")
+		state.heroes[state.team[0]].gems[3] = off
+		main.ui._open_ring(-1)
 		main.ui._filling = 0
 		main.ui._filling = -1
 		for hero: int in [state.team[0], state.team[1]]:
@@ -454,7 +575,7 @@ func _test_language(state: RefCounted) -> void:
 			main.ui._picked = item
 			main.ui._dirty = true
 			await _frames(2)
-			_check_page(code, "chọn đồ")
+			_check_page(code, "chọn ngọc")
 		for goods: Array in [[1, {"kind": "herb", "id": 0, "years": 9999}], [1, {"kind": "scroll", "id": 0}], [1, {"kind": "seed", "id": 7}], [1, {"kind": "seed", "id": 2}], [1, {"kind": "seed", "id": 9}], [1, {"kind": "seed", "id": 13}], [1, {"kind": "core", "id": 7}], [2, {"kind": "pill", "id": 5}], [1, {"kind": "core", "id": 3}], [1, {"kind": "core", "id": 0}], [2, {"kind": "pill", "id": 4}]]:
 			main.ui._pocket = goods[0]
 			main.ui._goods_pick = goods[1]
@@ -463,11 +584,26 @@ func _test_language(state: RefCounted) -> void:
 			await _frames(2)
 			_check_page(code, "xem %s" % goods[1].kind)
 		main.ui._pocket = 0
-		main.ui._set_selling(true)
-		main.ui._dirty = true
+		main.ui._aim_bag(state.team[0], 2)
 		await _frames(2)
-		_check_page(code, "bán nhiều")
-		main.ui._set_selling(false)
+		_check_page(code, "túi lọc cho một người")
+		main.ui._aim = -1
+		main.ui._bag_slot = 0
+		main.ui._picked = state.bag[-1]
+		for kind: String in main.ui.Gems.SETS:
+			main.ui._wild_pick = kind
+			main.ui._dirty = true
+			await _frames(2)
+			_check_page(code, "chọn bộ %s" % kind)
+		main.ui._fusing = true
+		for three: Array in [[], [_gem("cong", 2, 5, 1, 6, "atk_pct"), _gem("huyet", 4, 5, 1, 6, "crit_dmg"), _gem("the", 5, 5, 1, 9)]]:
+			state.bag.append_array(three)
+			main.ui._fuse = three
+			main.ui._dirty = true
+			await _frames(2)
+			_check_page(code, "ghép ngọc %d" % three.size())
+		main.ui._fusing = false
+		main.ui._fuse = []
 		main.ui.open_tab(2)
 		for page: bool in [false, true]:
 			main.ui._cave = main.ui.Cave.ALCHEMY if page else main.ui.Cave.GARDEN
@@ -495,6 +631,15 @@ func _test_language(state: RefCounted) -> void:
 			await _frames(2)
 			_check_page(code, "bản đồ màn %d" % (chapter + 1))
 			_check_map(code)
+			for scene: int in [1, 5, 10]:
+				main.ui._view_scene = scene
+				main.ui._seek_set = "the" if scene == 5 else ""
+				main.ui._seek_slot = 4 if scene == 5 else 0
+				main.ui._dirty = true
+				await _frames(2)
+				_check_page(code, "ngọc rơi ở %d-%d" % [chapter + 1, scene])
+			main.ui._seek_set = ""
+			main.ui._seek_slot = 0
 			await _check_boss_notes(code, chapter)
 		state.best_depth = reached
 		main.ui._map_secret = true
@@ -523,6 +668,7 @@ func _test_language(state: RefCounted) -> void:
 	state.best_depth = kept.best
 	state.scrolls = 0
 	state.settings.docked = kept.docked
+	state.dust = kept.dust
 	for key: String in ["bag", "herbs", "pills", "recipes", "seeds", "cores"]:
 		state.get(key).assign(kept[key])
 	for i in state.heroes.size():
@@ -590,7 +736,7 @@ func _test_stele(state: RefCounted) -> void:
 		main.ui.open_tab(main.ui.tab)
 	main.ui.open_tab(3)
 	await _frames(3)
-	check(_named("map_stele") == null and main.ui._panel.size.x == 560.0, "bia chưa giáng thế thì Bản đồ không có trang này")
+	check(_named("map_stele") == null and main.ui._on_road_map(), "bia chưa giáng thế thì Bản đồ không có trang này")
 	main.ui.open_tab(3)
 	await _frames(2)
 	state.best_depth = 100
@@ -635,7 +781,7 @@ func _test_stele(state: RefCounted) -> void:
 	await _point(_named("relic_12"))
 	check(main.ui._tip.visible and main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "rê chuột vào ô trên bia thì hiện tên, nằm trong bảng")
 	await _press(_named("map_main"))
-	check(main.ui._panel.size.x == 560.0 and _named("map_stele") != null and _named("scene_1") != null, "về lại bản đồ thường thì bảng thu lại")
+	check(main.ui._panel.size.x == 712.0 and _named("map_stele") != null and _named("scene_1") != null, "về lại bản đồ thường")
 	await _press(_named("map_secret"))
 	check(main.ui._map_secret and not main.ui._on_stele(), "sang bí cảnh vẫn như cũ")
 	await _press(_named("map_stele"))
@@ -645,7 +791,7 @@ func _test_stele(state: RefCounted) -> void:
 	state.stele_news = {}
 	state.changed.emit()
 	await _frames(3)
-	check(_named("map_stele") == null and main.ui._panel.size.x == 560.0, "chơi lại từ đầu khi đang mở bia thì về bản đồ")
+	check(_named("map_stele") == null and main.ui._on_road_map(), "chơi lại từ đầu khi đang mở bia thì về bản đồ")
 	main.ui.open_tab(3)
 	state.best_depth = kept.best
 	state.heroes.assign(kept.heroes)
@@ -793,99 +939,6 @@ func _test_innate(state: RefCounted) -> void:
 	await _frames(3)
 
 
-## The Refine section of the gear swap page, the level shown on item slots, the Refined Iron count and the auto-refine switch.
-func _test_refine(state: RefCounted) -> void:
-	var Data: GDScript = main.ui.Data
-	var kept: Array = [state.heroes[0].equip.duplicate(), state.bag.duplicate(), state.best_depth, state.irons.duplicate(), state.settings.auto_refine]
-	var worn: Dictionary = state.make_item("weapon", 4, Data.tier_level(11, 2), 11)
-	state.heroes[0].equip = {"weapon": worn}
-	state.bag.clear()
-	state.bag.append(state.make_item("weapon", 3, Data.tier_level(11), 11))
-	state.settings.auto_refine = false
-	state.best_depth = Data.depth(59, 1)
-	state.irons.fill(0)
-	state.irons[11] = 9
-	if main.ui.tab != 0:
-		main.ui.open_tab(0)
-	state.changed.emit()
-	await _frames(3)
-	check(_named("irons") != null and _has_text("Bậc 12") and _named("auto_refine").text == "Tự tôi luyện: Tắt" and _fits(), "trang Đội có số Tinh Thiết và công tắc, vẫn vừa khung")
-	check(_named("gear_0_weapon").get_node("plus").text == "+2", "ô đồ ghi mức tôi luyện")
-	await _press(_named("gear_0_weapon"))
-	check(_has_text("Tôi lên +3 ·") and _has_text("nhận +2") and _fits(), "trang đổi đồ có nút Tôi luyện, đồ Thiên nhiều dòng nhất vẫn vừa khung: %s" % main.ui._panel.get_combined_minimum_size())
-	await _press(_named("refine"))
-	check(Data.plus_of(worn) == 3 and state.irons[11] == 5, "bấm thì lên +3, tốn 4 viên")
-	await _press(_named("refine"))
-	check(Data.plus_of(worn) == 4 and state.irons[11] == 0 and _named("refine").disabled and _has_text("Mở cảnh 6-10 để tôi lên +5"), "tới mức của cảnh thì nút nói phải mở cảnh nào")
-	await _press(_named("refine"))
-	check(Data.plus_of(worn) == 4, "nút đã khóa thì bấm không có gì")
-	state.best_depth = Data.depth(60, 1)
-	state.irons[11] = 2
-	state.changed.emit()
-	await _frames(3)
-	check(_named("refine").disabled and _has_text("Tôi lên +5 · còn thiếu") and _fits(), "thiếu Tinh Thiết thì nói còn thiếu bao nhiêu")
-	await _press(_named("gear_0"))
-	check(int(state.heroes[0].equip.weapon.rarity) == 3 and Data.plus_of(state.heroes[0].equip.weapon) == 4 and Data.plus_of(worn) == 0 and state.irons[11] == 2, "đổi món cùng bậc thì mức chuyển theo, không tốn gì")
-	await _press(_named("gear_0"))
-	check(is_same(state.heroes[0].equip.weapon, worn) and Data.plus_of(worn) == 4, "bấm lại món cũ thì về như trước")
-	await _press(_named("gear_back"))
-	state.irons[11] = 6
-	await _press(_named("auto_refine"))
-	check(state.settings.auto_refine and Data.plus_of(worn) == 5 and state.irons[11] == 0, "bật tự tôi luyện thì dùng ngay")
-	state.heroes[0].equip = kept[0]
-	state.bag.assign(kept[1])
-	state.best_depth = kept[2]
-	state.irons.assign(kept[3])
-	state.settings.auto_refine = kept[4]
-	state.changed.emit()
-	await _frames(3)
-
-
-## Clicking an equipment slot on the card opens the gear swap page instead of unequipping right away.
-func _test_gear(state: RefCounted) -> void:
-	var kept: Array = [state.heroes[0].equip.duplicate(), state.bag.duplicate()]
-	var worn: Dictionary = state.make_item("weapon", 2, 20)
-	state.heroes[0].equip = {"weapon": worn}
-	state.bag.clear()
-	for i in 10:
-		state.bag.append(state.make_item("weapon", i % 4, 14 + i))
-	state.bag.append(state.make_item("armor", 3, 30))
-	state.changed.emit()
-	await _frames(3)
-	await _press(_named("gear_0_weapon"))
-	check(is_same(state.heroes[0].equip.get("weapon"), worn) and state.bag.size() == 11, "bấm vào ô trang bị không tháo món đang mặc")
-	check(_named("gear_remove") != null and _has_text("Pháp khí · Bàn Thạch") and _has_text("Đang mặc") and _fits(), "mà mở trang đổi đồ")
-	check(_named("gear_grid").get_child_count() == 8 and _has_text("Còn 2 món yếu hơn"), "hiện tám món cùng loại mạnh nhất, báo số còn lại")
-	var best: Dictionary = state.bag[state.choices_for(0, "weapon")[0].index]
-	await _point(_named("gear_0"))
-	check(main.ui._tip.visible and _has_text("Bấm để mặc") and main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect()), "rê vào thấy chỉ số của món đó")
-	await _press(_named("gear_0"))
-	check(is_same(state.heroes[0].equip.weapon, best) and state.bag.any(func(item: Dictionary) -> bool: return is_same(item, worn)) and state.bag.size() == 11, "bấm thì mặc món đó, món cũ vào túi")
-	check(_named("gear_remove") != null, "vẫn ở trang này để đổi lại nếu nhầm")
-	await _press(_named("gear_remove"))
-	check(not state.heroes[0].equip.has("weapon") and state.bag.size() == 12 and _named("gear_remove") == null and _fits(), "chỉ nút Tháo ra mới tháo")
-	await _press(_named("gear_back"))
-	check(_named("gear_0_weapon") != null and _named("gear_grid") == null, "quay lại trang Đội")
-	await _press(_named("gear_0_charm"))
-	check(_named("gear_grid") == null and _has_text("Trong túi không có món nào") and _fits(), "ô trống cũng mở được, chưa có món nào thì báo")
-	await _press(_named("gear_back"))
-	await _press(_named("gear_0_weapon"))
-	check(_named("gear_grid").get_child_count() == 8, "ô trống có món hợp thì chọn mặc luôn")
-	while state.bag.size() < 40:
-		state.bag.append(state.make_item("armor", 0, 1))
-	await _press(_named("gear_0"))
-	await _frames(2)
-	state.bag.append(state.make_item("armor", 0, 1))
-	state.changed.emit()
-	await _frames(3)
-	check(_named("gear_remove").disabled and _has_button("Túi đầy"), "túi đầy thì nút tháo tắt và nói lý do")
-	await _press(_named("gear_back"))
-	state.heroes[0].equip = kept[0]
-	state.bag.assign(kept[1])
-	state.changed.emit()
-	await _frames(3)
-
-
 ## Enters the Grounds of Inheritance from the skill tree, choosing doors and answers with the buttons on the battle strip.
 func _test_trial(state: RefCounted) -> void:
 	var before: Dictionary = state.heroes[1].duplicate(true)
@@ -959,7 +1012,7 @@ func _test_trial(state: RefCounted) -> void:
 ## The open page fits inside the panel; the English version shows no leftover Vietnamese text or Text_ID.
 func _check_page(code: String, page: String, talk := true) -> void:
 	var need: Vector2 = main.ui._panel.get_combined_minimum_size()
-	var room := Vector2(712 if main.ui.tab <= 2 or main.ui._on_stele() else 560, 276)
+	var room := Vector2(712 if main.ui.tab <= 2 or main.ui._on_stele() or main.ui._on_road_map() else 560, 276)
 	var fits := need.x <= room.x and need.y <= room.y
 	if talk or not fits:
 		check(fits, "%s: trang %s vừa khung, cần %s" % [code, page, need])
@@ -1570,9 +1623,12 @@ func _test_team(state: RefCounted) -> void:
 	await _frames(3)
 	await _press(_named("bench_next"))
 	await _press(_named("pick_4"))
+	var spare := _gem("cong", 1)
+	state.bag.append(spare)
 	await _click("Túi đồ")
-	await _point(main.ui.find_children("*", "GridContainer", true, false)[0].get_child(0))
-	check(main.ui.find_children("*", "GridContainer", true, false)[1].columns == 3, "so sánh đồ chỉ có người trong đội")
+	await _press(_bag_button(spare))
+	check(_named("wear_2") != null and _named("wear_4") != null and _named("wear_0") == null, "so sánh ngọc chỉ có người trong đội")
+	state.bag.erase(spare)
 	await _click("Đội")
 	await _press(_named("add_2"))
 	await _press(_named("pick_0"))
@@ -1581,6 +1637,12 @@ func _test_team(state: RefCounted) -> void:
 
 func _hot(point: Vector2) -> bool:
 	return main.ui.hot_rects().any(func(rect: Rect2) -> bool: return rect.has_point(point))
+
+
+## Picks a scene on the map and goes there.
+func _go(scene: String) -> void:
+	await _press(_named(scene))
+	await _press(_named("map_go"))
 
 
 func _frames(count: int) -> void:

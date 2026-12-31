@@ -14,7 +14,9 @@ const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const Companions := preload("res://scripts/companions.gd")
 const Tower := preload("res://scripts/tower.gd")
-const SAVE_VERSION := 2
+const Gems := preload("res://scripts/gems.gd")
+## Version 3 turned gear into gems, version 4 added a fifth rarity.
+const SAVE_VERSION := 4
 ## Save version 1 used 10 stages per night.
 const V1_STAGES_PER_NIGHT := 10
 ## place_key() of tower floors counts down from here, below every other place.
@@ -70,8 +72,8 @@ var field_level := 1
 ## The hero alone in the Grounds of Inheritance (index into heroes), -1 means nobody.
 ## Not saved: on reopening the game the whole team is outside, the unfinished trial stays in heroes[i].trial.
 var trial_hero := -1
-## Refined Iron held of each tier, used to refine gear.
-var irons: Array[int] = []
+## Gem dust held, used to enhance gems.
+var dust := 0
 ## Number of torn scrolls, used to open an Inheritance and raise an Ultimate's layer.
 var scrolls := 0
 ## Number of boxes in a row without a torn scroll.
@@ -121,8 +123,8 @@ func reset() -> void:
 	heroes.clear()
 	for i in Data.HEROES.size():
 		heroes.append({
-			# relic: the treasure carried ("" is none), each one is carried by only one hero.
-			"level": 1, "realm": 0, "xp": 0.0, "train": 0, "equip": {}, "relic": "",
+			# gems: one per slot, {} is an empty slot. relic: the treasure carried ("" is none), each one is carried by only one hero.
+			"level": 1, "realm": 0, "xp": 0.0, "train": 0, "gems": Gems.empty(), "relic": "",
 			# skills: points put into each slot. loadout: active skills brought along, "" is an empty slot.
 			"skills": {}, "loadout": default_loadout(i),
 		})
@@ -151,7 +153,8 @@ func reset() -> void:
 	garden.assign(range(Alchemy.PLOTS).map(func(_plot: int) -> Dictionary: return {}))
 	field_level = 1
 	trial_hero = -1
-	irons = _numbers(null, Data.TIERS)
+	dust = 0
+	_worn_before = []
 	scrolls = 0
 	scroll_wait = 0
 	stele = false
@@ -171,19 +174,20 @@ func reset() -> void:
 	guide_seen = false
 	if settings.is_empty():
 		settings = default_settings()
-	# A new journey starts at the first tier, where the old choice would sell everything.
-	settings.auto_sell = 0
+	# A new journey starts at one star, where the old choice would break up everything.
+	settings.auto_scrap = false
 	changed.emit()
 
 
 static func default_settings() -> Dictionary:
 	return {
 		# auto_advance: move on to the next scene when a scene ends; off replays that scene.
-		"auto_advance": true, "auto_equip": true, "auto_refine": false, "auto_train": false, "backdrop": true,
+		"auto_advance": true, "auto_equip": true, "auto_raise": false, "auto_train": false, "backdrop": true,
 		# Each mergeable rarity has its own auto-merge switch.
 		"auto_merge": [false, false, false, false],
-		# New gear below this tier (counted from 0) is sold on arrival; 0 sells nothing.
-		"auto_sell": 0,
+		# Gems with fewer stars than this (SCRAP_ALL is any number) and no rarer than this count as spare;
+		# auto_scrap breaks them up as they arrive.
+		"scrap_star": 2, "scrap_rarity": 0, "auto_scrap": false,
 		"collapsed": false, "scale": 1.0, "speed": 1,
 		# Language column code in localization/localization.xlsx.
 		"lang": Loc.DEFAULT,
@@ -197,34 +201,50 @@ static func default_settings() -> Dictionary:
 # --- Stats ------------------------------------------------------------------
 
 func hero_stats(index: int) -> Dictionary:
+	return stats_with(index, heroes[index].gems)
+
+
+## The hero's stats if these were the six gems worn.
+func stats_with(index: int, gems: Array) -> Dictionary:
 	var base: Dictionary = Data.HEROES[index]
 	var hero: Dictionary = heroes[index]
 	var growth: float = Data.growth(int(hero.realm), int(hero.level)) * (1.0 + Data.TRAIN_GAIN * int(hero.train))
-	var hp: float = float(base.hp) * growth
-	var atk: float = float(base.atk) * growth
-	var bonus := {"atk_pct": 0.0, "hp_pct": 0.0, "crit": float(base.crit), "haste": 0.0, "gold": 0.0, "leech": 0.0}
+	var bonus := {"atk_pct": 0.0, "hp_pct": 0.0, "crit": float(base.crit), "haste": 0.0, "gold": 0.0, "leech": 0.0, "crit_dmg": 0.0}
 	var mods := hero_mods(index)
+	var extra := Gems.bonus(gems)
 	for stat: String in bonus:
-		bonus[stat] += float(mods.get(stat, 0.0))
-	for slot: String in hero.equip:
-		var item: Dictionary = hero.equip[slot]
-		var main := Data.item_main(slot, int(item.rarity), int(item.ilvl))
-		if slot == "armor":
-			hp += main
-		else:
-			atk += main
-		for affix: Dictionary in item.affixes:
-			bonus[affix.stat] += float(affix.value)
-	hp *= 1.0 + bonus.hp_pct / 100.0
+		bonus[stat] += float(mods.get(stat, 0.0)) + float(extra.get(stat, 0.0))
+	var hp: float = float(base.hp) * growth * (1.0 + bonus.hp_pct / 100.0)
+	var atk: float = float(base.atk) * growth * (1.0 + bonus.atk_pct / 100.0)
 	return {
 		"hp": hp * (1.0 + mate_aura("gau")),
-		"atk": (atk * (1.0 + bonus.atk_pct / 100.0) + hp * float(mods.get("hp_atk", 0.0)) / 100.0) * (1.0 + mate_aura("rong")),
+		"atk": (atk + hp * float(mods.get("hp_atk", 0.0)) / 100.0) * (1.0 + mate_aura("rong")),
 		"crit": minf(bonus.crit / 100.0 + mate_aura("meo"), 0.75),
-		"crit_dmg": float(mods.get("crit_dmg", 0.0)) / 100.0,
+		"crit_dmg": bonus.crit_dmg / 100.0,
 		"interval": float(base.interval) / (1.0 + bonus.haste / 100.0),
 		"leech": bonus.leech / 100.0,
 		"gold": bonus.gold / 100.0,
+		"guard": _join_guard(float(mods.get("guard", 0.0)), extra.guard) / 100.0,
+		# What the acts of complete sets are worth, only for comparing strength.
+		"edge": 1.0 + extra.echo * Gems.ECHO_WORTH + extra.press * Gems.PRESS_WORTH,
+		"ward": extra.ward * Gems.WARD_WORTH,
 	}
+
+
+## Two damage reductions in %, the second taken from what the first lets through.
+static func _join_guard(first: float, second: float) -> float:
+	return 100.0 - (100.0 - first) * (100.0 - second) / 100.0
+
+
+## The skill tree and the gems together, for the battle.
+func battle_mods(index: int) -> Dictionary:
+	var mods := hero_mods(index)
+	var extra := Gems.bonus(heroes[index].gems)
+	mods["guard"] = _join_guard(float(mods.get("guard", 0.0)), extra.guard)
+	mods["crit_dmg"] = float(mods.get("crit_dmg", 0.0)) + extra.crit_dmg
+	for act: String in ["echo", "ward", "press"]:
+		mods[act] = extra[act]
+	return mods
 
 
 func hero_power(index: int) -> float:
@@ -232,7 +252,8 @@ func hero_power(index: int) -> float:
 
 
 static func power_of(s: Dictionary) -> float:
-	return s.atk / s.interval * (1.0 + s.crit * (1.0 + s.crit_dmg)) * (1.0 + s.leech * 2.0) * 4.0 + s.hp * 0.5
+	return s.atk / s.interval * (1.0 + s.crit * (1.0 + s.crit_dmg)) * (1.0 + s.leech * 3.0) * 4.0 * s.edge \
+		+ s.hp * 0.5 / (1.0 - s.guard) * (1.0 + s.ward)
 
 
 func gold_bonus() -> float:
@@ -258,7 +279,7 @@ func has_finished() -> bool:
 ## Returns the spirit stones actually received, after dropping what the purse cannot hold.
 func add_gold(amount: float) -> float:
 	var room := purse() - gold
-	var gained := amount * (1.0 + gold_bonus() + mate_aura("ca"))
+	var gained := amount * (Data.stone_flow(top_chapter()) + gold_bonus() + mate_aura("ca"))
 	if gained < room:
 		gold += gained
 		return gained
@@ -424,14 +445,14 @@ func leave_tower() -> void:
 	changed.emit()
 
 
-## What the box of this floor holds. "heaven" stands for a random piece of top gear. Empty for a floor without a boss.
+## What the box of this floor holds. "heaven" stands for a gem of the top rarity whose set the player chooses. Empty for a floor without a boss.
 func tower_goods(level: int) -> Array[Dictionary]:
 	if level % Tower.FLIGHT != 0:
 		return []
 	if Tower.is_giant(level):
 		return [{"kind": "heaven"}, {"kind": "scroll", "count": Tower.GIANT_SCROLLS}, {"kind": "egg", "id": Tower.law_index(level)}]
 	return [
-		{"kind": "iron", "id": Data.TIERS - 1, "count": Tower.BOSS_IRON},
+		{"kind": "dust", "count": Tower.BOSS_DUST},
 		{"kind": "core", "id": cores.size() - 1, "count": Tower.BOSS_CORES},
 		{"kind": "marrow", "count": Tower.BOSS_MARROW},
 	]
@@ -444,7 +465,7 @@ func roll_tower_box(level: int) -> Array[Dictionary]:
 	var result := tower_goods(level)
 	for i in result.size():
 		if result[i].kind == "heaven":
-			result[i] = roll_item(Data.TIERS - 1, 1.0, Data.RARITY_NAMES.size() - 1)
+			result[i] = Gems.make(rng, "", rng.randi_range(1, Gems.SLOTS), Gems.STARS, Gems.TOP_RARITY)
 	return result
 
 
@@ -534,9 +555,9 @@ func gain_loot(loot: Dictionary) -> void:
 			scrolls += int(loot.get("count", 1))
 		"marrow":
 			marrow += int(loot.count)
-		"iron":
-			irons[id] += int(loot.count)
-			_auto_refine()
+		"dust":
+			dust += int(loot.count)
+			_auto_raise()
 		"gold":
 			add_gold(float(loot.count))
 		"relic":
@@ -1683,186 +1704,16 @@ func _companion_dict() -> Dictionary:
 	}
 
 
-# --- Gear -------------------------------------------------------------------
+# --- Gems -------------------------------------------------------------------
 
-func roll_item(tier: int, luck: float, min_rarity := 0) -> Dictionary:
-	var rarity := 0
-	var chances: Array[float] = [0.36, 0.26, 0.2, 0.14]
-	for chance in chances:
-		if rng.randf() < minf(chance * luck, 0.85):
-			rarity += 1
-		else:
-			break
-	return make_item(Data.SLOTS[rng.randi() % Data.SLOTS.size()], maxi(rarity, min_rarity), Data.tier_level(tier), tier)
+## settings.scrap_star: gems of any number of stars count as spare.
+const SCRAP_ALL := Gems.STARS + 1
+## Smaller gains than this are not worth changing gems for.
+const WEAR_GAIN := 0.01
 
+## What everyone wore before the last automatic formation, [] when there is nothing to undo.
+var _worn_before: Array = []
 
-## Open the Treasure Box at this scene: gear at +0, always at least one piece of Spirit rarity or higher, and
-## Refined Iron of the same tier.
-func roll_box(at: int) -> Array[Dictionary]:
-	var tier := Data.tier_at(at)
-	var items: Array[Dictionary] = []
-	for i in Data.BOX_GEAR:
-		items.append(roll_item(tier, Data.BOX_LUCK, 1 if i == Data.BOX_GEAR - 1 else 0))
-	items.append({"kind": "iron", "id": tier, "count": Data.BOX_IRON[(at - 1) % Data.SCENES_PER_TIER]})
-	return items
-
-
-## tier: the item's tier; if left empty it is derived from ilvl.
-func make_item(slot: String, rarity: int, ilvl: int, tier := -1) -> Dictionary:
-	var affixes: Array[Dictionary] = []
-	var stats: Array = Data.AFFIXES.keys()
-	for i in rarity:
-		var stat: String = stats[rng.randi() % stats.size()]
-		stats.erase(stat)
-		var info: Dictionary = Data.AFFIXES[stat]
-		affixes.append({"stat": stat, "value": snappedf(rng.randf_range(info.min, info.max), 0.1)})
-	return {
-		"slot": slot, "rarity": rarity, "ilvl": ilvl, "affixes": affixes,
-		"tier": tier if tier >= 0 else Data.tier_of({"ilvl": ilvl}),
-	}
-
-
-## Pick up gear: wear it if it is better, otherwise put it in the bag.
-func gain_item(item: Dictionary) -> void:
-	if settings.auto_equip:
-		var target := best_target(item)
-		if target >= 0:
-			notice.emit(Loc.t("NOTICE_WEAR") % [Loc.t(Data.HEROES[target].name), Data.item_name(item.slot, Data.tier_of(item))])
-			equip_item(target, item)
-			return
-	_stash(item)
-	changed.emit()
-
-
-func _stash(item: Dictionary) -> void:
-	var before := bag.duplicate()
-	bag.append(item)
-	# Merge first and sell the excess after, so a full bag does not lose items that could have been merged.
-	_auto_merge()
-	_auto_sell(before)
-	if bag.size() > Data.BAG_SIZE:
-		var worst := 0
-		for i in bag.size():
-			if Data.sell_price(bag[i]) < Data.sell_price(bag[worst]):
-				worst = i
-		gold += Data.sell_price(bag[worst])
-		bag.remove_at(worst)
-
-
-## Bag indices of the items this hero can wear in that slot, the one making the hero strongest first:
-## [{index, gain}], gain is the increase in power (ratio) compared to now.
-func choices_for(index: int, slot: String) -> Array[Dictionary]:
-	var result: Array[Dictionary] = []
-	for i in bag.size():
-		if bag[i].slot == slot:
-			result.append({"index": i, "gain": equip_gain(index, bag[i])})
-	result.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.gain > b.gain)
-	return result
-
-
-## How much power changes if the item in this slot is taken off (ratio, never positive).
-func unequip_cost(index: int, slot: String) -> float:
-	var hero := heroes[index]
-	var worn: Dictionary = hero.equip
-	var full := hero_power(index)
-	hero.equip = worn.duplicate()
-	hero.equip.erase(slot)
-	var bare := hero_power(index)
-	hero.equip = worn
-	return bare / full - 1.0
-
-
-## The team member who should wear this item: those with an empty slot first, then whoever gains the most.
-## -1 if nobody.
-## skip: do not consider this hero.
-func best_target(item: Dictionary, skip := -1) -> int:
-	var best := -1
-	var best_gain := 0.01
-	for i in team:
-		if i == skip:
-			continue
-		var gain := equip_gain(i, item)
-		if gain > 0.0 and not heroes[i].equip.has(item.slot):
-			gain += 1000.0
-		if gain > best_gain:
-			best_gain = gain
-			best = i
-	return best
-
-
-## The refine level this hero has in that slot that would move to this item on swapping, -1 if nothing to move
-## (different tier, empty slot, or this item is already at a higher level).
-func inherits(index: int, item: Dictionary) -> int:
-	var worn: Dictionary = heroes[index].equip.get(item.slot, {})
-	if worn.is_empty() or is_same(worn, item) or Data.tier_of(worn) != Data.tier_of(item) or int(worn.ilvl) <= int(item.ilvl):
-		return -1
-	return Data.plus_of(worn)
-
-
-## Exchange refine levels when replacing an item of the same tier: the new item gets the old one's level, the
-## old one gets the new one's.
-## This way, after a wrong swap, swapping back restores things exactly as before.
-func _hand_over(index: int, item: Dictionary) -> void:
-	if inherits(index, item) < 0:
-		return
-	var worn: Dictionary = heroes[index].equip[item.slot]
-	var level := int(worn.ilvl)
-	worn.ilvl = int(item.ilvl)
-	item.ilvl = level
-
-
-## The hero's stats if wearing this item instead of the one in the same slot.
-func stats_if_worn(index: int, item: Dictionary) -> Dictionary:
-	var hero := heroes[index]
-	var worn: Dictionary = hero.equip
-	var fit := item
-	if inherits(index, item) >= 0:
-		fit = item.duplicate()
-		fit.ilvl = worn[item.slot].ilvl
-	hero.equip = worn.duplicate()
-	hero.equip[item.slot] = fit
-	var stats := hero_stats(index)
-	hero.equip = worn
-	return stats
-
-
-## Increase in power (ratio) if the hero wears this item.
-func equip_gain(index: int, item: Dictionary) -> float:
-	return power_of(stats_if_worn(index, item)) / hero_power(index) - 1.0
-
-
-func equip_item(index: int, item: Dictionary) -> void:
-	var worn: Dictionary = heroes[index].equip
-	var old: Variant = worn.get(item.slot)
-	_hand_over(index, item)
-	worn[item.slot] = item
-	if old != null:
-		_stash(old)
-	else:
-		# The item just put on may complete a set of three with items in the bag.
-		var before := bag.duplicate()
-		_auto_merge()
-		_auto_sell(before)
-	changed.emit()
-
-
-## Wear an item from the bag. The item just taken off sits in that exact spot, not yet auto-merged or sold, so
-## a wrong swap can be swapped back.
-func equip_from_bag(index: int, bag_index: int) -> void:
-	if bag_index < 0 or bag_index >= bag.size():
-		return
-	var item := bag[bag_index]
-	var worn: Dictionary = heroes[index].equip
-	_hand_over(index, item)
-	if worn.has(item.slot):
-		bag[bag_index] = worn[item.slot]
-	else:
-		bag.remove_at(bag_index)
-	worn[item.slot] = item
-	changed.emit()
-
-
-# --- Refining ---------------------------------------------------------------
 
 ## Farthest scene unlocked on the main road.
 func top_night() -> int:
@@ -1870,343 +1721,528 @@ func top_night() -> int:
 	return mini(best_depth / Data.STAGES_PER_NIGHT + 1, Data.LAST_NIGHT)
 
 
-## This item's highest refine level right now: current-tier gear gets one more level per scene unlocked,
-## old-tier gear is at the full limit.
-func plus_cap(item: Dictionary) -> int:
-	var gap := Data.tier_at(top_night()) - Data.tier_of(item)
-	if gap > 0:
-		return Data.MAX_PLUS + Data.OVER_PLUS
-	return mini(Data.MAX_PLUS, (top_night() - 1) % Data.SCENES_PER_TIER + 1) if gap == 0 else 0
+func top_chapter() -> int:
+	return Data.chapter(top_night())
 
 
-## An item's next refine: {plus: level it will reach, cap, cost, tier: the item's tier, have: Refined Iron held}.
-## Refined Iron of a tier is only for gear of that tier, including the two hold-out levels of old-tier gear.
-func refine_info(item: Dictionary) -> Dictionary:
-	var plus := Data.plus_of(item)
-	var tier := Data.tier_of(item)
-	return {"plus": plus + 1, "cap": plus_cap(item), "cost": Data.REFINE_COST[mini(plus, Data.REFINE_COST.size() - 1)], "tier": tier, "have": irons[tier]}
-
-
-func can_refine(item: Dictionary) -> bool:
-	if item.is_empty():
-		return false
-	var info := refine_info(item)
-	return info.plus <= info.cap and info.have >= info.cost
-
-
-## This item with one more level.
-func refined(item: Dictionary) -> Dictionary:
-	var result := item.duplicate()
-	result.ilvl = Data.tier_level(Data.tier_of(item), Data.plus_of(item) + 1)
+## Open the Treasure Box at this scene: gems, the first at least of the second rarity and the great boss's second at
+## least of the third, and gem dust.
+func roll_box(at: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for i in Gems.BOX_GEMS:
+		result.append(Gems.roll_drop(rng, at, 1 if i == 0 else 2 if Data.is_finale(at) else 0))
+	result.append({"kind": "dust", "count": Gems.BOX_DUST * Data.chapter(at)})
 	return result
 
 
-func _refine(item: Dictionary) -> void:
-	var info := refine_info(item)
-	irons[info.tier] -= int(info.cost)
-	item.ilvl = refined(item).ilvl
-
-
-## Refine the item worn in this slot by one level. Never fails.
-func refine(index: int, slot: String) -> bool:
-	var item: Dictionary = heroes[index].equip.get(slot, {})
-	if not can_refine(item):
-		return false
-	_refine(item)
-	changed.emit()
-	return true
-
-
-func set_auto_refine(on: bool) -> void:
-	settings.auto_refine = on
-	_auto_refine()
-	changed.emit()
-
-
-## Spend Refined Iron on the fielded team, each time picking the item with the most gain per piece of iron.
-## Only called when picking up gear, passing a scene or just turning the switch on, not when the player changes
-## gear by hand: trying an item on must cost nothing.
-func _auto_refine() -> void:
-	while settings.auto_refine:
-		var best := {}
-		var best_worth := 0.0
-		for i in team:
-			for slot: String in heroes[i].equip:
-				var item: Dictionary = heroes[i].equip[slot]
-				if can_refine(item):
-					var worth := equip_gain(i, refined(item)) / int(refine_info(item).cost)
-					if worth > best_worth:
-						best_worth = worth
-						best = item
-		if best.is_empty():
+## Pick up a gem: wear it if that makes someone in the team stronger, otherwise put it in the bag.
+func gain_gem(gem: Dictionary) -> void:
+	if settings.auto_equip and not Gems.is_wild(gem):
+		var target := best_target(gem)
+		if target >= 0:
+			notice.emit(Loc.t("NOTICE_WEAR") % [Loc.t(Data.HEROES[target].name), Gems.title(gem)])
+			_put_on(target, gem)
+			changed.emit()
 			return
-		_refine(best)
+	_stash(gem)
+	changed.emit()
 
 
-func can_unequip(index: int, slot: String) -> bool:
-	return heroes[index].equip.has(slot) and bag.size() < Data.BAG_SIZE
+## Wears a gem that has just been found; the one it replaces goes to the bag.
+func _put_on(index: int, gem: Dictionary) -> void:
+	var gems: Array = heroes[index].gems
+	var old: Dictionary = gems[gem.slot - 1]
+	if _pays_to_match(old, gem):
+		_raise_to(gem, int(old.plus))
+	gems[gem.slot - 1] = gem
+	if not old.is_empty():
+		_stash(old)
 
 
-func unequip(index: int, slot: String) -> void:
-	var worn: Dictionary = heroes[index].equip
+func _stash(gem: Dictionary) -> void:
+	var before := bag.duplicate()
+	bag.append(gem)
+	# Merge first and break up the excess after, so a full bag does not lose gems that could have been merged.
+	_auto_merge()
+	_auto_scrap(before)
+	while bag.size() > Gems.BAG_SIZE:
+		var worst := 0
+		for i in bag.size():
+			if Gems.rank(bag[i]) < Gems.rank(bag[worst]):
+				worst = i
+		dust += Gems.scrap_value(bag[worst])
+		bag.remove_at(worst)
+
+
+## The six gems this hero would have with this one in its slot. plus: pretend it is at least at this level.
+func gems_with(index: int, gem: Dictionary, plus := 0) -> Array:
+	var gems: Array = heroes[index].gems.duplicate()
+	var fit := gem
+	if plus > int(gem.plus):
+		fit = gem.duplicate()
+		fit.plus = plus
+	gems[gem.slot - 1] = fit
+	return gems
+
+
+## Increase in power (ratio) if the hero wears this gem as it is.
+func equip_gain(index: int, gem: Dictionary, plus := 0) -> float:
+	return power_of(stats_with(index, gems_with(index, gem, plus))) / hero_power(index) - 1.0
+
+
+## The level at which a gem is compared with the one worn in its slot: a fresh gem is judged as if it had been
+## enhanced just as far.
+func fair_plus(index: int, gem: Dictionary) -> int:
+	var worn: Dictionary = heroes[index].gems[gem.slot - 1]
+	return maxi(int(gem.plus), int(worn.get("plus", 0)))
+
+
+func fair_gain(index: int, gem: Dictionary) -> float:
+	return equip_gain(index, gem, fair_plus(index, gem))
+
+
+## The team member who would gain most from this gem, enhanced as far as the one worn. -1 if nobody would.
+func best_fit(gem: Dictionary) -> int:
+	var best := -1
+	var best_gain := WEAR_GAIN
+	for i in team if not Gems.is_wild(gem) else []:
+		var gain := fair_gain(i, gem)
+		if gain > best_gain:
+			best_gain = gain
+			best = i
+	return best
+
+
+func is_useful(gem: Dictionary) -> bool:
+	return Gems.is_wild(gem) or best_fit(gem) >= 0
+
+
+## With auto-enhance on and enough dust, a gem put on by itself is raised to the level of the one it replaces.
+func _pays_to_match(old: Dictionary, gem: Dictionary) -> bool:
+	return settings.auto_raise and not old.is_empty() and int(old.plus) > int(gem.plus) and Gems.raise_cost(gem, int(old.plus)) <= dust
+
+
+## The team member who should wear this gem right now: those with an empty slot first, then whoever gains the most.
+## -1 if nobody.
+func best_target(gem: Dictionary) -> int:
+	if Gems.is_wild(gem):
+		return -1
+	var best := -1
+	var best_gain := WEAR_GAIN
+	for i in team:
+		var old: Dictionary = heroes[i].gems[gem.slot - 1]
+		var gain := equip_gain(i, gem, int(old.plus) if _pays_to_match(old, gem) else 0)
+		if old.is_empty() and gain > 0.0:
+			gain += 1000.0
+		if gain > best_gain:
+			best_gain = gain
+			best = i
+	return best
+
+
+## Sets that would break and sets that would become complete if the hero wore this gem: {lost, won}.
+func set_change(index: int, gem: Dictionary) -> Dictionary:
+	var count := func(gems: Array) -> Dictionary:
+		var result := {}
+		for entry in Gems.sets_of(gems):
+			result[entry.suit] = entry.times
+		return result
+	var now: Dictionary = count.call(heroes[index].gems)
+	var after: Dictionary = count.call(gems_with(index, gem))
+	return {
+		"lost": now.keys().filter(func(kind: String) -> bool: return now[kind] > after.get(kind, 0)),
+		"won": after.keys().filter(func(kind: String) -> bool: return after[kind] > now.get(kind, 0)),
+	}
+
+
+## Wear a gem from the bag. The one just taken off sits in that exact spot, so a wrong swap can be swapped back.
+func equip_from_bag(index: int, bag_index: int) -> void:
+	if bag_index < 0 or bag_index >= bag.size() or Gems.is_wild(bag[bag_index]):
+		return
+	var gem := bag[bag_index]
+	var gems: Array = heroes[index].gems
+	if gems[gem.slot - 1].is_empty():
+		bag.remove_at(bag_index)
+	else:
+		bag[bag_index] = gems[gem.slot - 1]
+	gems[gem.slot - 1] = gem
+	_worn_before = []
+	changed.emit()
+
+
+func can_unequip(index: int, slot: int) -> bool:
+	return not heroes[index].gems[slot - 1].is_empty() and bag.size() < Gems.BAG_SIZE
+
+
+func unequip(index: int, slot: int) -> void:
 	if not can_unequip(index, slot):
 		return
-	bag.append(worn[slot])
-	worn.erase(slot)
+	bag.append(heroes[index].gems[slot - 1])
+	heroes[index].gems[slot - 1] = {}
+	_worn_before = []
 	changed.emit()
 
 
-func sell(bag_index: int) -> void:
-	if bag_index < 0 or bag_index >= bag.size():
-		return
-	gold += Data.sell_price(bag[bag_index])
-	bag.remove_at(bag_index)
+## Decides the set of a gem from the tower. It cannot be changed afterwards.
+func choose_set(gem: Dictionary, kind: String) -> void:
+	if Gems.is_wild(gem) and Gems.SETS.has(kind):
+		gem.suit = kind
+		changed.emit()
+
+
+# --- Automatic formation ----------------------------------------------------
+
+## The best six gems for a hero out of this pool. level: compare gems as if all were at least this far enhanced.
+## Looks at every way to split six slots into complete sets, picks the best gem of each set for each slot, then
+## measures the most promising splits for real.
+func best_gems(index: int, pool: Array, level := 0) -> Array:
+	var bare := Gems.empty()
+	var none := log(power_of(stats_with(index, bare)))
+	var worth := func(gems: Array) -> float: return log(power_of(stats_with(index, gems))) - none
+	var kinds := Gems.SETS.keys()
+	# The best gem of each set for each slot, and the best of any set, as {gem, fit (at the compared level), value}.
+	var tops: Array[Dictionary] = []
+	tops.resize(kinds.size() * Gems.SLOTS)
+	var firsts := Gems.empty()
+	for gem: Dictionary in pool:
+		if gem.is_empty() or Gems.is_wild(gem):
+			continue
+		var fit := gem
+		if level > int(gem.plus):
+			fit = gem.duplicate()
+			fit.plus = level
+		var at := int(gem.slot) - 1
+		var alone := bare.duplicate()
+		alone[at] = fit
+		var top := {"gem": gem, "fit": fit, "value": worth.call(alone)}
+		var spot := kinds.find(gem.suit) * Gems.SLOTS + at
+		if tops[spot].is_empty() or top.value > tops[spot].value:
+			tops[spot] = top
+		if firsts[at].is_empty() or top.value > firsts[at].value:
+			firsts[at] = top
+	var needs: Array = kinds.map(func(kind: String) -> int: return Gems.SETS[kind].need)
+	var set_values: Array = kinds.map(func(kind: String) -> float: return _set_value(index, kind))
+	var ranked: Array[Array] = []
+	for plan in _plans():
+		var total := 0.0
+		var count: Array[int] = [0, 0, 0, 0, 0, 0, 0, 0]
+		for at in Gems.SLOTS:
+			var top := tops[plan[at] * Gems.SLOTS + at]
+			if top.is_empty():
+				total += float(firsts[at].get("value", 0.0))
+			else:
+				total += top.value
+				count[plan[at]] += 1
+				if count[plan[at]] % needs[plan[at]] == 0:
+					total += set_values[plan[at]]
+		ranked.append([total, plan])
+	ranked.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var best: Array = firsts
+	var best_value: float = worth.call(firsts.map(func(top: Dictionary) -> Dictionary: return top.get("fit", {})))
+	for entry in ranked.slice(0, 16):
+		var pick := []
+		for at in Gems.SLOTS:
+			var top := tops[entry[1][at] * Gems.SLOTS + at]
+			pick.append(firsts[at] if top.is_empty() else top)
+		var value: float = worth.call(pick.map(func(top: Dictionary) -> Dictionary: return top.get("fit", {})))
+		if value > best_value:
+			best_value = value
+			best = pick
+	return best.map(func(top: Dictionary) -> Dictionary: return top.get("gem", {}))
+
+
+## What one complete set of this kind adds to the logarithm of a hero's power.
+func _set_value(index: int, kind: String) -> float:
+	var gems: Array = heroes[index].gems.filter(func(gem: Dictionary) -> bool: return not gem.is_empty())
+	var none := gems.map(func(gem: Dictionary) -> Dictionary: return gem.merged({"suit": ""}, true))
+	var blank := {"suit": kind, "slot": 1, "star": 1, "rarity": 0, "plus": 0, "main": "leech", "subs": []}
+	var full := none.duplicate()
+	for i in int(Gems.SETS[kind].need):
+		full.append(blank)
+		none.append(blank.merged({"suit": ""}, true))
+	return log(power_of(stats_with(index, full)) / power_of(stats_with(index, none)))
+
+
+static var _plan_cache: Array[Array] = []
+
+
+## Every way to fill six slots with complete sets, as six indices into the sets: a set of four and one of two, or
+## three of two.
+static func _plans() -> Array[Array]:
+	if not _plan_cache.is_empty():
+		return _plan_cache
+	var kinds := Gems.SETS.keys()
+	var fours := range(kinds.size()).filter(func(kind: int) -> bool: return Gems.SETS[kinds[kind]].need == 4)
+	var twos := range(kinds.size()).filter(func(kind: int) -> bool: return Gems.SETS[kinds[kind]].need == 2)
+	for i in Gems.SLOTS:
+		for j in range(i + 1, Gems.SLOTS):
+			for two: int in twos:
+				for four: int in fours:
+					_plan_cache.append(range(Gems.SLOTS).map(func(at: int) -> int: return two if at == i or at == j else four))
+	# Three pairs: the first slot with any other, the next free one with any of the rest, and the last two.
+	for j in range(1, Gems.SLOTS):
+		var rest := range(1, Gems.SLOTS).filter(func(at: int) -> bool: return at != j)
+		for other: int in rest.slice(1):
+			for a: int in twos:
+				for b: int in twos:
+					for c: int in twos:
+						_plan_cache.append(range(Gems.SLOTS).map(func(at: int) -> int:
+							return a if at == 0 or at == j else b if at == rest[0] or at == other else c))
+	return _plan_cache
+
+
+## Puts the best gems available on these heroes, one after another, whoever gains most first. Gems worn by others
+## stay where they are. Returns how much stronger they became on average (ratio), 0 if nothing changed.
+func form_up(who: Array, level := 0) -> float:
+	var before := heroes.map(func(hero: Dictionary) -> Array: return hero.gems.duplicate())
+	var old := {}
+	for i: int in who:
+		old[i] = _fair_power(i, level)
+	var left := who.duplicate()
+	var moved := false
+	# Heroes wanting the same gem: each round the one who gains most chooses, then the others look again.
+	while not left.is_empty():
+		var first := -1
+		var first_gems := []
+		var first_gain := 0.0
+		for i: int in left:
+			var gems := best_gems(i, bag + heroes[i].gems, level)
+			var gain := log(_fair_power_with(i, gems, level) / _fair_power(i, level))
+			if gain > maxf(first_gain, 0.0005):
+				first = i
+				first_gems = gems
+				first_gain = gain
+		if first < 0:
+			break
+		_dress(first, first_gems)
+		moved = true
+		left.erase(first)
+	if not moved:
+		return 0.0
+	_worn_before = before
 	changed.emit()
-
-
-func sell_rarity(rarity: int) -> void:
-	for i in range(bag.size() - 1, -1, -1):
-		if int(bag[i].rarity) <= rarity:
-			gold += Data.sell_price(bag[i])
-			bag.remove_at(i)
-	changed.emit()
-
-
-## Sell a batch of items at once. Items no longer in the bag (merged away) are skipped.
-func sell_items(items: Array[Dictionary]) -> void:
-	var count := 0
 	var total := 0.0
+	for i: int in who:
+		total += log(_fair_power(i, level) / old[i])
+	return exp(total / who.size()) - 1.0
+
+
+func _fair_power(index: int, level: int) -> float:
+	return _fair_power_with(index, heroes[index].gems, level)
+
+
+func _fair_power_with(index: int, gems: Array, level: int) -> float:
+	if level <= 0:
+		return power_of(stats_with(index, gems))
+	return power_of(stats_with(index, gems.map(func(gem: Dictionary) -> Dictionary:
+		return gem if gem.is_empty() or int(gem.plus) >= level else gem.merged({"plus": level}, true))))
+
+
+## Wears exactly these six gems, which must come from the bag or already be on this hero.
+func _dress(index: int, gems: Array) -> void:
+	var old: Array = heroes[index].gems.filter(func(gem: Dictionary) -> bool: return not gem.is_empty())
+	bag = bag.filter(func(gem: Dictionary) -> bool: return not _holds(gems, gem))
+	bag.append_array(old.filter(func(gem: Dictionary) -> bool: return not _holds(gems, gem)))
+	heroes[index].gems.assign(gems)
+
+
+## Whether this very gem (not one just like it) is among these.
+static func _holds(gems: Array, gem: Dictionary) -> bool:
+	return gems.any(func(other: Dictionary) -> bool: return is_same(other, gem))
+
+
+func can_undo() -> bool:
+	return not _worn_before.is_empty()
+
+
+## Back to what everyone wore before the last automatic formation. A gem merged or broken up since stays lost.
+func undo_form() -> void:
+	if not can_undo():
+		return
+	var pool := bag.duplicate()
+	for hero in heroes:
+		pool.append_array(hero.gems.filter(func(gem: Dictionary) -> bool: return not gem.is_empty()))
+	for i in heroes.size():
+		for at in Gems.SLOTS:
+			var gem: Dictionary = _worn_before[i][at]
+			heroes[i].gems[at] = gem if not gem.is_empty() and _holds(pool, gem) else {}
+	bag.assign(pool.filter(func(gem: Dictionary) -> bool:
+		return not heroes.any(func(hero: Dictionary) -> bool: return _holds(hero.gems, gem))))
+	_worn_before = []
+	changed.emit()
+
+
+# --- Enhancing --------------------------------------------------------------
+
+func can_raise(gem: Dictionary) -> bool:
+	return not gem.is_empty() and int(gem.plus) < Gems.MAX_PLUS and Gems.raise_cost(gem, int(gem.plus) + 1) <= dust
+
+
+## Enhance the gem in this slot by one level. Never fails. Returns the sub-stat that changed, -1 if none, -2 if the
+## gem cannot be enhanced now.
+func raise(index: int, slot: int) -> int:
+	var gem: Dictionary = heroes[index].gems[slot - 1]
+	if not can_raise(gem):
+		return -2
+	var sub := _raise(gem)
+	changed.emit()
+	return sub
+
+
+func _raise(gem: Dictionary) -> int:
+	dust -= Gems.raise_cost(gem, int(gem.plus) + 1)
+	return Gems.level_up(rng, gem)
+
+
+func _raise_to(gem: Dictionary, plus: int) -> void:
+	while int(gem.plus) < plus and can_raise(gem):
+		_raise(gem)
+
+
+func set_auto_raise(on: bool) -> void:
+	settings.auto_raise = on
+	_auto_raise()
+	changed.emit()
+
+
+## Spends dust on the fielded team, always on the gem with the lowest level, the one with most stars among equals.
+## Only called when dust comes in, a stage is passed or the switch is turned on, not when gems are changed by hand:
+## trying a gem on must cost nothing.
+func _auto_raise() -> void:
+	while settings.auto_raise:
+		var low := next_raise(team)
+		if low.is_empty() or not can_raise(low):
+			return
+		_raise(low)
+
+
+## The gem worn by these heroes that should be enhanced next, {} if all are at the top.
+func next_raise(who: Array) -> Dictionary:
+	var low := {}
+	for i: int in who:
+		for gem: Dictionary in heroes[i].gems:
+			if gem.is_empty() or int(gem.plus) >= Gems.MAX_PLUS:
+				continue
+			if low.is_empty() or int(gem.plus) < int(low.plus) or (int(gem.plus) == int(low.plus) and int(gem.star) > int(low.star)):
+				low = gem
+	return low
+
+
+# --- Breaking up ------------------------------------------------------------
+
+## Break up these gems into dust. Gems no longer in the bag are skipped. Returns the dust gained.
+func scrap(gems: Array) -> int:
+	var count := 0
+	var total := 0
 	for i in range(bag.size() - 1, -1, -1):
-		if items.any(func(item: Dictionary) -> bool: return is_same(item, bag[i])):
+		if _holds(gems, bag[i]):
 			count += 1
-			total += Data.sell_price(bag[i])
+			total += Gems.scrap_value(bag[i])
 			bag.remove_at(i)
 	if count == 0:
-		return
-	gold += total
-	notice.emit(Loc.t("NOTICE_SOLD_ITEMS") % [count, Data.fmt(total)])
+		return 0
+	dust += total
+	notice.emit(Loc.t("NOTICE_SCRAPPED") % [count, Data.fmt(total)])
+	_auto_raise()
+	changed.emit()
+	return total
+
+
+## Gems broken up by themselves since the last report, and the dust they gave.
+var _scrap_count := 0
+var _scrap_total := 0
+
+
+## Whether the player's rule calls this gem spare. Anything that would make a team member stronger is kept.
+func is_spare(gem: Dictionary) -> bool:
+	return int(gem.star) < int(settings.scrap_star) and int(gem.rarity) <= int(settings.scrap_rarity) and not is_useful(gem)
+
+
+func spare_gems() -> Array[Dictionary]:
+	return bag.filter(is_spare)
+
+
+## Goes through "fewer than 2 stars" up to the newest number of stars, then "any number".
+func turn_scrap_star() -> void:
+	var next := int(settings.scrap_star) + 1
+	settings.scrap_star = 2 if next > SCRAP_ALL else SCRAP_ALL if next > maxi(2, top_chapter()) else next
 	changed.emit()
 
 
-# --- Selling low tiers automatically ----------------------------------------
-
-## Pieces sold by themselves since the last report, and the spirit stones they really brought in.
-var _sold_count := 0
-var _sold_total := 0.0
-
-
-## The highest tier (counted from 0) auto-sell can be set to: gear of the newest tier is never sold by itself.
-func top_tier() -> int:
-	return Data.tier_at(top_night())
-
-
-## Moves the auto-sell tier up or down, going around through "off".
-func turn_auto_sell(step: int) -> void:
-	settings.auto_sell = posmod(int(settings.auto_sell) + step, top_tier() + 1)
+func turn_scrap_rarity() -> void:
+	settings.scrap_rarity = (int(settings.scrap_rarity) + 1) % Gems.TOP_RARITY
 	changed.emit()
 
 
-## Whether auto-sell wants to get rid of this item. Anything that would make a team member stronger is spared.
-func is_low_tier(item: Dictionary) -> bool:
-	return Data.tier_of(item) < int(settings.auto_sell) and best_target(item) < 0
-
-
-func low_tier_items() -> Array[Dictionary]:
-	return bag.filter(is_low_tier)
-
-
-## Sells what has just come into the bag. What was there before stays: the player may have taken it off by hand
+## Breaks up what has just come into the bag. What was there before stays: the player may have taken it off by hand
 ## and want it back.
-func _auto_sell(before: Array[Dictionary]) -> void:
-	if int(settings.auto_sell) == 0:
+func _auto_scrap(before: Array) -> void:
+	if not settings.auto_scrap:
 		return
 	for i in range(bag.size() - 1, -1, -1):
-		var item := bag[i]
-		if is_low_tier(item) and not before.any(func(old: Dictionary) -> bool: return is_same(old, item)):
-			var had := gold
-			gold += Data.sell_price(item)
-			_sold_count += 1
-			_sold_total += gold - had
+		var gem := bag[i]
+		if not _holds(before, gem) and is_spare(gem):
+			_scrap_count += 1
+			_scrap_total += Gems.scrap_value(gem)
+			dust += Gems.scrap_value(gem)
 			bag.remove_at(i)
 
 
 ## One notice for a whole Treasure Box.
-func report_auto_sold() -> void:
-	if _sold_count > 0:
-		notice.emit(Loc.t("NOTICE_AUTO_SOLD") % [_sold_count, Data.fmt(_sold_total)])
-	_sold_count = 0
-	_sold_total = 0.0
+func report_scrapped() -> void:
+	if _scrap_count > 0:
+		notice.emit(Loc.t("NOTICE_AUTO_SCRAPPED") % [_scrap_count, Data.fmt(_scrap_total)])
+		_auto_raise()
+	_scrap_count = 0
+	_scrap_total = 0
 
 
-func count_rarity(rarity: int) -> int:
-	var count := 0
-	for item in bag:
-		if int(item.rarity) == rarity:
-			count += 1
-	return count
+# --- Merging ----------------------------------------------------------------
 
-
-## Merge 3 items of the same rarity, tier and slot into 1 item of the next rarity, same tier and slot. The
-## lowest tier is merged first.
-## Items worn by team members count too (see _merge_items), and then the new item goes straight onto them.
-func merge(rarity: int) -> bool:
-	var dressed := _dress()
-	var made := _merge_items(rarity, false)
-	if made.is_empty():
-		if dressed:
-			changed.emit()
-		return false
-	var item: Dictionary = made.item
-	if made.wearer < 0:
-		bag.append(item)
-	notice.emit(Loc.t("NOTICE_MERGED") % [Data.item_name(item.slot, Data.tier_of(item)), Loc.t(Data.RARITY_NAMES[rarity + 1])] + _wear_note(made.wearer))
+## Merge three gems of the bag into one of the next rarity. Returns it, {} if they do not go together.
+func merge(gems: Array) -> Dictionary:
+	if not Gems.can_merge(gems) or not gems.all(func(gem: Dictionary) -> bool: return _holds(bag, gem)):
+		return {}
+	var made := _merge(gems)
+	bag.append(made)
+	notice.emit(Loc.t("NOTICE_MERGED") % [Gems.title(made), Gems.rarity_name(made.rarity)])
 	changed.emit()
-	return true
+	return made
 
 
-func _wear_note(index: int) -> String:
-	return Loc.t("NOTICE_MERGED_WEAR") % Loc.t(Data.HEROES[index].name) if index >= 0 else ""
+## Takes the three out of the bag and returns the new gem.
+func _merge(gems: Array) -> Dictionary:
+	bag = bag.filter(func(gem: Dictionary) -> bool: return not _holds(gems, gem))
+	for gem: Dictionary in gems:
+		dust += Gems.refund(gem)
+	return Gems.merged(rng, gems)
 
 
-## Takes 3 items out and returns {item: new item, wearer: who wore it, -1 if it is not placed anywhere yet},
-## or empty if there are not enough.
-## Each merge uses at most one worn item, and that hero wears the new one right away: nobody is stripped of
-## gear to merge for someone else.
-## spare: keep back the items that would make another team member stronger if worn.
-func _merge_items(rarity: int, spare: bool) -> Dictionary:
-	var groups := _merge_groups(rarity)
-	var kinds := groups.keys()
-	kinds.sort()
-	for kind: Array in kinds:
-		var wearers := _merge_wearers(rarity, kind[0], kind[1])
-		wearers.append(-1)
-		for who in wearers:
-			var picks: Array = groups[kind]
-			if spare and picks.size() >= Data.MERGE_COUNT - 1:
-				picks = picks.filter(func(i: int) -> bool: return best_target(bag[i], who) < 0)
-			picks = _merge_picks(picks, heroes[who].equip[kind[1]] if who >= 0 else {})
-			if picks.is_empty():
+## The three gems of the bag that go together best: those that share most of set, slot and main stat, lowest rarity
+## first among equals. Gems the team could use are left out unless nothing else fits. [] if there are not three.
+func suggest_merge() -> Array:
+	for spare: bool in [true, false]:
+		var best := []
+		var best_score := -1
+		var groups := {}
+		for gem in bag:
+			if Gems.is_wild(gem) or int(gem.rarity) >= Gems.TOP_RARITY or (spare and is_useful(gem)):
 				continue
-			# If any of the items had been refined, that level is kept.
-			var ilvl: int = picks.map(func(i: int) -> int: return int(bag[i].ilvl)).max()
-			if who >= 0:
-				ilvl = maxi(ilvl, int(heroes[who].equip[kind[1]].ilvl))
-			picks.sort()
-			picks.reverse()
-			for i: int in picks:
-				bag.remove_at(i)
-			var item := make_item(kind[1], rarity + 1, ilvl, kind[0])
-			if who >= 0:
-				# Keep the worn item's sub-stats and add new ones: going up in rarity never makes it weaker.
-				var kept: Array = heroes[who].equip[kind[1]].affixes.duplicate(true)
-				for affix: Dictionary in item.affixes:
-					if kept.size() <= rarity and not kept.any(func(old: Dictionary) -> bool: return old.stat == affix.stat):
-						kept.append(affix)
-				item.affixes.assign(kept)
-				heroes[who].equip[kind[1]] = item
-			return {"item": item, "wearer": who}
-	return {}
-
-
-## Picks from these bag indices the items to merge together with the worn item `worn` (empty means only bag
-## items are used), or empty if not enough. The three together hold at most one refined item, because the
-## merged item can only keep one item's level.
-func _merge_picks(pool: Array, worn: Dictionary) -> Array:
-	var need := Data.MERGE_COUNT - int(not worn.is_empty())
-	var plain := pool.filter(func(i: int) -> bool: return Data.plus_of(bag[i]) == 0)
-	var picks := []
-	if worn.is_empty() or Data.plus_of(worn) == 0:
-		for i: int in pool:
-			if Data.plus_of(bag[i]) > 0 and (picks.is_empty() or int(bag[i].ilvl) > int(bag[picks[0]].ilvl)):
-				picks = [i]
-	picks.append_array(plain.slice(0, need - picks.size()))
-	return picks if picks.size() == need else []
-
-
-## Bag items of one rarity, grouped by [tier, slot]: {[tier, slot]: [bag indices]}.
-func _merge_groups(rarity: int) -> Dictionary:
-	var groups := {}
-	if rarity < Data.RARITY_NAMES.size() - 1:
-		for i in bag.size():
-			if int(bag[i].rarity) == rarity:
-				groups.get_or_add([Data.tier_of(bag[i]), bag[i].slot], []).append(i)
-	return groups
-
-
-## Which bag item each team member with an empty slot will wear: [{hero, index}], the strongest item handed out first.
-## With auto-equip off, nothing is handed out.
-func _dress_plan() -> Array[Dictionary]:
-	var plan: Array[Dictionary] = []
-	if not settings.auto_equip:
-		return plan
-	for slot in Data.SLOTS:
-		var bare := team.filter(func(i: int) -> bool: return not heroes[i].equip.has(slot))
-		if bare.is_empty():
-			continue
-		var main := func(i: int) -> float: return Data.item_main(slot, int(bag[i].rarity), int(bag[i].ilvl))
-		var stock := range(bag.size()).filter(func(i: int) -> bool: return bag[i].slot == slot)
-		stock.sort_custom(func(a: int, b: int) -> bool: return main.call(a) > main.call(b))
-		for i: int in stock.slice(0, bare.size()):
-			var who: int = bare[0]
-			for other: int in bare:
-				if equip_gain(other, bag[i]) > equip_gain(who, bag[i]):
-					who = other
-			bare.erase(who)
-			plan.append({"hero": who, "index": i})
-	return plan
-
-
-## Put bag gear on heroes with empty slots. Always runs before merging: get something worn first, then think about raising rarity.
-func _dress() -> bool:
-	var plan := _dress_plan()
-	plan.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.index > b.index)
-	for step in plan:
-		var item: Dictionary = bag.pop_at(step.index)
-		heroes[step.hero].equip[item.slot] = item
-		notice.emit(Loc.t("NOTICE_WEAR") % [Loc.t(Data.HEROES[step.hero].name), Data.item_name(item.slot, Data.tier_of(item))])
-	return not plan.is_empty()
-
-
-## Team members wearing exactly this rarity, tier and slot, the one who benefits most from raising that item's rarity first.
-func _merge_wearers(rarity: int, tier: int, slot: String) -> Array[int]:
-	var result: Array[int] = []
-	var gains := {}
-	for i in team:
-		var worn: Dictionary = heroes[i].equip.get(slot, {})
-		if not worn.is_empty() and int(worn.rarity) == rarity and Data.tier_of(worn) == tier:
-			var better := worn.duplicate()
-			better.rarity = rarity + 1
-			gains[i] = equip_gain(i, better)
-			result.append(i)
-	result.sort_custom(func(a: int, b: int) -> bool: return gains[a] > gains[b])
-	return result
-
-
-## How many merges pressing merge at this rarity would make, counting items the team wears and items about to
-## be put into empty slots.
-func gear_merges(rarity: int) -> int:
-	var times := 0
-	var groups := _merge_groups(rarity)
-	var plan := _dress_plan()
-	for kind: Array in groups:
-		var worn: Array = _merge_wearers(rarity, kind[0], kind[1]).map(func(i: int) -> Dictionary: return heroes[i].equip[kind[1]])
-		var left: Array = groups[kind]
-		for step in plan:
-			if step.index in left:
-				left.erase(step.index)
-				worn.append(bag[step.index])
-		while true:
-			var picks := []
-			for item: Dictionary in worn + [{}]:
-				picks = _merge_picks(left, item)
-				if not picks.is_empty():
-					worn.erase(item)
-					break
-			if picks.is_empty():
-				break
-			left = left.filter(func(i: int) -> bool: return i not in picks)
-			times += 1
-	return times
+			var kin := [gem.star, gem.rarity]
+			for key: Array in [kin, kin + [gem.suit], kin + [gem.suit, gem.slot], kin + [gem.suit, gem.slot, gem.main]]:
+				groups.get_or_add(key, []).append(gem)
+		for key: Array in groups:
+			var group: Array = groups[key]
+			if group.size() < Gems.MERGE_COUNT:
+				continue
+			var score := key.size() * 10 - int(key[1])
+			if score > best_score:
+				best_score = score
+				group.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return int(a.plus) < int(b.plus))
+				best = group.slice(0, Gems.MERGE_COUNT)
+		if not best.is_empty():
+			return best
+	return []
 
 
 func set_auto_merge(rarity: int, on: bool) -> void:
@@ -2215,42 +2251,49 @@ func set_auto_merge(rarity: int, on: bool) -> void:
 	changed.emit()
 
 
-## Merge everything in the rarities with auto-merge on. A merged item can be merged again if its rarity is also on.
+## Merges gems of the same set, stars and rarity in the rarities with auto-merge on. Enhanced gems and gems the team
+## could use are left alone. A merged gem can be merged again if its rarity is also on.
 func _auto_merge() -> void:
-	_dress()
 	var count := 0
 	var best := {}
-	var wearer := -1
 	var rarity := 0
 	while rarity < settings.auto_merge.size():
-		var made: Dictionary = _merge_items(rarity, true) if settings.auto_merge[rarity] else {}
-		if made.is_empty():
+		var three := _next_merge(rarity) if settings.auto_merge[rarity] else []
+		if three.is_empty():
 			rarity += 1
 			continue
 		count += 1
-		var item: Dictionary = made.item
-		var target: int = made.wearer
-		if target >= 0:
-			# This hero just got stronger, so items kept back for them may now be surplus.
-			rarity = 0
-		elif settings.auto_equip and best_target(item) >= 0:
-			target = best_target(item)
-			var worn: Dictionary = heroes[target].equip
-			_hand_over(target, item)
-			if worn.has(item.slot):
-				bag.append(worn[item.slot])
-			worn[item.slot] = item
-			# The item just taken off may be of a lower rarity.
-			rarity = 0
-		else:
-			bag.append(item)
-		if best.is_empty() or int(item.rarity) >= int(best.rarity):
-			best = item
-			wearer = target
+		var made := _merge(three)
+		if best.is_empty() or Gems.rank(made) >= Gems.rank(best):
+			best = made
+		var target := best_target(made) if settings.auto_equip else -1
+		if target < 0:
+			bag.append(made)
+			continue
+		var gems: Array = heroes[target].gems
+		var old: Dictionary = gems[made.slot - 1]
+		gems[made.slot - 1] = made
+		if not old.is_empty():
+			bag.append(old)
 	if count > 0:
 		notice.emit(Loc.t("NOTICE_AUTO_MERGED") % [
-			" " + Loc.t("NOTICE_TIMES") % count if count > 1 else "", Data.item_name(best.slot, Data.tier_of(best)), Loc.t(Data.RARITY_NAMES[int(best.rarity)]),
-			_wear_note(wearer)])
+			" " + Loc.t("NOTICE_TIMES") % count if count > 1 else "", Gems.title(best), Gems.rarity_name(best.rarity)])
+
+
+func _next_merge(rarity: int) -> Array:
+	var groups := {}
+	for gem in bag:
+		if int(gem.rarity) != rarity or int(gem.plus) > 0 or Gems.is_wild(gem):
+			continue
+		var group: Array = groups.get_or_add([gem.star, gem.suit], [])
+		group.append(gem)
+		if group.size() < Gems.MERGE_COUNT:
+			continue
+		# Only now is it worth asking whether the team could use them.
+		groups[[gem.star, gem.suit]] = group.filter(func(other: Dictionary) -> bool: return not is_useful(other))
+		if groups[[gem.star, gem.suit]].size() >= Gems.MERGE_COUNT:
+			return groups[[gem.star, gem.suit]].slice(0, Gems.MERGE_COUNT)
+	return []
 
 
 # --- Stages -----------------------------------------------------------------
@@ -2361,8 +2404,7 @@ func on_stage_cleared() -> void:
 	var finished := has_finished()
 	best_depth = maxi(best_depth, current_depth() + 1)
 	_reveal_clues()
-	# Unlocking a new scene also raises the refine level limit.
-	_auto_refine()
+	_auto_raise()
 	if has_finished() and not finished:
 		notice.emit(Loc.t("NOTICE_FINISHED"))
 	# After the last chapter there is no scene left to go up to: replay the last scene.
@@ -2431,7 +2473,7 @@ func to_dict() -> Dictionary:
 		"secret": secret, "secret_scene": secret_scene, "secret_stage": secret_stage, "secret_open": secret_open,
 		"tower": tower, "tower_best": tower_best, "tower_seen": tower_seen,
 		"recipe_wait": recipe_wait, "seeds": seeds, "cores": cores, "pills": pills, "recipes": recipes, "fails": fails,
-		"herbs": herbs, "garden": garden, "field_level": field_level, "irons": irons, "scrolls": scrolls, "scroll_wait": scroll_wait, "guide_seen": guide_seen,
+		"herbs": herbs, "garden": garden, "field_level": field_level, "dust": dust, "scrolls": scrolls, "scroll_wait": scroll_wait, "guide_seen": guide_seen,
 		"stele": stele, "relics": relics, "stele_news": stele_news,
 		"settings": settings, "time": Time.get_unix_time_from_system(),
 	}
@@ -2442,6 +2484,9 @@ func to_dict() -> Dictionary:
 func save() -> void:
 	if save_path == "":
 		return
+	if _from_gear:
+		DirAccess.copy_absolute(save_path, save_path + ".v2")
+		_from_gear = false
 	# Write to a temporary file first so a power cut midway does not corrupt the old file.
 	var temp := save_path + ".tmp"
 	var file := FileAccess.open(temp, FileAccess.WRITE)
@@ -2483,16 +2528,9 @@ func load_game() -> Dictionary:
 	var saved_heroes: Array = data.heroes
 	for i in mini(heroes.size(), saved_heroes.size()):
 		var saved: Dictionary = saved_heroes[i]
-		var equip := {}
-		var saved_equip: Dictionary = saved.get("equip", {})
-		for slot in Data.SLOTS:
-			if saved_equip.has(slot):
-				var item := _clean_item(saved_equip[slot])
-				if not item.is_empty():
-					equip[slot] = item
 		heroes[i] = {
 			"level": maxi(1, int(saved.get("level", 1))), "realm": 0, "xp": float(saved.get("xp", 0.0)),
-			"train": clampi(int(saved.get("train", 0)), 0, Data.MAX_TRAIN), "equip": equip, "relic": "",
+			"train": clampi(int(saved.get("train", 0)), 0, Data.MAX_TRAIN), "gems": _load_gems(i, saved, int(data.get("version", 1)) == 3), "relic": "",
 			"skills": {}, "loadout": default_loadout(i),
 		}
 		heroes[i].merge(_no_legacy())
@@ -2520,10 +2558,14 @@ func load_game() -> Dictionary:
 	# How much the purse holds depends on training rank, so load spirit stones after everyone exists.
 	gold = float(data.get("gold", 0.0))
 	bag.clear()
-	for raw: Variant in data.get("bag", []):
-		var item := _clean_item(raw)
-		if not item.is_empty():
-			bag.append(item)
+	dust = _numbers([data.get("dust")], 1)[0]
+	if int(data.get("version", 1)) < 3:
+		_melt_gear(data)
+	else:
+		for raw: Variant in _list(data.get("bag")):
+			var gem := Gems.clean(raw, int(data.version) == 3)
+			if not gem.is_empty():
+				bag.append(gem)
 	var saved_settings: Dictionary = data.get("settings", {})
 	for key: String in settings:
 		if saved_settings.has(key):
@@ -2533,8 +2575,9 @@ func load_game() -> Dictionary:
 	if saved_merge is Array:
 		for i in mini(saved_merge.size(), settings.auto_merge.size()):
 			settings.auto_merge[i] = saved_merge[i] is bool and saved_merge[i]
-	var saved_sell: Variant = settings.auto_sell
-	settings.auto_sell = clampi(int(saved_sell), 0, top_tier()) if saved_sell is float or saved_sell is int else 0
+	settings.scrap_star = clampi(int(settings.scrap_star), 2, SCRAP_ALL)
+	settings.scrap_rarity = clampi(int(settings.scrap_rarity), 0, Gems.TOP_RARITY - 1)
+	settings.auto_scrap = settings.auto_scrap == true
 	settings.lang = str(settings.lang)
 	settings.screen = int(settings.screen)
 	settings.speed = clampi(int(settings.speed), 1, 2)
@@ -2577,7 +2620,6 @@ func _load_alchemy(data: Dictionary) -> void:
 		if not garden[i].is_empty() and grown is float and grown > 0.0:
 			garden[i].years = minf(grown, Alchemy.MAX_YEARS)
 	field_level = clampi(_numbers([data.get("field_level")], 1, 1)[0], 1, Alchemy.FIELD_MAX)
-	irons = _numbers(data.get("irons"), Data.TIERS)
 	scrolls = _numbers([data.get("scrolls")], 1)[0]
 	scroll_wait = _numbers([data.get("scroll_wait")], 1)[0]
 	guide_seen = data.get("guide_seen", false) == true
@@ -2605,21 +2647,35 @@ func _load_team(saved: Variant) -> void:
 	team = loaded if not loaded.is_empty() else Data.DEFAULT_TEAM.duplicate()
 
 
-func _clean_item(raw: Variant) -> Dictionary:
-	if not raw is Dictionary or not raw.get("slot") in Data.SLOTS:
-		return {}
-	var affixes: Array[Dictionary] = []
-	for affix: Dictionary in raw.get("affixes", []):
-		if Data.AFFIXES.has(affix.get("stat")):
-			affixes.append({"stat": affix.stat, "value": float(affix.value)})
-	var ilvl := maxi(0, int(raw.get("ilvl", 0)))
-	# Name and look are computed from the item's tier (Data.item_name), so they are not stored in the file.
-	# A save from before tiers: the tier is derived from the level, power is kept, the excess becomes the refine level.
-	var tier := clampi(int(raw.get("tier", Data.tier_of({"ilvl": ilvl}))), 0, Data.TIERS - 1)
-	return {
-		"slot": raw.slot, "affixes": affixes,
-		"rarity": clampi(int(raw.get("rarity", 0)), 0, Data.RARITY_NAMES.size() - 1), "ilvl": ilvl, "tier": tier,
-	}
+func _load_gems(index: int, saved: Dictionary, four: bool) -> Array[Dictionary]:
+	var result := Gems.empty()
+	if saved.get("equip") is Dictionary:
+		# A save from before gems: each piece worn becomes two gems, already in place.
+		for slot: String in Gems.OLD_SLOTS:
+			if saved.equip.get(slot) is Dictionary:
+				for gem in Gems.from_gear(rng, Data.HEROES[index].id, slot, saved.equip[slot]):
+					result[gem.slot - 1] = gem
+		return result
+	for raw: Variant in _list(saved.get("gems")):
+		var gem := Gems.clean(raw, four)
+		if not gem.is_empty() and not Gems.is_wild(gem):
+			result[gem.slot - 1] = gem
+	return result
+
+
+## The loaded file is from before gems: save() keeps a copy of it beside the new one before replacing it.
+var _from_gear := false
+
+
+## Gear lying in the bag and Refined Iron of saves before version 3 turn into dust.
+func _melt_gear(data: Dictionary) -> void:
+	for raw: Variant in _list(data.get("bag")):
+		if raw is Dictionary and raw.has("ilvl"):
+			dust += Gems.gear_dust(raw)
+	var old_irons := _list(data.get("irons"))
+	for tier in old_irons.size():
+		dust += _numbers([old_irons[tier]], 1)[0] * Gems.old_star(tier)
+	_from_gear = true
 
 
 func _offline_reward(last_time: float) -> Dictionary:

@@ -4,7 +4,8 @@ extends SceneTree
 ## Real battles only run when trying a new scene. Re-farming cleared scenes only counts the rewards
 ## (experience, spirit stones, real item boxes) and adds the time of that scene's winning run, because the result hardly changes.
 ## --relics=0: carry no treasures, for comparison. --save=0: don't record the state for the next run.
-## Add --final=N: only measure the win rate at scene --to of a fully maxed team with N Heaven items of --ilvl.
+## Add --final=N: only measure the win rate at scene --to of a fully maxed team with N Heaven gems of 18, the rest
+## Earth, all enhanced to --plus.
 ## --from greater than 1 starts from the state the previous run left on reaching that scene
 ## (user://camp_<team>_<seed>_<scene>.json); if missing, take seed 1's; if that is missing too, guess with
 ## _arrive. This lets several segments run in parallel; repeat a few passes and the figures match up.
@@ -15,6 +16,7 @@ const Skills := preload("res://scripts/skills.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
+const Gems := preload("res://scripts/gems.gd")
 
 const TEAMS: Array = [[3, 4, 1], [0, 1, 2], [0, 3, 2], [3, 1, 2], [0, 4, 1], [5, 2, 4], [5, 1, 3], [5, 2, 0]]
 const DT := 1.0 / 20.0
@@ -30,14 +32,14 @@ var use_relics := true
 
 
 func _initialize() -> void:
-	var opt := {"from": 1, "to": 10, "team": 0, "seed": 1, "limit": 300, "final": -1, "ilvl": 294, "relics": 1, "save": 1}
+	var opt := {"from": 1, "to": 10, "team": 0, "seed": 1, "limit": 300, "final": -1, "plus": 12, "relics": 1, "save": 1}
 	for arg in OS.get_cmdline_user_args():
 		var part := arg.trim_prefix("--").split("=")
 		if opt.has(part[0]):
 			opt[part[0]] = int(part[1])
 	s = State.new()
 	s.rng.seed = int(opt.seed)
-	s.settings.auto_merge = [true, true, true, true]
+	_set_autos()
 	s.settings.auto_advance = false
 	team.assign(TEAMS[opt.team])
 	s.team.assign(team)
@@ -48,8 +50,7 @@ func _initialize() -> void:
 			s.save_path = _camp({"team": opt.team, "seed": 1}, int(opt.from))
 		if FileAccess.file_exists(s.save_path):
 			s.load_game()
-			s.settings.auto_merge = [true, true, true, true]
-			s.settings.auto_equip = true
+			_set_autos()
 	use_relics = int(opt.relics) > 0
 	if int(opt.from) >= Relics.FALL_NIGHT:
 		# An old record may lack items that should already have been found on the way here.
@@ -88,9 +89,9 @@ func _initialize() -> void:
 			_visit()
 		total += runs + 1
 		var worn := _worn()
-		print("%s | %5s | cày %3d hộp, %d lần thử | %5.1fh tổng %6.1fh | qua cảnh %4.1fp trùm %3ds | cấp %d luyện %d | đồ %s cấp %d | Thiên %d/9" % [
+		print("%s | %5s | cày %3d hộp, %d lần thử | %5.1fh tổng %6.1fh | qua cảnh %4.1fp trùm %3ds | cấp %d luyện %d | ngọc %s, %.1f sao +%.1f, %d/18 đủ bộ, túi %d" % [
 			tag, Data.scene_label(night), runs, tries, (clock - start) / 60.0, clock / 60.0, minutes, _last_boss,
-			s.heroes[team[0]].level, s.heroes[team[0]].train, worn.rarity, worn.ilvl, worn.top])
+			s.heroes[team[0]].level, s.heroes[team[0]].train, worn.rarity, worn.star, worn.plus, worn.working, s.bag.size()])
 		if runs >= int(opt.limit):
 			print(tag, " KẸT ở ", Data.scene_label(night))
 			break
@@ -102,7 +103,7 @@ func _initialize() -> void:
 
 
 ## Rate of killing the final great boss for a team at the top (level, training, skills), wearing `final` Heaven
-## items, the rest Earth gear.
+## gems, the rest Earth.
 func _final(opt: Dictionary) -> void:
 	var wins := 0
 	var minutes := 0.0
@@ -112,18 +113,17 @@ func _final(opt: Dictionary) -> void:
 			s.heroes[i].level = Data.level_cap(Data.REALMS.size() - 1)
 			s.heroes[i].realm = Data.REALMS.size() - 1
 			s.heroes[i].train = Data.MAX_TRAIN
-			for slot in Data.SLOTS:
-				s.heroes[i].equip[slot] = s.make_item(slot, 3, int(opt.ilvl))
+			_dress(i, Gems.STARS, 3, int(opt.plus))
 		for piece in int(opt.final):
 			@warning_ignore("integer_division")
-			var who: int = team[piece / 3]
-			s.heroes[who].equip[Data.SLOTS[piece % 3]] = s.make_item(Data.SLOTS[piece % 3], 4, int(opt.ilvl))
+			var gem: Dictionary = s.heroes[team[piece / Gems.SLOTS]].gems[piece % Gems.SLOTS]
+			s.heroes[team[piece / Gems.SLOTS]].gems[piece % Gems.SLOTS] = Gems.make(s.rng, gem.suit, gem.slot, Gems.STARS, Gems.TOP_RARITY, int(opt.plus), gem.main)
 		_spend()
 		var fight := _attempt(int(opt.to))
 		if fight.won:
 			wins += 1
 			minutes += _last_boss
-	print("CUỐI %s đội %d · %d món Thiên cấp %d: thắng %d/%d%s" % [Data.scene_label(int(opt.to)), opt.team, opt.final, opt.ilvl, wins, tries, ", trùm %ds" % int(minutes / wins) if wins > 0 else ""])
+	print("CUỐI %s đội %d · %d viên Thiên +%d: thắng %d/%d%s" % [Data.scene_label(int(opt.to)), opt.team, opt.final, opt.plus, wins, tries, ", trùm %ds" % int(minutes / wins) if wins > 0 else ""])
 	quit()
 
 
@@ -139,14 +139,13 @@ static func _camp(opt: Dictionary, night: int) -> String:
 ## A player who has just reached scene `night`: levels, training ranks and gear as if played straight through from the start.
 func _arrive(night: int) -> void:
 	var d := Data.depth(night, 1)
-	var rarity := clampi(roundi(0.6 + (night - 1) / 20.0), 1, 3)
+	var chapter := Data.chapter(night)
 	for i in s.heroes.size():
 		var level := clampi(d - 6, 1, 270)
 		s.heroes[i].level = level
 		s.heroes[i].realm = clampi((level - 1) / 30, 0, 8)
 		s.heroes[i].train = clampi(roundi(37 + d * 0.76), 0, Data.MAX_TRAIN)
-		for slot in Data.SLOTS:
-			s.heroes[i].equip[slot] = s.make_item(slot, rarity, d - 6)
+		_dress(i, maxi(1, chapter - 1), 1, mini(Gems.MAX_PLUS, 2 * chapter))
 	s.best_depth = d
 	_spend()
 
@@ -206,13 +205,43 @@ func _farm(night: int, kills: float, minutes: float) -> void:
 		if item.has("kind"):
 			s.gain_loot(item)
 		else:
-			s.gain_item(item)
+			s.gain_gem(item)
 	clock += minutes
 
 
-## The player drops by: spends all spirit stones training the lowest hero first, spends points, breaks through.
+## Everything automatic that a player away from the screen would leave on.
+func _set_autos() -> void:
+	s.settings.auto_merge = [true, true, false, false]
+	s.settings.auto_equip = true
+	s.settings.auto_raise = true
+
+
+## Six gems that suit this hero.
+func _dress(index: int, star: int, rarity: int, plus: int) -> void:
+	var id: String = Data.HEROES[index].id
+	for at in Gems.SLOTS:
+		s.heroes[index].gems[at] = Gems.make(s.rng, Gems.KITS[id][at], at + 1, star, rarity, plus, Gems.KIT_MAINS[1 if id in ["thuan", "quyen"] else 0][at])
+
+
+## Chooses gems the way a player who looks at the comparison does: at equal level, then breaks up what is left over
+## and puts the dust into the new ones.
+func _sort_gems() -> void:
+	var total := 0
+	for i in team:
+		for gem: Dictionary in s.heroes[i].gems:
+			total += int(gem.get("plus", 0))
+	@warning_ignore("integer_division")
+	s.form_up(team, maxi(6, total / (team.size() * Gems.SLOTS)))
+	var chapter := s.top_chapter()
+	s.scrap(s.bag.filter(func(gem: Dictionary) -> bool:
+		return int(gem.plus) >= 3 or int(gem.star) < chapter - 1 or (int(gem.star) < chapter and int(gem.rarity) < 2)))
+	s.set_auto_raise(true)
+
+
+## The player drops by: spends all spirit stones training the lowest hero first, sorts gems, spends points, breaks
+## through.
 func _visit() -> void:
-	s.set_auto_refine(true)
+	_sort_gems()
 	while true:
 		var low: int = team[0]
 		for i in team:
@@ -276,14 +305,16 @@ func _spend() -> void:
 
 
 func _worn() -> Dictionary:
-	var count := {}
-	var ilvl := 0
+	var count := [0, 0, 0, 0, 0]
+	var star := 0.0
+	var plus := 0.0
+	var working := 0
 	for i in team:
-		for slot: String in s.heroes[i].equip:
-			var item: Dictionary = s.heroes[i].equip[slot]
-			count[int(item.rarity)] = count.get(int(item.rarity), 0) + 1
-			ilvl += int(item.ilvl)
-	var text := ""
-	for r in Data.RARITY_NAMES.size():
-		text += str(count.get(r, 0))
-	return {"rarity": text, "ilvl": ilvl / 9, "top": count.get(Data.RARITY_NAMES.size() - 1, 0)}
+		working += Gems.working(s.heroes[i].gems).count(true)
+		for gem: Dictionary in s.heroes[i].gems:
+			if not gem.is_empty():
+				count[int(gem.rarity)] += 1
+				star += int(gem.star)
+				plus += int(gem.plus)
+	var held := maxi(1, count[0] + count[1] + count[2] + count[3] + count[4])
+	return {"rarity": "/".join(count.map(func(n: int) -> String: return str(n))), "star": star / held, "plus": plus / held, "working": working}

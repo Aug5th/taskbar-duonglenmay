@@ -3,7 +3,7 @@ extends RefCounted
 ## and tests/sim_test.gd runs it very fast to check the balance.
 
 ## kind: hit, heal, skill, death, coin, level, clear, wipe, stage_start,
-## breakthrough, boss_intro, box_open, summon, blink, dodge, bolt, river, shield, burst,
+## breakthrough, boss_intro, box_open, summon, blink, dodge, bolt, river, shield, echo (a skill is ready again at once), burst,
 ## curl, unroll, burrow, emerge, mend, storm, blast, deflate, frenzy, hook, bubble, grip,
 ## grow, split, camo, taunt, seed, regrow, fruit, ripen, spores, charm,
 ## charge, sever, choice, chosen, inherit, learned, quake, cleave, rebirth, shade, reap, fuse, dream, awake,
@@ -36,6 +36,7 @@ const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const Companions := preload("res://scripts/companions.gd")
 const Tower := preload("res://scripts/tower.gd")
+const Gems := preload("res://scripts/gems.gd")
 
 const WIDTH := 720.0
 const WALK_SPEED := 70.0
@@ -162,8 +163,13 @@ class Unit:
 	var ranks: Dictionary = {}
 	var waits: Array[float] = [0.0, 0.0]
 	var cast_gap := 0.0
-	## Passive stats from the skill tree.
+	## Passive stats from the skill tree and the gems (State.battle_mods).
 	var mods: Dictionary = {}
+	## Pressing set: who the last basic attack landed on, and how many in a row.
+	var pressed: Unit
+	var presses := 0
+	## Echoing set: the last cast of this slot was itself an echo, so it does not echo again.
+	var echoed: Array[bool] = [false, false]
 	## Temporary effects: {name: [value, time left]}.
 	var buffs: Dictionary = {}
 	## Poison and fire: {id, source, dps, left, tick}.
@@ -444,7 +450,7 @@ var wave := 1
 var scroll := 0.0
 var timer := 1.2
 ## Items in the Treasure Box being opened; they go to the bag only when opening finishes. Boxes in secret realms
-## hold {kind, id} instead of equipment.
+## hold {kind, id} instead of gems.
 var box_items: Array[Dictionary] = []
 ## Walking the first part of a scene, while the scene name is shown.
 var night_title := false
@@ -567,7 +573,7 @@ func refresh_stats() -> void:
 		unit.crit = stats.crit
 		unit.leech = stats.leech
 		unit.interval = stats.interval
-		unit.mods = state.hero_mods(unit.hero)
+		unit.mods = state.battle_mods(unit.hero)
 		unit.taken = float(Data.HEROES[unit.hero].taken) * (1.0 - unit.mod("guard") / 100.0)
 		_sync_loadout(unit)
 	for pet in pets:
@@ -850,8 +856,8 @@ func claim_box() -> void:
 		if item.has("kind"):
 			state.gain_loot(item)
 		else:
-			state.gain_item(item)
-	state.report_auto_sold()
+			state.gain_gem(item)
+	state.report_scrapped()
 	if state.place_key() == _stage_key:
 		state.on_stage_cleared()
 	elif _stage_key <= State.TOWER_KEY:
@@ -872,6 +878,12 @@ func _spawn_wave() -> void:
 	for unit in heroes:
 		# Ignite Blood: enters every wave with blood already hot.
 		unit.blood = maxf(unit.blood, unit.mod("ember"))
+		var ward := unit.max_hp * unit.mod("ward") / 100.0
+		if ward > unit.shield and not unit.dead:
+			# Guardian set: holds until it is used up.
+			unit.shield = ward
+			unit.shield_left = INF
+			event.emit("shield", {"unit": unit})
 	var offset := 0.0
 	# Armored beasts and fire bulls go to the front of the line so they can roll and charge ahead of the pack.
 	var entries := state.wave_enemies(wave)
@@ -1013,7 +1025,7 @@ func _burst_skill(unit: Unit, id: String) -> void:
 
 
 ## Hundred Fists: when Blood Fury is full it bursts into ten punches, burning all of it.
-func _flurry(unit: Unit) -> void:
+func _flurry(unit: Unit, again := false) -> void:
 	var near := _within(unit, enemies, 110.0)
 	if near.is_empty():
 		return
@@ -1024,15 +1036,19 @@ func _flurry(unit: Unit) -> void:
 		_shoot(unit, target, unit.mod("flurry") / 100.0 * fire, "fist", 0.1, 0.0).t = -i * 0.9
 	unit.blood = 0.0
 	_burst_skill(unit, "quyen_liet")
+	if not again and _echoes(unit, Gems.ECHO_TWICE):
+		_flurry(unit, true)
 
 
 ## Mountain Crusher: every fifth basic attack.
-func _crush(unit: Unit, target: Unit) -> void:
+func _crush(unit: Unit, target: Unit, again := false) -> void:
 	event.emit("impact", {"unit": target, "from": unit, "big": false})
 	_burst_skill(unit, "quyen")
 	_hit(unit, target, unit.atk * unit.mod("heavy") / 100.0 * (1.0 + 0.6 * unit.blood / 100.0) * _spread(), _roll_crit(unit))
 	if not target.is_boss() and not target.dead:
 		target.x = minf(target.x + Data.FIST_PUSH, WIDTH - 20.0)
+	if not again and not target.dead and _echoes(unit, Gems.ECHO_TWICE):
+		_crush(unit, target, true)
 
 
 ## Thirst for Battle: each skill cast restores part of the missing health.
@@ -1630,6 +1646,10 @@ func _double_shot(unit: Unit, target: Unit, style: String, duration: float) -> v
 
 ## Passive effects that come with a basic attack that just hit.
 func _on_basic(unit: Unit, target: Unit, damage: float) -> void:
+	if unit.pressed != target:
+		unit.pressed = target
+		unit.presses = 0
+	unit.presses += 1
 	for slot in unit.waits.size():
 		unit.waits[slot] = maxf(0.0, unit.waits[slot] - unit.mod("flow"))
 	if unit.mod("cleave") > 0.0:
@@ -1699,12 +1719,23 @@ func _cast(unit: Unit, foes: Array[Unit], slot := 0) -> void:
 		return
 	var id := unit.loadout[slot]
 	unit.waits[slot] = skill_cd(unit, slot)
+	unit.echoed[slot] = not unit.echoed[slot] and _echoes(unit, 1.0)
+	if unit.echoed[slot]:
+		unit.waits[slot] = 0.0
 	unit.cast_gap = CAST_GAP
 	_pass_leaf(unit)
 	_unseal()
 	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
 	_cast_hero(unit, id, _within(unit, foes, Skills.node(id).range))
 	_slake(unit)
+
+
+## Echoing set: whether the skill just used is ready again at once. share: how much of the chance counts.
+func _echoes(unit: Unit, share: float) -> bool:
+	if unit.mod("echo") <= 0.0 or state.rng.randf() * 100.0 >= unit.mod("echo") * share:
+		return false
+	event.emit("echo", {"unit": unit})
+	return true
 
 
 ## near: enemies within skill range, always at least one.
@@ -4385,6 +4416,8 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 func _bonus(source: Unit, target: Unit) -> float:
 	var ratio := target.hp / target.max_hp
 	var result := 1.0 + _aura("aura_dmg") / 100.0
+	if source.pressed == target:
+		result *= 1.0 + minf(source.presses * Gems.PRESS_STEP, source.mod("press")) / 100.0
 	result *= (1.0 + source.buff("atk") / 100.0) * (1.0 - source.buff("weak") / 100.0)
 	result *= 1.0 + target.buff("vuln") / 100.0
 	if source.kind == "quyen":

@@ -116,7 +116,7 @@ const EVENTS := {
 	"invoke": ["relic", -1.0, 0.8, Rank.BOSS],
 	# Unique skills and functions.
 	"river": ["river", -3.0, 1.0, Rank.SKILL], "bolt": ["thunder", -4.0, 1.05, Rank.SKILL], "burst": ["blast", -6.0, 1.2, Rank.SKILL],
-	"shield": ["shield", -8.0, 1.1, Rank.MINOR], "heal": ["heal", -11.0, 1.0, Rank.MINOR], "mend": ["heal", -12.0, 1.2, Rank.MINOR],
+	"shield": ["shield", -8.0, 1.1, Rank.MINOR], "echo": ["relic", -12.0, 1.5, Rank.MINOR], "heal": ["heal", -11.0, 1.0, Rank.MINOR], "mend": ["heal", -12.0, 1.2, Rank.MINOR],
 	"summon": ["summon", -8.0, 1.1, Rank.MINOR], "relic": ["relic", -9.0, 1.1, Rank.MINOR], "blink": ["shadow", -7.0, 1.2, Rank.MINOR],
 	"dodge": ["dodge", -11.0, 1.0, Rank.HIT], "lure": ["snap", -6.0, 1.2, Rank.MINOR], "hook": ["snap", -4.0, 1.0, Rank.SKILL],
 	"grip": ["snap", -3.0, 0.8, Rank.SKILL], "burrow": ["hit_stone", -9.0, 0.9, Rank.MINOR], "emerge": ["hit_stone", -7.0, 1.0, Rank.MINOR],
