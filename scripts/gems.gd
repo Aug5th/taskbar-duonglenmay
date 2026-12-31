@@ -3,7 +3,8 @@ extends RefCounted
 ## What the player owns is in state.gd, how the special sets act in battle is in battle_sim.gd (search echo, ward,
 ## press), the pictures are in gem_art.gd.
 ##
-## A gem: {suit (which set), slot (1 to 6), star (1 to 6), rarity (index in Data.RARITY_NAMES), plus, main (stat), subs: [{stat, value}]}.
+## A gem: {suit (which set), slot (1 to 6), star (1 to 6), rarity (index in Data.RARITY_NAMES), plus, main (stat), subs: [{stat, value, ups}]}.
+## ups: how many times enhancing has raised that sub-stat since the gem got it.
 ## A suit of "" is a gem whose set the player has yet to choose.
 
 const Data := preload("res://scripts/data.gd")
@@ -16,6 +17,8 @@ const MAX_PLUS := 12
 ## Every this many levels a gem gets one more sub-stat, or a raise of one it has once it holds MAX_SUBS.
 const SUB_EVERY := 3
 const MAX_SUBS := 4
+## The most often one sub-stat can be raised: every time, on a gem born with all four.
+const UPS := 4
 const BAG_SIZE := 120
 const MERGE_COUNT := 3
 
@@ -124,10 +127,11 @@ static func add_sub(rng: RandomNumberGenerator, gem: Dictionary) -> int:
 		var free: Array = STATS.keys().filter(func(stat: String) -> bool:
 			return stat != gem.main and not subs.any(func(sub: Dictionary) -> bool: return sub.stat == stat))
 		var stat: String = free[rng.randi() % free.size()]
-		subs.append({"stat": stat, "value": _roll(rng, stat, int(gem.star))})
+		subs.append({"stat": stat, "value": _roll(rng, stat, int(gem.star)), "ups": 0})
 		return subs.size() - 1
 	var at := rng.randi() % subs.size()
 	subs[at].value = snappedf(float(subs[at].value) + _roll(rng, subs[at].stat, int(gem.star)), 0.01)
+	subs[at].ups = int(subs[at].get("ups", 0)) + 1
 	return at
 
 
@@ -205,12 +209,43 @@ static func clean(raw: Variant, four := false) -> Dictionary:
 	var subs: Array[Dictionary] = []
 	for sub: Variant in raw.get("subs") if raw.get("subs") is Array else []:
 		if sub is Dictionary and STATS.has(sub.get("stat")) and subs.size() < MAX_SUBS:
-			subs.append({"stat": sub.stat, "value": maxf(0.0, float(sub.get("value", 0.0)))})
-	return {
+			subs.append({"stat": sub.stat, "value": maxf(0.0, float(sub.get("value", 0.0))), "ups": clampi(int(sub.get("ups", -1)), -1, UPS)})
+	var gem := {
 		"suit": kind, "slot": slot, "star": clampi(int(raw.get("star", 1)), 1, STARS),
 		"rarity": clampi(rarity, 0, TOP_RARITY),
 		"plus": clampi(int(raw.get("plus", 0)), 0, MAX_PLUS), "main": raw.main, "subs": subs,
 	}
+	if subs.any(func(sub: Dictionary) -> bool: return sub.ups < 0):
+		# Four-rarity gems below the highest were born with one sub-stat more than their rarity says now.
+		_guess_ups(gem, rarity + int(four and rarity < TOP_RARITY))
+	return gem
+
+
+## Works out how often each sub-stat was raised, for gems saved before that was counted. How many raises there were in
+## all is known, and each value only fits a few counts, so this is seldom wrong.
+## born: sub-stats the gem started with.
+static func _guess_ups(gem: Dictionary, born: int) -> void:
+	@warning_ignore("integer_division")
+	var left := maxi(0, born + int(gem.plus) / SUB_EVERY - MAX_SUBS)
+	var most: Array[int] = []
+	var size: Array[float] = []
+	for sub: Dictionary in gem.subs:
+		var span: Array = STATS[sub.stat].sub
+		var scale := star_scale(int(gem.star))
+		# Every roll was rounded to 0.01.
+		sub.ups = clampi(ceili(sub.value / (span[1] * scale + 0.005) - 0.001) - 1, 0, UPS)
+		most.append(clampi(floori(sub.value / (span[0] * scale - 0.005) + 0.001) - 1, 0, UPS))
+		size.append(sub.value / ((span[0] + span[1]) * 0.5 * scale))
+		left -= sub.ups
+	while left > 0:
+		var best := -1
+		for i in size.size():
+			if gem.subs[i].ups < most[i] and (best < 0 or size[i] - gem.subs[i].ups > size[best] - gem.subs[best].ups):
+				best = i
+		if best < 0:
+			return
+		gem.subs[best].ups += 1
+		left -= 1
 
 
 # --- A formation of six ---------------------------------------------------------

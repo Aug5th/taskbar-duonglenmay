@@ -202,6 +202,16 @@ func _test_gem_rules() -> void:
 			var had: int = full.subs.size()
 			added += int(Gems.level_up(s.rng, full) >= had)
 		check(full.subs.size() == 4 and added == 4 - rarity, "%s lên +12: thêm %d dòng, tăng %d lần" % [Gems.rarity_name(rarity), added, 4 - added])
+		var ups: Array = full.subs.map(func(sub: Dictionary) -> int: return sub.ups)
+		check(ups.reduce(func(sum: int, x: int) -> int: return sum + x, 0) == rarity, "%s +12: đếm đủ %d lần vào dòng phụ: %s" % [Gems.rarity_name(rarity), rarity, ups])
+		check(_same_gems(Gems.clean(JSON.parse_string(JSON.stringify(full))).subs, full.subs), "lưu rồi mở lại vẫn nhớ số lần")
+	# Gems saved before raises were counted: worked out from the values.
+	for i in 400:
+		var known := Gems.make(s.rng, "cong", 1 + i % 6, 1 + i % 6, 1 + i % 4, 12)
+		var old := known.duplicate(true)
+		for sub: Dictionary in old.subs:
+			sub.erase("ups")
+		check_quiet(_same_gems(Gems.clean(old).subs, known.subs), "ngọc cũ suy ra đúng số lần: %s, thật là %s" % [Gems.clean(old).subs, known.subs])
 	check(range(5).map(Gems.rarity_name) == ["Phàm", "Linh", "Bảo", "Địa", "Thiên"], "năm phẩm")
 	check(Gems.raise_cost(gem, 12, 0) == 111 * 6 and Gems.raise_cost(gem, 3, 0) == 36 and Gems.raise_cost(gem, 13) == 0, "giá cường hóa theo sao")
 	check(Gems.refund(gem) == roundi(666 * 0.8) and Gems.scrap_value(gem) == 6 + roundi(666 * 0.8), "tán trả lại 80% và thêm phần của phẩm")

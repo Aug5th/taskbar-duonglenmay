@@ -255,6 +255,8 @@ func _test_ring(state: RefCounted) -> void:
 	for i in 3:
 		await _press(_named("raise"))
 	check(int(worn.plus) == 9 and state.dust == 0 and worn.subs.reduce(func(sum: float, sub: Dictionary) -> float: return sum + sub.value, 0.0) > lines, "cường hóa tới +9, một dòng phụ đổi")
+	var raised: Array = worn.subs.filter(func(sub: Dictionary) -> bool: return sub.ups > 0)
+	check(not raised.is_empty() and main.ui.find_children("ups_*", "Control", true, false).filter(func(marks: Control) -> bool: return marks.is_visible_in_tree()).size() == raised.size() and _named("ups_%d" % raised[0].ups) != null, "dòng phụ nào được tăng thì có tam giác bên cạnh")
 	await _press(_named("ring_6"))
 	check(main.ui._ring_slot == 6 and _has_text("Ô 6 đang trống") and _named("ring_off") == null and _fits(), "ô trống nói chỉ số chính có thể có")
 	await _press(_named("ring_change"))

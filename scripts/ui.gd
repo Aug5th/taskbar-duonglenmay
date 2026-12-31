@@ -737,12 +737,30 @@ func _gem_head(gem: Dictionary) -> HBoxContainer:
 	return row
 
 
-## [text, color] of the main stat, then of each sub-stat.
+## [text, color, times raised] of the main stat, then of each sub-stat.
 static func _gem_lines(gem: Dictionary) -> Array[Array]:
-	var lines: Array[Array] = [[_stat_line(gem.main, Gems.main_value(gem)), Color.WHITE]]
+	var lines: Array[Array] = [[_stat_line(gem.main, Gems.main_value(gem)), Color.WHITE, 0]]
 	for sub: Dictionary in gem.subs:
-		lines.append([_stat_line(sub.stat, float(sub.value)), Color("bfe3a8")])
+		lines.append([_stat_line(sub.stat, float(sub.value)), Color("bfe3a8"), int(sub.get("ups", 0))])
 	return lines
+
+
+## One line of _gem_lines, with a triangle for every time enhancing raised it.
+static func _gem_line(line: Array, font_size: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 5)
+	row.add_child(_label(line[0], font_size, line[1]))
+	if line[2] > 0:
+		var marks := Control.new()
+		marks.name = "ups_%d" % line[2]
+		marks.custom_minimum_size = Vector2(line[2] * 8 - 1, 7)
+		marks.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		marks.draw.connect(func() -> void:
+			for i: int in line[2]:
+				marks.draw_colored_polygon([Vector2(i * 8, 7), Vector2(i * 8 + 7, 7), Vector2(i * 8 + 3.5, 0)], GOLD))
+		row.add_child(marks)
+	return row
 
 
 static func _stat_line(stat: String, value: float, short := false) -> String:
@@ -756,17 +774,18 @@ static func _stat_name(stat: String, short := false) -> String:
 	return Loc.t(Gems.STATS[stat].name)
 
 
-## Sub-stats in two columns, to save height.
+## Sub-stats close together, to save height. A gem without a set was never raised, so it has no triangles and its
+## lines fit two in a row, leaving room for the choice of a set.
 func _sub_grid(gem: Dictionary) -> GridContainer:
+	var wild := Gems.is_wild(gem)
 	var grid := GridContainer.new()
-	grid.columns = 2
+	grid.columns = 2 if wild else 1
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", -3)
 	for sub: Dictionary in gem.subs:
-		var text := _label(_stat_line(sub.stat, float(sub.value), true), 11, Color("bfe3a8"))
-		text.clip_text = true
-		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(text)
+		var line := _gem_line([_stat_line(sub.stat, float(sub.value), wild), Color("bfe3a8"), int(sub.get("ups", 0))], 11)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		grid.add_child(line)
 	return grid
 
 
@@ -1017,7 +1036,7 @@ func _fill_ring_gem(box: VBoxContainer, gem: Dictionary) -> void:
 		box.add_child(_gem_head(gem))
 		var lines := _gem_lines(gem)
 		for i in lines.size():
-			var line := _label(lines[i][0], 12 if i == 0 else 11, lines[i][1])
+			var line := _gem_line(lines[i], 12 if i == 0 else 11)
 			line.custom_minimum_size.y = 16
 			if i > 0 and i - 1 == _ring_flash:
 				_live.append(func() -> void: line.modulate = Color.WHITE.lerp(Color(2.2, 1.9, 1.0), clampf(1.0 - (Time.get_ticks_msec() - _forged) / 700.0, 0.0, 1.0)))
@@ -2601,7 +2620,7 @@ func _show_tip(entry: Dictionary) -> void:
 	else:
 		box.add_child(_gem_head(entry.gem))
 		for line in _gem_lines(entry.gem):
-			box.add_child(_label(line[0], 12, line[1]))
+			box.add_child(_gem_line(line, 12))
 		if entry.note != "":
 			box.add_child(_label(entry.note, 10, DIM))
 	_tip.add_child(box)
