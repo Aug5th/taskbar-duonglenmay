@@ -1725,12 +1725,12 @@ func top_chapter() -> int:
 	return Data.chapter(top_night())
 
 
-## Open the Treasure Box at this scene: gems, the first at least of the second rarity and the great boss's second at
-## least of the third, and gem dust.
+## Open the Treasure Box at this scene: gems, the first at least of the second rarity and a great boss's both at least
+## of the third, and gem dust.
 func roll_box(at: int) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for i in Gems.BOX_GEMS:
-		result.append(Gems.roll_drop(rng, at, 1 if i == 0 else 2 if Data.is_finale(at) else 0))
+		result.append(Gems.roll_drop(rng, at, 2 if Data.is_finale(at) else 1 if i == 0 else 0))
 	result.append({"kind": "dust", "count": Gems.BOX_DUST * Data.chapter(at)})
 	return result
 

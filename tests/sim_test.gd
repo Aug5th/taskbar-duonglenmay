@@ -248,7 +248,7 @@ func _test_gem_drops() -> void:
 		for i in 400:
 			var box := s.roll_box(night)
 			check_quiet(box.size() == 3 and box[2].kind == "dust" and box[2].count == 6 * Data.chapter(night), "hộp %d gồm 2 viên và Linh Sa" % night)
-			check_quiet(int(box[0].rarity) >= 1 and (not Data.is_finale(night) or int(box[1].rarity) >= 2), "phẩm tối thiểu của hộp %d" % night)
+			check_quiet(int(box[0].rarity) >= 1 and (not Data.is_finale(night) or box.slice(0, 2).all(func(gem: Dictionary) -> bool: return int(gem.rarity) >= 2)), "phẩm tối thiểu của hộp %d" % night)
 			for gem: Dictionary in box.slice(0, 2):
 				check_quiet(gem.suit in info.sets and int(gem.slot) in info.slots and int(gem.plus) == 0, "cảnh %d rơi đúng bộ và ô đã ghi" % night)
 				stars[int(gem.star)] = stars.get(int(gem.star), 0) + 1
