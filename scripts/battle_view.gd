@@ -10,8 +10,8 @@ const Alchemy := preload("res://scripts/alchemy.gd")
 const Tower := preload("res://scripts/tower.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
-const Gems := preload("res://scripts/gems.gd")
-const GemArt := preload("res://scripts/gem_art.gd")
+const Trophies := preload("res://scripts/trophies.gd")
+const TrophyArt := preload("res://scripts/trophy_art.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
 const Companions := preload("res://scripts/companions.gd")
 
@@ -39,6 +39,14 @@ const STREAK_TIME := 0.45
 const BOLT_TIME := 0.35
 const RIVER_TIME := 0.7
 const PILLAR_TIME := 2.6
+## Boss items: the picture floating up, the phantom boar crossing the field, an arrow in flight.
+const TROPHY := Color("ffc46a")
+const TROPHY_TIME := 1.1
+## The power of an awakened item: a golden glow, so that it stands out from what the item always does.
+const PEAK := Color("ffe27a")
+const PEAK_TIME := 1.4
+const BOAR_TIME := 0.7
+const ARROW_TIME := 0.35
 const NOTE_TIME := 2.4
 const SEVER_TIME := 0.7
 const CLEAVE_TIME := 1.3
@@ -130,9 +138,6 @@ const TITLE_STAGE := 1.9
 
 var _banner := ""
 var _banner_time := 0.0
-## The box being shown, and who in the team each item in it suits (-1 is nobody).
-var _fits_for: Array = []
-var _fits: Array = []
 ## The scene name being shown: {scene, big, small, foot} and how long it has been shown.
 var _title: Dictionary = {}
 var _title_time := 0.0
@@ -192,6 +197,8 @@ var _gloom := 0.0
 var _dark := 0.0
 ## How red the sky is before the heavenly fire, how blue around the dragon soul, and the soul fading away: {x, t}.
 var _omen := 0.0
+## How dark the abyssal lantern has made the field.
+var _lamp := 0.0
 var _soul := 0.0
 var _ascend: Dictionary = {}
 var _husks: Array[Dictionary] = []
@@ -379,7 +386,7 @@ func _show_secret_title(index: int, scene: int, stage: int) -> void:
 		}
 
 
-## dt is already multiplied by the x2 speed; real_dt is real time, used for text that must stay readable.
+## dt is already multiplied by the chosen speed; real_dt is real time, used for text that must stay readable.
 func advance(dt: float, real_dt: float) -> void:
 	_time += dt
 	for ally: Sim.Unit in _bonds.keys():
@@ -452,6 +459,7 @@ func advance(dt: float, real_dt: float) -> void:
 			# The lair is burning.
 			red = 0.45
 	_omen = move_toward(_omen, red, real_dt * 0.8)
+	_lamp = move_toward(_lamp, 1.0 if sim.is_dark() else 0.0, real_dt * 2.5)
 	_soul = move_toward(_soul, 1.0 if sim.enemies.any(func(foe: Sim.Unit) -> bool: return foe.turn == "longhon") else 0.0, real_dt * 1.2)
 	if not _ascend.is_empty():
 		_ascend.t += real_dt
@@ -470,7 +478,7 @@ func advance(dt: float, real_dt: float) -> void:
 		popup.t += dt
 		popup.pos.y -= 26.0 * dt
 	_popups = _popups.filter(func(p: Dictionary) -> bool: return p.t < p.life)
-	# Counted in real time so it stays readable at x2 speed; the boss intro hides it, so that time is not counted.
+	# Counted in real time so it stays readable at any speed; the boss intro hides it, so that time is not counted.
 	if not sim.phase in [Sim.Phase.INTRO, Sim.Phase.STELE]:
 		for hero: int in _notes.keys():
 			_notes[hero].t += real_dt
@@ -537,6 +545,10 @@ func _spray(dt: float) -> void:
 		if not unit.is_ally() and unit.buffs.has("haste"):
 			# The fish school has gone into a frenzy.
 			color = Color("ff5a4a")
+		if unit.buffs.has("spore"):
+			color = Color("d8a0c0")
+		elif unit.venom > 0:
+			color = Color("b07af0")
 		if unit.buffs.has("sand"):
 			color = Color("ffe2a0")
 		if unit.buffs.has("clean"):
@@ -1099,9 +1111,23 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			_burst(head + Vector2(0, 20), Color("ff9ac8"), 14, 100.0)
 		"shield":
 			_ring(unit.x, Color("8fe0ff"), 34.0, 0.6)
-		"echo":
-			_popup(head + Vector2(0, -6), Loc.t("BATTLE_ECHO"), Color("cdb0ff"), 11, 0.8)
-			_ring(unit.x, GemArt.color("hoan"), 30.0, 0.4)
+		"trophy":
+			# The picture of the item that has just helped, floating up. The same one not again while it still shows.
+			if not _flares.any(func(f: Dictionary) -> bool: return f.kind == "trophy" and f.id == info.id and f.unit == unit):
+				_flares.append({"kind": "trophy", "id": info.id, "unit": unit, "x": head.x, "y": maxf(head.y - 6.0, 22.0 - HEIGHT), "t": 0.0, "life": TROPHY_TIME, "seed": 0})
+			_ring(unit.x, TROPHY, 30.0, 0.4)
+		"peak":
+			_show_secret(unit, info.id, info.look)
+		"boar":
+			_flares.append({"kind": "boar", "x": unit.x, "t": 0.0, "life": BOAR_TIME, "seed": 1 if info.get("back", false) else 0})
+		"skyfire":
+			_shake = maxf(_shake, 0.7)
+			for foe in sim.enemies:
+				if not foe.dead and foe.x < Sim.WIDTH:
+					_flares.append({"kind": "geyser", "x": foe.x, "t": 0.0, "life": 0.5, "seed": 1})
+					_burst(Vector2(foe.x, -20.0 - foe.fly), FIRE, 10, 180.0)
+		"arrow":
+			_flares.append({"kind": "arrow", "x": unit.x, "y": -unit.fly - 20.0, "from": Vector2(info.from.x, -40.0), "t": 0.0, "life": ARROW_TIME, "seed": 0})
 		"bolt":
 			_flares.append({"kind": "bolt", "x": unit.x, "y": -unit.fly - 14.0, "t": 0.0, "life": BOLT_TIME, "seed": randi()})
 			_ring(unit.x, Color("ffe27a"), 34.0, 0.4)
@@ -1159,7 +1185,7 @@ func _on_event(kind: String, info: Dictionary) -> void:
 			_shake = 1.0
 			_burst(Vector2(BOX_X, -30), Color("fff0a8"), 34, 190.0)
 			for item: Dictionary in info.items:
-				var color: Color = RelicArt.RUNE if item.has("relic") else Alchemy.describe(item).color if item.has("kind") else Gems.rarity_color(int(item.rarity))
+				var color: Color = RelicArt.RUNE if item.has("relic") else _trophy_color(item.trophy) if item.has("trophy") else Alchemy.describe(item).color
 				_burst(Vector2(BOX_X, -30), color, 8, 150.0)
 		"wipe":
 			var lost := int(info.night)
@@ -1254,6 +1280,8 @@ func _draw() -> void:
 	_draw_scenery()
 	_draw_blood_moon()
 	_draw_omen()
+	if _lamp > 0.0:
+		_shroud(Color("04141c"), 0.5 * _lamp)
 	if _soul > 0.0:
 		_shroud(Color("0c1440"), 0.62 * _soul)
 	if _gloom > 0.0:
@@ -1353,11 +1381,15 @@ func _draw_units() -> void:
 	for unit in sim.enemies:
 		_draw_unit(unit)
 	for i in range(sim.heroes.size() - 1, -1, -1):
-		if not sim.heroes[i].dead:
+		if not sim.heroes[i].dead or sim.is_shade(sim.heroes[i]):
 			_draw_unit(sim.heroes[i])
+	for prop in sim.props:
+		_draw_unit(prop)
+	_draw_ghosts()
 	for pet in sim.pets:
 		_draw_unit(pet)
 	_draw_grudge()
+	_draw_curses()
 	if ahead:
 		# Out biting: in front of everyone.
 		_draw_mate()
@@ -1431,10 +1463,10 @@ func _draw_blooms(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
 		draw_circle(at, wide * 0.36, Color("ffe27a"))
 
 
-## The elder's paper wards, circling him.
-func _draw_wards(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
-	for i in unit.wards:
-		var angle := _time * 1.8 + i * TAU / unit.wards
+## The elder's paper wards, circling him; around a hero they come from his talisman.
+func _draw_wards(count: int, foot: Vector2, size: Vector2) -> void:
+	for i in count:
+		var angle := _time * 1.8 + i * TAU / count
 		var at := foot + Vector2(cos(angle) * size.x * 0.62, -size.y * 0.5 + sin(angle) * size.y * 0.16)
 		var lit := 0.72 + 0.28 * sin(angle)
 		var paper := Rect2(at + Vector2(-6, -13), Vector2(12, 26))
@@ -1924,7 +1956,6 @@ func _draw_cards(t: float) -> void:
 		var middle := Vector2(BOX_X, -30).lerp(Vector2(center + (i - (sim.box_items.size() - 1) * 0.5) * 136.0, -HEIGHT + card.y * 0.5 + 3.0), rise)
 		var stop := 0.9 + i * 0.6
 		var settled := since >= stop
-		var loot := item.has("kind")
 		var color := Color.WHITE
 		var icon: Texture2D
 		var title := ""
@@ -1939,7 +1970,15 @@ func _draw_cards(t: float) -> void:
 			title = Relics.title(index)
 			foot = Loc.t("LOOT_RELIC_FOOT") % (index + 1)
 			rare = true
-		elif loot:
+		elif item.has("trophy"):
+			# A boss always drops its own item, so nothing spins here: only how many copies counts.
+			var id: String = item.trophy
+			color = _trophy_color(id)
+			icon = TrophyArt.icon(id)
+			title = Trophies.title(id)
+			foot = _trophy_note(item)
+			rare = int(item.count) > 1 or not sim.state.trophies.has(id)
+		else:
 			var shown := item
 			if not settled and item.kind == "egg":
 				shown = {"kind": "egg", "id": int(since * 16.0) % Companions.SPECIES.size()}
@@ -1952,20 +1991,6 @@ func _draw_cards(t: float) -> void:
 			title = info.name
 			foot = "+" + Data.fmt(float(item.count)) if item.kind == "gold" else info.foot
 			rare = item.kind in ["recipe", "egg"]
-		else:
-			var rarity := int(item.rarity)
-			var kind: String = item.suit
-			var slot := int(item.slot)
-			if not settled:
-				var roll := int(since * 16.0) + i * 2
-				rarity = roll % (Gems.TOP_RARITY + 1)
-				kind = Gems.SETS.keys()[roll % Gems.SETS.size()]
-				slot = roll % Gems.SLOTS + 1
-			color = Gems.rarity_color(rarity)
-			icon = GemArt.icon(kind, slot)
-			title = Gems.title(item)
-			foot = Loc.t("GEM_CARD") % [int(item.star), Gems.rarity_name(rarity), slot]
-			rare = rarity >= 2
 		var pop := 1.0 + 0.14 * maxf(0.0, 1.0 - (since - stop) * 5.0) if settled else 1.0
 		var size := card * rise * pop
 		var rect := Rect2((middle - size * 0.5).round(), size)
@@ -1977,7 +2002,7 @@ func _draw_cards(t: float) -> void:
 		if rise < 0.98:
 			continue
 		# Eggs are taller than wide.
-		var shape := icon.get_size() * (32.0 if loot else 28.0) / maxf(icon.get_width(), icon.get_height())
+		var shape := icon.get_size() * 32.0 / maxf(icon.get_width(), icon.get_height())
 		draw_texture_rect(icon, Rect2((middle + Vector2(-shape.x * 0.5, 2.0 - shape.y)).round(), shape), false, Color(1, 1, 1, fade))
 		if settled:
 			var title_size := 12
@@ -1985,26 +2010,29 @@ func _draw_cards(t: float) -> void:
 				title_size -= 1
 			_text(middle + Vector2(0, 11), title, title_size, Color(Color.WHITE, fade))
 			_text(middle + Vector2(0, 25), foot, 11, Color(color, fade))
-			if not loot:
-				_mark_fit(i, item, rect, fade)
+			if int(item.get("count", 1)) > 1 and item.has("trophy"):
+				_corner(rect.position + Vector2(6, 13), "×%d" % int(item.count), Color(GOLD, fade))
 		else:
 			_text(middle + Vector2(0, 14), "? ? ?", 12, Color(color, fade))
 
 
-## If a gem would make someone in the team stronger, enhanced as far as the one they wear, write their name in the
-## card's corner.
-func _mark_fit(index: int, item: Dictionary, rect: Rect2, fade: float) -> void:
-	if not is_same(_fits_for, sim.box_items):
-		# Computed only once per box.
-		_fits_for = sim.box_items
-		_fits = sim.box_items.map(func(loot: Dictionary) -> int: return -1 if loot.has("kind") else sim.state.best_fit(loot))
-	var who: int = _fits[index] if index < _fits.size() else -1
-	if who < 0:
-		return
-	var tint := Color("a9f08f", fade)
-	var at := rect.position + Vector2(5, 13)
-	draw_colored_polygon([at + Vector2(0, -1), at + Vector2(7, -1), at + Vector2(3.5, -7)], tint)
-	_corner(at + Vector2(10, 0), Loc.t(Data.HEROES[who].name), tint)
+## The color of an item once the copies in this box count.
+func _trophy_color(id: String) -> Color:
+	return Trophies.rarity_color(maxi(0, sim.state.trophy_rarity(id)))
+
+
+## What the copies in this box do: a new item, a new rarity, or how far it is to the next one.
+func _trophy_note(item: Dictionary) -> String:
+	var id: String = item.trophy
+	if not sim.state.trophies.has(id):
+		return Loc.t("LOOT_TROPHY_NEW")
+	var next := sim.state.next_rarity(id)
+	var now := int(sim.state.trophies[id])
+	if next.is_empty() or not sim.state.trophy_room(id):
+		return Loc.t("LOOT_TROPHY_FULL")
+	if now + int(item.count) >= int(next.need) and int(next.chapter) == 0:
+		return Loc.t("LOOT_TROPHY_UP") % Trophies.rarity_name(next.rarity)
+	return "%d/%d" % [mini(now + int(item.count), int(next.need)), next.need]
 
 
 func _corner(at: Vector2, text: String, color: Color) -> void:
@@ -3800,8 +3828,100 @@ func _draw_zone(zone: Sim.Zone) -> void:
 				draw_circle(Vector2(x + bob * 7.0, -11.0 - bob * 5.0 - i % 3 * 7.0), 13.0 + i % 3 * 3.0, Color("7fb83a", 0.2 * fade))
 
 
+## Shows the power of an awakened item at work.
+func _show_secret(unit: Sim.Unit, id: String, look: String) -> void:
+	var middle := Vector2(unit.x, -unit.fly - 22.0)
+	if not _flares.any(func(f: Dictionary) -> bool: return f.kind == "peak" and f.id == id):
+		_flares.append({"kind": "peak", "id": id, "x": unit.x, "y": maxf(-unit.fly - 78.0, 24.0 - HEIGHT), "t": 0.0, "life": PEAK_TIME, "seed": 0})
+		_ring(unit.x, PEAK, 46.0, 0.5)
+	match look:
+		"claw":
+			_flares.append({"kind": "claw", "x": unit.x, "y": middle.y, "t": 0.0, "life": 0.4, "seed": 0})
+		"split":
+			_burst(middle, Color("8be05a"), 16, 130.0)
+		"ghost":
+			_burst(middle, Color("b8f0ff"), 20, 190.0)
+			_ring(unit.x, Color("b8f0ff"), 54.0, 0.4)
+		"flash":
+			for i in 3:
+				_ring(unit.x, Color("fffbe0"), 140.0 + i * 150.0, 0.5 + i * 0.15)
+		"bloom", "bats":
+			_burst(middle, Color("ff9ac8") if look == "bloom" else Color("c83a5a"), 22, 150.0)
+		"fall":
+			for foe in sim.enemies:
+				if not foe.dead and foe.x < Sim.WIDTH:
+					_burst(Vector2(foe.x, -24.0 - foe.fly), Color("e0a040"), 12, 110.0)
+		"dragon", "qilin":
+			_shake = 1.0
+			for foe in sim.enemies:
+				if not foe.dead and foe.x < Sim.WIDTH:
+					_flares.append({"kind": "geyser", "x": foe.x, "t": 0.0, "life": 0.5, "seed": 1})
+					_burst(Vector2(foe.x, -20.0 - foe.fly), FIRE, 14, 210.0)
+		"venom", "spores":
+			_ring(unit.x, Color("8affc0") if look == "venom" else Color("d8b0ff"), 150.0, 0.6)
+			_burst(middle, Color("8affc0") if look == "venom" else Color("d8b0ff"), 24, 220.0)
+		"shards", "spines":
+			_flares.append({"kind": "spikes", "x": unit.x, "y": middle.y, "reach": 150.0, "t": 0.0, "life": 0.45, "seed": 14})
+			_burst(middle, Color("ffe08a"), 18, 220.0)
+		"smash", "snap":
+			_shake = maxf(_shake, 0.6)
+			_burst(middle, Color("ffb04a"), 20, 200.0)
+			_ring(unit.x, FIRE, 50.0, 0.35)
+		"ink":
+			_burst(middle, Color("5a4a9a"), 24, 170.0)
+		"wind":
+			_ring(unit.x, Color("d8f4ff"), 90.0, 0.35)
+			_burst(middle, Color("d8f4ff"), 14, 240.0)
+		"talisman":
+			_burst(middle, Color("18d890"), 18, 170.0)
+		"curse":
+			_burst(middle, Color("f0505a"), 16, 130.0)
+		"bones":
+			_shake = maxf(_shake, 0.8)
+			_burst(middle, Color("fff8e4"), 30, 200.0)
+			_ring(unit.x, Color("ffd75e"), 80.0, 0.8)
+		"rise", "shed":
+			_burst(middle, PEAK, 16, 120.0)
+
+
 func _draw_flare(flare: Dictionary) -> void:
 	var fade: float = 1.0 - flare.t / flare.life
+	if flare.kind == "trophy":
+		var icon := TrophyArt.icon(flare.id)
+		var rise := 1.0 - pow(1.0 - minf(1.0, flare.t * 3.0), 3.0)
+		var spot := Vector2(flare.x, flare.y - 12.0 * rise)
+		draw_circle(spot, 15.0, Color(TROPHY, 0.22 * minf(1.0, fade * 2.0)))
+		draw_texture_rect(icon, Rect2((spot - Vector2(13, 13)).round(), Vector2(26, 26)), false, Color(1, 1, 1, minf(1.0, fade * 2.5)))
+		return
+	if flare.kind == "peak":
+		var swell := 1.0 - pow(1.0 - minf(1.0, flare.t * 4.0), 3.0)
+		var spot := Vector2(flare.x, flare.y)
+		for i in 8:
+			var ray := Vector2.from_angle(flare.t * 1.6 + i * TAU / 8.0)
+			draw_line(spot + ray * 15.0, spot + ray * (19.0 + 9.0 * swell), Color(PEAK, 0.8 * minf(1.0, fade * 2.0)), 2.0)
+		draw_circle(spot, 18.0 * swell, Color(PEAK, 0.35 * minf(1.0, fade * 2.0)))
+		draw_texture_rect(TrophyArt.icon(flare.id), Rect2((spot - Vector2(16, 16) * swell).round(), Vector2(32, 32) * swell), false, Color(1, 1, 1, minf(1.0, fade * 2.5)))
+		return
+	if flare.kind == "boar":
+		# The phantom boar crosses the whole field; seed 1 is the same boar on its way back.
+		var back: bool = flare.seed == 1
+		var run: float = lerpf(Sim.WIDTH + 80.0 if back else flare.x, -80.0 if back else Sim.WIDTH + 80.0, flare.t / flare.life)
+		var beasts := Sprites.frames("heo")
+		var beast: Texture2D = beasts[int(flare.t * 16.0) % beasts.size()]
+		var size: Vector2 = beast.get_size() * 4.0
+		for i in 3:
+			# Enemies face left, so it is mirrored to charge right.
+			var rect := Rect2((Vector2(run - i * (-20.0 if back else 20.0), 4.0) - Vector2(size.x * 0.5, size.y)).round(), Vector2(size.x if back else -size.x, size.y))
+			draw_texture_rect(beast, rect, false, Color(0.6, 0.85, 1.0, (0.75 - i * 0.25) * minf(1.0, fade * 4.0)))
+		return
+	if flare.kind == "arrow":
+		var flown := minf(1.0, flare.t / flare.life * 2.0)
+		var goal := Vector2(flare.x, flare.y)
+		var tip: Vector2 = flare.from.lerp(goal, flown)
+		var tail: Vector2 = flare.from.lerp(goal, maxf(0.0, flown - 0.35))
+		draw_line(tail, tip, Color("4fd08a", fade * 0.7), 6.0)
+		draw_line(tail, tip, Color("f4fff8", fade), 2.0)
+		return
 	if flare.kind == "toss":
 		_draw_toss(flare)
 		return
@@ -4178,6 +4298,8 @@ func _draw_unit(unit: Sim.Unit) -> void:
 	var tone := Color(Color.WHITE if white else unit.tint, 0.12 if split else 0.4 if unit.hidden > 0.0 else 1.0)
 	if unit.last > 0.0:
 		tone = Color(1.0, 0.32, 0.28)
+	if unit.dead:
+		tone = Color(0.55, 0.5, 1.0, 0.5 + 0.12 * sin(_time * 7.0))
 	if unit.fuse > 0.0:
 		tone = tone.lerp(Color("ff7a5a"), swell * (0.35 + 0.35 * sin(_time * (12.0 + swell * 30.0))))
 	if unit.rolling:
@@ -4203,7 +4325,7 @@ func _draw_unit(unit: Sim.Unit) -> void:
 	if unit.blooms > 0:
 		_draw_blooms(unit, foot, size)
 	if unit.wards > 0:
-		_draw_wards(unit, foot, size)
+		_draw_wards(unit.wards, foot, size)
 	if unit.buff("spikes") > 0.0:
 		# Spiked armor: spikes circling the body.
 		var middle := foot + Vector2(0, -size.y * 0.5)
@@ -4254,7 +4376,10 @@ func _draw_unit(unit: Sim.Unit) -> void:
 		for i in 3:
 			var angle := _time * 6.0 + i * TAU / 3.0
 			draw_rect(Rect2(foot + Vector2(cos(angle) * 14.0, -size.y - 4.0 + sin(angle) * 4.0), Vector2(4, 4)), Color("ffe27a"))
-	_draw_bar(unit, foot.y - size.y - 1.0)
+	if not unit.kit.is_empty():
+		_draw_kit(unit, foot, size)
+	if not unit.dead:
+		_draw_bar(unit, foot.y - size.y - 1.0)
 
 
 func _draw_bar(unit: Sim.Unit, y: float) -> void:
@@ -4315,6 +4440,72 @@ func _draw_forge_work(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
 	draw_colored_polygon([at + Vector2(-17, -21), at + Vector2(16, -21), at + Vector2(12, -13), at + Vector2(6, -11), at + Vector2(10, 1), at + Vector2(-10, 1), at + Vector2(-6, -11), at + Vector2(-10, -13)], INK)
 	draw_colored_polygon([at + Vector2(-14, -19), at + Vector2(13, -19), at + Vector2(10, -15), at + Vector2(4, -12), at + Vector2(7, -1), at + Vector2(-7, -1), at + Vector2(-4, -12), at + Vector2(-8, -15)], Color("5a5668"))
 	draw_rect(Rect2(at + Vector2(-9, -23), Vector2(18, 4)), Color("ffb03a").lerp(Color("fff3a0"), 0.5 + 0.5 * sin(_time * 12.0)))
+
+
+# --- Boss items ---------------------------------------------------------------
+
+## What a hero's items look like while they work: talismans, scales, a totem, a hot hammer, tails, the hungry worm.
+func _draw_kit(unit: Sim.Unit, foot: Vector2, size: Vector2) -> void:
+	var middle := foot + Vector2(0, -size.y * 0.5)
+	if unit.charms > 0:
+		for i in unit.charms:
+			var angle := _time * 1.8 + i * TAU / 3.0
+			var at := middle + Vector2(cos(angle) * size.x * 0.6, sin(angle) * 7.0)
+			draw_rect(Rect2(at - Vector2(4, 7), Vector2(8, 14)), INK)
+			draw_rect(Rect2(at - Vector2(3, 6), Vector2(6, 12)), Color("f0e6c0").darkened(0.25 - 0.25 * sin(angle)))
+			draw_rect(Rect2(at - Vector2(1, 4), Vector2(2, 8)), Color("18a880"))
+	if unit.plate > 0.0:
+		var whole := unit.plate / maxf(1.0, sim.full_plate(unit))
+		for i in int(ceilf(whole * 6.0)):
+			var at := middle + Vector2((i % 3 - 1) * size.x * 0.26, (floorf(i / 3.0) - 0.4) * size.y * 0.3)
+			draw_arc(at, 5.0, 0.0, PI, 8, INK, 4.0)
+			draw_arc(at, 5.0, 0.0, PI, 8, Color("f0b840"), 2.0)
+	if not unit.heats.is_empty():
+		var hot := minf(1.6, unit.heats.size() / 4.0)
+		var hand := middle + Vector2(unit.facing * size.x * 0.38, 0)
+		draw_circle(hand, 6.0 + 6.0 * hot + sin(_time * 9.0), Color("ff7a2a", 0.25 + 0.3 * hot))
+		draw_circle(hand, 3.0 + 3.0 * hot, Color("ffe27a", 0.4 + 0.4 * hot))
+	if unit.totem > 0.0:
+		var at := Vector2(unit.x - 22.0, 0)
+		draw_rect(Rect2(at + Vector2(-5, -30), Vector2(10, 30)), INK)
+		draw_rect(Rect2(at + Vector2(-4, -29), Vector2(8, 28)), Color("a87444"))
+		for row in 2:
+			draw_rect(Rect2(at + Vector2(-3, -25 + row * 12), Vector2(2, 3)), Color("ff6a5a"))
+			draw_rect(Rect2(at + Vector2(1, -25 + row * 12), Vector2(2, 3)), Color("ff6a5a"))
+	if unit.item("viemho") > 0.0:
+		for i in sim.tails:
+			var at := foot + Vector2(-unit.facing * (size.x * 0.42 + i * 9.0), -13.0 + sin(_time * 3.0 + i) * 1.5)
+			draw_texture_rect(TrophyArt.icon("viemho"), Rect2((at - Vector2(9, 9)).round(), Vector2(18, 18)), false)
+	if unit.item("thulao") > 0.0:
+		for i in sim.flowers:
+			var at := foot + Vector2((i - 1) * 9.0, -size.y - 14.0 + sin(_time * 3.0 + i) * 1.5)
+			draw_circle(at, 4.5, Color("ff8a3c"))
+			draw_circle(at, 2.0, Color("ffe27a"))
+	if sim.is_bare(unit):
+		_draw_fury(unit, foot, size, [Color("e0503a"), Color("ffd75e"), Color("fff8e4")])
+
+
+## Ghosts of slain enemies floating behind the one who wears the tiger pendant.
+func _draw_ghosts() -> void:
+	for i in sim.ghosts.size():
+		var ghost: Dictionary = sim.ghosts[i]
+		var texture := Sprites.frames("matranh")[0]
+		var size := texture.get_size() * 1.2
+		var at := Vector2(ghost.source.x - 24.0 - i * 20.0, -30.0 - (i % 2) * 12.0 + sin(_time * 3.0 + i * 2.0) * 4.0)
+		draw_texture_rect(texture, Rect2((at - size * 0.5).round(), Vector2(-size.x, size.y)), false, Color(0.8, 1.0, 1.0, 0.7 * minf(1.0, ghost.left)))
+
+
+## The weeping mark over whoever the red silk has chosen, closing until it bursts.
+func _draw_curses() -> void:
+	for unit in sim.heroes:
+		if unit.cursed == null or unit.cursed.dead:
+			continue
+		var at := Vector2(unit.cursed.x, -unit.cursed.fly - 62.0 + sin(_time * 4.0) * 1.5)
+		var left := clampf(unit.cursed_left / Trophies.RULES.curse_time, 0.0, 1.0)
+		draw_circle(at, 9.0, Color("3a0814", 0.8))
+		draw_arc(at, 9.0, -PI * 0.5, -PI * 0.5 + TAU * left, 24, Color("f0505a"), 2.5)
+		draw_circle(at + Vector2(0, 1), 3.0, Color("ffb0b8"))
+		draw_colored_polygon([at + Vector2(-3, 0), at + Vector2(0, -6), at + Vector2(3, 0)], Color("ffb0b8"))
 
 
 ## The heavenly fire gathering, or the heat of a bare core: the sky glows red and embers fall.

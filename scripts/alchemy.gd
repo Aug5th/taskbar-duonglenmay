@@ -6,8 +6,9 @@ extends RefCounted
 const Data := preload("res://scripts/data.gd")
 const Loc := preload("res://scripts/loc.gd")
 const Companions := preload("res://scripts/companions.gd")
-## Color of gem dust.
+## Colors of Spirit Sand and boss essence.
 const DUST := Color("ffd98a")
+const ESSENCE := Color("ff7a9a")
 const SCENES := 5
 const STAGES := 3
 ## Extra difficulty after each scene within the same secret realm.
@@ -239,6 +240,8 @@ static func describe(loot: Dictionary) -> Dictionary:
 			return {"name": Loc.t("LOOT_EGG") % Loc.t(pet.name), "foot": Loc.t("UI_PEN"), "color": Color(pet.color), "icon": "egg_" + pet.id, "tint": pet.color}
 		"pill":
 			return {"name": Loc.t(PILLS[id].name), "foot": Loc.t("UI_POCKET_PILLS"), "color": Color(PILLS[id].color), "icon": "pill", "tint": PILLS[id].color}
+		"essence":
+			return {"name": Loc.t("LOOT_ESSENCE"), "foot": _amount(loot, "LOOT_ESSENCE_FOOT"), "color": ESSENCE, "icon": "essence", "tint": ESSENCE.to_html(false)}
 	return {"name": Loc.t("UI_STAT_GOLD"), "foot": "", "color": Color("6fe0e0"), "icon": "coin", "tint": "6fe0e0"}
 
 

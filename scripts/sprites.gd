@@ -1177,6 +1177,11 @@ static func goods_icon(icon: String, tint: String) -> Texture2D:
 	return _cache[key]
 
 
+## A picture from rows of characters, with the usual dark outline.
+static func draw_rows(rows: Array, palette: Dictionary) -> Texture2D:
+	return _build(rows, palette, false, true)
+
+
 static func _build(rows: Array, palette: Dictionary, white: bool, outlined: bool, side := 0) -> Texture2D:
 	var width := side
 	for row: String in rows:

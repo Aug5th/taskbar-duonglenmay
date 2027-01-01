@@ -2,10 +2,9 @@ extends SceneTree
 ## Measures the progression pace of the whole journey: how many boxes must be farmed to clear each scene, and how long it takes.
 ## Run: godot --headless --path . --script res://tests/campaign.gd -- --from=1 --to=10 --team=0 --seed=1
 ## Real battles only run when trying a new scene. Re-farming cleared scenes only counts the rewards
-## (experience, spirit stones, real item boxes) and adds the time of that scene's winning run, because the result hardly changes.
+## (experience, spirit stones, real boxes) and adds the time of that scene's winning run, because the result hardly changes.
 ## --relics=0: carry no treasures, for comparison. --save=0: don't record the state for the next run.
-## Add --final=N: only measure the win rate at scene --to of a fully maxed team with N Heaven gems of 18, the rest
-## Earth, all enhanced to --plus.
+## Add --final=N: only measure the win rate at scene --to of a fully maxed team whose items have N copies each.
 ## --from greater than 1 starts from the state the previous run left on reaching that scene
 ## (user://camp_<team>_<seed>_<scene>.json); if missing, take seed 1's; if that is missing too, guess with
 ## _arrive. This lets several segments run in parallel; repeat a few passes and the figures match up.
@@ -16,7 +15,7 @@ const Skills := preload("res://scripts/skills.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
-const Gems := preload("res://scripts/gems.gd")
+const Trophies := preload("res://scripts/trophies.gd")
 
 const TEAMS: Array = [[3, 4, 1], [0, 1, 2], [0, 3, 2], [3, 1, 2], [0, 4, 1], [5, 2, 4], [5, 1, 3], [5, 2, 0]]
 const DT := 1.0 / 20.0
@@ -32,7 +31,7 @@ var use_relics := true
 
 
 func _initialize() -> void:
-	var opt := {"from": 1, "to": 10, "team": 0, "seed": 1, "limit": 300, "final": -1, "plus": 12, "relics": 1, "save": 1}
+	var opt := {"from": 1, "to": 10, "team": 0, "seed": 1, "limit": 300, "final": -1, "relics": 1, "save": 1}
 	for arg in OS.get_cmdline_user_args():
 		var part := arg.trim_prefix("--").split("=")
 		if opt.has(part[0]):
@@ -85,13 +84,12 @@ func _initialize() -> void:
 			@warning_ignore("integer_division")
 			for i in RETRY + runs / 6:
 				runs += 1
-				_farm(maxi(1, night - 1), kills, minutes)
+				_farm(_ground(night), kills, minutes)
 			_visit()
 		total += runs + 1
-		var worn := _worn()
-		print("%s | %5s | cày %3d hộp, %d lần thử | %5.1fh tổng %6.1fh | qua cảnh %4.1fp trùm %3ds | cấp %d luyện %d | ngọc %s, %.1f sao +%.1f, %d/18 đủ bộ, túi %d" % [
+		print("%s | %5s | cày %3d hộp, %d lần thử | %5.1fh tổng %6.1fh | qua cảnh %4.1fp trùm %3ds | cấp %d luyện %d | ô %s, phẩm %s" % [
 			tag, Data.scene_label(night), runs, tries, (clock - start) / 60.0, clock / 60.0, minutes, _last_boss,
-			s.heroes[team[0]].level, s.heroes[team[0]].train, worn.rarity, worn.star, worn.plus, worn.working, s.bag.size()])
+			s.heroes[team[0]].level, s.heroes[team[0]].train, s.ranks.values(), _rarities()])
 		if runs >= int(opt.limit):
 			print(tag, " KẸT ở ", Data.scene_label(night))
 			break
@@ -102,8 +100,8 @@ func _initialize() -> void:
 	quit()
 
 
-## Rate of killing the final great boss for a team at the top (level, training, skills), wearing `final` Heaven
-## gems, the rest Earth.
+## Rate of killing the final great boss for a team at the top (level, training, skills, slots), with `final` copies of
+## every item found before it.
 func _final(opt: Dictionary) -> void:
 	var wins := 0
 	var minutes := 0.0
@@ -113,17 +111,13 @@ func _final(opt: Dictionary) -> void:
 			s.heroes[i].level = Data.level_cap(Data.REALMS.size() - 1)
 			s.heroes[i].realm = Data.REALMS.size() - 1
 			s.heroes[i].train = Data.MAX_TRAIN
-			_dress(i, Gems.STARS, 3, int(opt.plus))
-		for piece in int(opt.final):
-			@warning_ignore("integer_division")
-			var gem: Dictionary = s.heroes[team[piece / Gems.SLOTS]].gems[piece % Gems.SLOTS]
-			s.heroes[team[piece / Gems.SLOTS]].gems[piece % Gems.SLOTS] = Gems.make(s.rng, gem.suit, gem.slot, Gems.STARS, Gems.TOP_RARITY, int(opt.plus), gem.main)
+		_stock(int(opt.to) - 1, int(opt.final))
 		_spend()
 		var fight := _attempt(int(opt.to))
 		if fight.won:
 			wins += 1
 			minutes += _last_boss
-	print("CUỐI %s đội %d · %d viên Thiên +%d: thắng %d/%d%s" % [Data.scene_label(int(opt.to)), opt.team, opt.final, opt.plus, wins, tries, ", trùm %ds" % int(minutes / wins) if wins > 0 else ""])
+	print("CUỐI %s đội %d · mỗi món %d bản: thắng %d/%d%s" % [Data.scene_label(int(opt.to)), opt.team, opt.final, wins, tries, ", trùm %ds" % int(minutes / wins) if wins > 0 else ""])
 	quit()
 
 
@@ -136,17 +130,16 @@ static func _camp(opt: Dictionary, night: int) -> String:
 	return "user://camp_%d_%d_%d.json" % [opt.team, opt.seed, night]
 
 
-## A player who has just reached scene `night`: levels, training ranks and gear as if played straight through from the start.
+## A player who has just reached scene `night`: levels, training ranks and items as if played straight through from the start.
 func _arrive(night: int) -> void:
 	var d := Data.depth(night, 1)
-	var chapter := Data.chapter(night)
 	for i in s.heroes.size():
 		var level := clampi(d - 6, 1, 270)
 		s.heroes[i].level = level
 		s.heroes[i].realm = clampi((level - 1) / 30, 0, 8)
 		s.heroes[i].train = clampi(roundi(37 + d * 0.76), 0, Data.MAX_TRAIN)
-		_dress(i, maxi(1, chapter - 1), 1, mini(Gems.MAX_PLUS, 2 * chapter))
 	s.best_depth = d
+	_stock(night - 1, 4)
 	_spend()
 
 
@@ -202,46 +195,51 @@ func _farm(night: int, kills: float, minutes: float) -> void:
 		s.add_xp(i, kills * Data.enemy_xp(d) * (1.0 if i in team else Data.BENCH_XP))
 	s.add_pet_kills(_last_count)
 	for item in s.roll_box(night):
-		if item.has("kind"):
-			s.gain_loot(item)
-		else:
-			s.gain_gem(item)
+		s.gain_loot(item)
 	clock += minutes
+
+
+## Where to farm before trying scene `night`: the boss of the last six scenes whose item pays most for one more box,
+## which is how much the team would gain from its next rarity over the copies that still takes.
+func _ground(night: int) -> int:
+	var last := maxi(1, night - 1)
+	var best := last
+	var most := 0.0
+	for at in range(last, maxi(0, last - 6), -1):
+		var id := Data.boss_kind(at)
+		var next := s.next_rarity(id)
+		if next.is_empty() or int(next.chapter) > 0:
+			continue
+		var fit: Array = Trophies.ITEMS[id].suits
+		var worth: float = fit.max() * (1.0 if s.trophy_holder(id) in team else 0.5) / float(int(next.need) - int(s.trophies.get(id, 0)))
+		if worth > most:
+			most = worth
+			best = at
+	return best
 
 
 ## Everything automatic that a player away from the screen would leave on.
 func _set_autos() -> void:
-	s.settings.auto_merge = [true, true, false, false]
 	s.settings.auto_equip = true
 	s.settings.auto_raise = true
 
 
-## Six gems that suit this hero.
-func _dress(index: int, star: int, rarity: int, plus: int) -> void:
-	var id: String = Data.HEROES[index].id
-	for at in Gems.SLOTS:
-		s.heroes[index].gems[at] = Gems.make(s.rng, Gems.KITS[id][at], at + 1, star, rarity, plus, Gems.KIT_MAINS[1 if id in ["thuan", "quyen"] else 0][at])
+## The items and slot levels of a player who has cleared this many scenes, with this many copies from each boss.
+func _stock(cleared: int, copies: int) -> void:
+	for slot in Trophies.SLOTS:
+		s.ranks[slot] = cleared
+	s.trophies = {}
+	for night in range(1, cleared + 1):
+		var id := Data.boss_kind(night)
+		s.trophies[id] = mini(maxi(copies, int(s.trophies.get(id, 0))), Trophies.room(s.top_chapter()))
+	s._dress(team)
 
 
-## Chooses gems the way a player who looks at the comparison does: at equal level, then breaks up what is left over
-## and puts the dust into the new ones.
-func _sort_gems() -> void:
-	var total := 0
-	for i in team:
-		for gem: Dictionary in s.heroes[i].gems:
-			total += int(gem.get("plus", 0))
-	@warning_ignore("integer_division")
-	s.form_up(team, maxi(6, total / (team.size() * Gems.SLOTS)))
-	var chapter := s.top_chapter()
-	s.scrap(s.bag.filter(func(gem: Dictionary) -> bool:
-		return int(gem.plus) >= 3 or int(gem.star) < chapter - 1 or (int(gem.star) < chapter and int(gem.rarity) < 2)))
-	s.set_auto_raise(true)
-
-
-## The player drops by: spends all spirit stones training the lowest hero first, sorts gems, spends points, breaks
+## The player drops by: spends all spirit stones training the lowest hero first, hands out items, spends points, breaks
 ## through.
 func _visit() -> void:
-	_sort_gems()
+	s.dress_team()
+	s.set_auto_rank(true)
 	while true:
 		var low: int = team[0]
 		for i in team:
@@ -304,17 +302,9 @@ func _spend() -> void:
 			s.heroes[i].ult = ult
 
 
-func _worn() -> Dictionary:
+## How many items have reached each rarity.
+func _rarities() -> String:
 	var count := [0, 0, 0, 0, 0]
-	var star := 0.0
-	var plus := 0.0
-	var working := 0
-	for i in team:
-		working += Gems.working(s.heroes[i].gems).count(true)
-		for gem: Dictionary in s.heroes[i].gems:
-			if not gem.is_empty():
-				count[int(gem.rarity)] += 1
-				star += int(gem.star)
-				plus += int(gem.plus)
-	var held := maxi(1, count[0] + count[1] + count[2] + count[3] + count[4])
-	return {"rarity": "/".join(count.map(func(n: int) -> String: return str(n))), "star": star / held, "plus": plus / held, "working": working}
+	for id: String in s.trophies:
+		count[s.trophy_rarity(id)] += 1
+	return "/".join(count.map(func(n: int) -> String: return str(n)))

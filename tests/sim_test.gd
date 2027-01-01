@@ -3,7 +3,7 @@ extends SceneTree
 ## Checks the logic, then quickly simulates 60 minutes of play to view progress.
 ## Add "-- --only=logic", "-- --only=7" (seed number) or "-- --only=teams" to run each part separately
 ## in parallel. "--only=teams-N" runs only part N (0..3) of the team lineups,
-## "--only=teams-N/M" part N of M.
+## "--only=teams-N/M" part N of M. "--only=logic-N/M" does the same for the logic checks.
 ## "--only=path-N" plays through all of realm N (0..4) to measure breakthrough time; runs only when named.
 
 const Data := preload("res://scripts/data.gd")
@@ -13,8 +13,8 @@ const Sim := preload("res://scripts/battle_sim.gd")
 const Sprites := preload("res://scripts/sprites.gd")
 const Skills := preload("res://scripts/skills.gd")
 const SkillArt := preload("res://scripts/skill_art.gd")
-const Gems := preload("res://scripts/gems.gd")
-const GemArt := preload("res://scripts/gem_art.gd")
+const Trophies := preload("res://scripts/trophies.gd")
+const TrophyArt := preload("res://scripts/trophy_art.gd")
 const Alchemy := preload("res://scripts/alchemy.gd")
 const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
@@ -43,98 +43,29 @@ func _initialize() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			only = arg.trim_prefix("--only=")
-	if only in ["", "logic"]:
-		_test_sounds()
-		_test_gem_rules()
-		_test_gem_drops()
-		_test_gem_looks()
-		_test_gem_stats()
-		_test_gem_raise()
-		_test_gem_wear()
-		_test_gem_form()
-		_test_gem_merge()
-		_test_gem_scrap()
-		_test_gem_tower()
-		_test_gem_save()
-		_test_old_gear()
-		_test_gem_battle()
-		_test_auto_train()
-		_test_limits()
-		_test_save()
-		_test_stages()
-		_test_chapters()
-		_test_boss_skills()
-		_test_stage_plans()
-		_test_boss_stages()
-		_test_tiger_stages()
-		_test_night_stages()
-		_test_sand_stages()
-		_test_sea_stages()
-		_test_wood_stages()
-		_test_fire_stages()
-		_test_box()
-		_test_reach()
-		_test_team()
-		_test_assassin()
-		_test_summoner()
-		_test_theme()
-		_test_chase()
-		_test_skill_range()
-		_test_level_gain()
-		_test_late_balance()
-		_test_skill_data()
-		_test_skill_points()
-		_test_skill_save()
-		_test_actives()
-		_test_passives()
-		_test_realms()
-		_test_secret()
-		_test_new_realms()
-		_test_garden()
-		_test_field()
-		_test_merge_goods()
-		_test_sell_goods()
-		_test_alchemy_save()
-		_test_egg_drops()
-		_test_hatching()
-		_test_bloods()
-		_test_core_refund()
-		_test_pet_xp()
-		_test_pet_growth()
-		_test_pet_wash()
-		_test_pet_save()
-		_test_mate_pick()
-		_test_mate_auras()
-		_test_mate_skills()
-		_test_localization()
-		_test_desert()
-		_test_desert_traits()
-		_test_desert_bosses()
-		_test_ocean()
-		_test_ocean_traits()
-		_test_ocean_bosses()
-		_test_forest()
-		_test_forest_traits()
-		_test_forest_bosses()
-		_test_volcano()
-		_test_volcano_traits()
-		_test_volcano_bosses()
-		_test_finale()
-		_test_tower_data()
-		_test_tower_climb()
-		_test_tower_save()
-		_test_tower_battle()
-		_test_tower_laws()
-		_test_relic_data()
-		_test_stele()
-		_test_stele_save()
-		_test_relic_carry()
-		_test_relic_powers()
-		_test_legacy()
-		_test_ultimates()
-		_test_more_ultimates()
-		_test_trial()
-		_test_legacy_save()
+	var logic: Array[Callable] = [
+		_test_sounds, _test_trophy_data, _test_trophy_gain, _test_trophy_wear, _test_ranks, _test_trophy_save,
+		_test_trade_in, _test_trophy_powers, _test_awakening, _test_auto_train, _test_limits, _test_save, _test_stages, _test_chapters,
+		_test_boss_skills, _test_stage_plans, _test_boss_stages, _test_tiger_stages, _test_night_stages, _test_sand_stages,
+		_test_sea_stages, _test_wood_stages, _test_fire_stages, _test_box, _test_reach, _test_team, _test_assassin,
+		_test_summoner, _test_theme, _test_chase, _test_skill_range, _test_level_gain, _test_late_balance,
+		_test_skill_data, _test_skill_points, _test_skill_save, _test_actives, _test_passives, _test_realms, _test_secret,
+		_test_new_realms, _test_garden, _test_field, _test_merge_goods, _test_sell_goods, _test_alchemy_save,
+		_test_egg_drops, _test_hatching, _test_bloods, _test_core_refund, _test_pet_xp, _test_pet_growth, _test_pet_wash,
+		_test_pet_save, _test_mate_pick, _test_mate_auras, _test_mate_skills, _test_localization, _test_desert,
+		_test_desert_traits, _test_desert_bosses, _test_ocean, _test_ocean_traits, _test_ocean_bosses, _test_forest,
+		_test_forest_traits, _test_forest_bosses, _test_volcano, _test_volcano_traits, _test_volcano_bosses, _test_finale,
+		_test_tower_data, _test_tower_climb, _test_tower_save, _test_tower_battle, _test_tower_laws, _test_relic_data,
+		_test_stele, _test_stele_save, _test_relic_carry, _test_relic_powers, _test_legacy, _test_ultimates,
+		_test_more_ultimates, _test_trial, _test_legacy_save,
+	]
+	var share := only.trim_prefix("logic").trim_prefix("-").split("/")
+	for i in logic.size() if only == "" or only.begins_with("logic") else 0:
+		if share.size() < 2 or i % int(share[1]) == int(share[0]):
+			var from := Time.get_ticks_msec()
+			logic[i].call()
+			if Time.get_ticks_msec() - from > 20000:
+				print("  slow: %s %ds" % [logic[i].get_method(), (Time.get_ticks_msec() - from) / 1000])
 	for hero in Data.HEROES.size():
 		if only in ["", "trials", "trials-%d" % hero]:
 			_test_all_trials(hero)
@@ -152,574 +83,912 @@ func _initialize() -> void:
 	quit(mini(failures, 1))
 
 
-## Auto-train: off by default, only for the battle team, lowest first, never spends more than is held.
-## Dresses a hero in the six gems that suit them.
-func _dress(s: State, index: int, star: int, rarity: int, plus: int) -> void:
-	var id: String = Data.HEROES[index].id
-	var mains: Array = Gems.KIT_MAINS[1 if id in ["thuan", "quyen"] else 0]
-	for at in Gems.SLOTS:
-		s.heroes[index].gems[at] = Gems.make(s.rng, Gems.KITS[id][at], at + 1, star, rarity, plus, mains[at])
+# --- Boss items ------------------------------------------------------------
+
+## Gives the player what someone who has cleared this many scenes usually has: slots at the cap, the items of every
+## boss on the way, handed out to the team.
+func _dress(s: State, cleared: int, copies := 4) -> void:
+	for slot in Trophies.SLOTS:
+		s.ranks[slot] = cleared
+	s.trophies = {}
+	for night in range(1, cleared + 1):
+		var id := Data.boss_kind(night)
+		s.trophies[id] = mini(int(s.trophies.get(id, 0)) + copies, Trophies.NEED[-1])
+	s._dress(s.team)
 
 
-## Equal once written to a file and read back, where the last digits of a number may change.
-func _same_gems(a: Array, b: Array) -> bool:
-	return JSON.stringify(a) == JSON.stringify(b)
+## A player whose heroes wear items of any strength, to check exact numbers.
+class Kitted extends State:
+	var kits := {}
+
+	## Whether all of them are at the highest rarity.
+	var top := false
+
+	func hero_kit(index: int) -> Dictionary:
+		return kits.get(index, {})
+
+	func hero_peaks(index: int) -> Array[String]:
+		var result: Array[String] = []
+		result.assign(kits.get(index, {}).keys() if top else [])
+		return result
 
 
-## A gem without sub-stats, for exact numbers.
-func _plain(kind: String, slot: int, star := 6, plus := 12, main := "") -> Dictionary:
-	return {"suit": kind, "slot": slot, "star": star, "rarity": 0, "plus": plus, "main": main if main != "" else Gems.MAINS[slot - 1][0], "subs": [] as Array[Dictionary]}
+func _near(x: float, y: float, slack := 0.002) -> bool:
+	return absf(x - y) <= slack
 
 
-func _test_gem_rules() -> void:
-	var s := State.new()
-	s.rng.seed = 4
-	check(Gems.STARS == 6 and Gems.SETS.size() == 8 and Gems.MAINS.size() == Gems.SLOTS and is_equal_approx(Gems.CHANCES.reduce(func(sum: float, x: float) -> float: return sum + x, 0.0), 100.0), "6 sao, 8 bộ, 6 ô, tỉ lệ phẩm cộng lại đủ 100%")
-	check(is_equal_approx(Gems.star_scale(6), 1.0) and is_equal_approx(Gems.star_scale(1), 0.3), "sao cao hơn thì mạnh hơn")
-	check(is_equal_approx(Gems.main_value(_plain("cong", 1)), 36.0) and is_equal_approx(Gems.main_value(_plain("cong", 1, 6, 0)), 14.4), "chỉ số chính ở +12 và +0")
-	for rarity in Gems.TOP_RARITY + 1:
-		for slot in range(1, 7):
-			var gem := Gems.make(s.rng, "son", slot, 3, rarity)
-			var stats: Array = gem.subs.map(func(sub: Dictionary) -> String: return sub.stat)
-			check(gem.subs.size() == rarity and gem.main in Gems.MAINS[slot - 1] and not gem.main in stats, "phẩm %d có sẵn %d dòng phụ, không trùng chỉ số chính" % [rarity, rarity])
-			for i in stats.size():
-				check(stats.count(stats[i]) == 1, "dòng phụ không trùng nhau")
-				var span: Array = Gems.STATS[stats[i]].sub
-				check(gem.subs[i].value >= span[0] * Gems.star_scale(3) - 0.006 and gem.subs[i].value <= span[1] * Gems.star_scale(3) + 0.006, "dòng phụ %s nằm trong khoảng: %s" % [stats[i], gem.subs[i].value])
-	# Every third level brings a new line, or raises one once there are four.
-	var gem := Gems.make(s.rng, "cong", 4, 6, 0)
-	for level in range(1, 13):
-		var before: Array = gem.subs.map(func(sub: Dictionary) -> float: return sub.value)
-		var at := Gems.level_up(s.rng, gem)
-		check((at >= 0) == (level % 3 == 0), "+%d %s dòng phụ" % [level, "có" if level % 3 == 0 else "không có"])
-		if at >= 0:
-			check(gem.subs.size() == mini(4, level / 3) and (at >= before.size() or gem.subs[at].value > before[at]), "+%d: thêm dòng, đủ 4 thì tăng dòng" % level)
-	# Whatever the rarity, +12 ends with four lines; the better ones have had more of them raised.
-	for rarity in Gems.TOP_RARITY + 1:
-		var full := Gems.make(s.rng, "cong", 1, 6, rarity)
-		var added := 0
-		for level in 12:
-			var had: int = full.subs.size()
-			added += int(Gems.level_up(s.rng, full) >= had)
-		check(full.subs.size() == 4 and added == 4 - rarity, "%s lên +12: thêm %d dòng, tăng %d lần" % [Gems.rarity_name(rarity), added, 4 - added])
-		var ups: Array = full.subs.map(func(sub: Dictionary) -> int: return sub.ups)
-		check(ups.reduce(func(sum: int, x: int) -> int: return sum + x, 0) == rarity, "%s +12: đếm đủ %d lần vào dòng phụ: %s" % [Gems.rarity_name(rarity), rarity, ups])
-		check(_same_gems(Gems.clean(JSON.parse_string(JSON.stringify(full))).subs, full.subs), "lưu rồi mở lại vẫn nhớ số lần")
-	# Gems saved before raises were counted: worked out from the values.
-	for i in 400:
-		var known := Gems.make(s.rng, "cong", 1 + i % 6, 1 + i % 6, 1 + i % 4, 12)
-		var old := known.duplicate(true)
-		for sub: Dictionary in old.subs:
-			sub.erase("ups")
-		check_quiet(_same_gems(Gems.clean(old).subs, known.subs), "ngọc cũ suy ra đúng số lần: %s, thật là %s" % [Gems.clean(old).subs, known.subs])
-	check(range(5).map(Gems.rarity_name) == ["Phàm", "Linh", "Bảo", "Địa", "Thiên"], "năm phẩm")
-	check(Gems.raise_cost(gem, 12, 0) == 111 * 6 and Gems.raise_cost(gem, 3, 0) == 36 and Gems.raise_cost(gem, 13) == 0, "giá cường hóa theo sao")
-	check(Gems.refund(gem) == roundi(666 * 0.8) and Gems.scrap_value(gem) == 6 + roundi(666 * 0.8), "tán trả lại 80% và thêm phần của phẩm")
-	check(Gems.next_stop({"plus": 0}) == 3 and Gems.next_stop({"plus": 3}) == 6 and Gems.next_stop({"plus": 11}) == 12, "mốc dòng phụ kế tiếp")
-	for bad: Variant in [null, 5, {}, {"slot": 7, "suit": "cong", "main": "atk_pct"}, {"slot": 1, "suit": "la", "main": "atk_pct"}, {"slot": 1, "suit": "cong", "main": "crit"}]:
-		check(Gems.clean(bad).is_empty(), "ngọc hỏng trong bản lưu thì bỏ: %s" % [bad])
-	var odd := Gems.clean({"slot": 2.0, "suit": "cong", "main": "haste", "star": 99, "rarity": 9, "plus": 50, "subs": [{"stat": "la", "value": 5}, {"stat": "hp_pct", "value": 3.0}]})
-	check(odd.star == 6 and odd.rarity == 4 and odd.plus == 12 and odd.subs.size() == 1, "số quá mức được đưa về giới hạn: %s" % odd)
-
-
-func _test_gem_drops() -> void:
-	for chapter in range(1, 7):
-		var seen := {}
-		for scene in range(1, 11):
-			var info := Gems.drops(chapter, scene)
-			check(info.stars.reduce(func(sum: int, entry: Array) -> int: return sum + int(entry[1]), 0) == 100, "%d-%d: tỉ lệ sao đủ 100%%" % [chapter, scene])
-			check(info.slots.size() == (6 if scene % 5 == 0 else 3) and (chapter == 1 or info.sets.size() == (8 if scene % 5 == 0 else 4)), "%d-%d: %s" % [chapter, scene, info])
-			check(info.stars[0][0] == chapter and (scene <= 5 and chapter > 1) == (info.stars.size() == 2), "%d-%d rơi đúng hạng sao" % [chapter, scene])
-			for kind: String in info.sets:
-				for slot: int in info.slots:
-					seen[[kind, slot]] = true
-					check(scene in Gems.scenes(chapter, kind, slot), "%d-%d có trong danh sách chỗ rơi" % [chapter, scene])
-		check(seen.size() == (24 if chapter == 1 else 48), "màn %d rơi đủ mọi bộ ở mọi ô: %d" % [chapter, seen.size()])
-	check(Gems.drops(5, 1) == Gems.drops(5, 6).merged({"stars": Gems.drops(5, 1).stars}, true) and Gems.drops(5, 3).sets == Gems.drops(5, 1).sets, "nửa sau màn lặp lại nếp của nửa đầu")
-	check(Gems.boxes_for(5, 3, "cong", 4) == 6.0 and Gems.boxes_for(5, 5, "cong", 4) == 24.0 and Gems.boxes_for(5, 3, "cong", 0) == 2.0, "số hộp trung bình")
-	# Real boxes match what the map says.
-	var s := State.new()
-	s.rng.seed = 8
-	var count := [0, 0, 0, 0, 0]
-	var total := 0
-	for night: int in [3, 24, 47, 50, 60]:
-		var info := Gems.drops(Data.chapter(night), Data.scene_of(night))
-		var stars := {}
-		for i in 400:
-			var box := s.roll_box(night)
-			check_quiet(box.size() == 3 and box[2].kind == "dust" and box[2].count == 6 * Data.chapter(night), "hộp %d gồm 2 viên và Linh Sa" % night)
-			check_quiet(int(box[0].rarity) >= 1 and (not Data.is_finale(night) or box.slice(0, 2).all(func(gem: Dictionary) -> bool: return int(gem.rarity) >= 2)), "phẩm tối thiểu của hộp %d" % night)
-			for gem: Dictionary in box.slice(0, 2):
-				check_quiet(gem.suit in info.sets and int(gem.slot) in info.slots and int(gem.plus) == 0, "cảnh %d rơi đúng bộ và ô đã ghi" % night)
-				stars[int(gem.star)] = stars.get(int(gem.star), 0) + 1
-			if not Data.is_finale(night):
-				count[int(box[1].rarity)] += 1
-				total += 1
-		check(stars.size() == info.stars.size() and stars.keys().all(func(star: int) -> bool: return info.stars.any(func(entry: Array) -> bool: return entry[0] == star)), "cảnh %d rơi đúng sao: %s" % [night, stars])
-	for rarity in 5:
-		check(absf(100.0 * count[rarity] / total - Gems.CHANCES[rarity]) < 4.0, "tỉ lệ phẩm %d: %.1f%%" % [rarity, 100.0 * count[rarity] / total])
-
-
-func _test_gem_looks() -> void:
+func _test_trophy_data() -> void:
+	check(Trophies.all().size() == 34 and Trophies.SLOTS.all(func(slot: String) -> bool: return Trophies.ITEMS.values().filter(func(item: Dictionary) -> bool: return item.slot == slot).size() >= 11), "34 món, chia đều ba ô")
+	var bosses := {}
+	for night in range(1, Data.LAST_NIGHT + 1):
+		bosses[Data.boss_kind(night)] = true
+	check(bosses.keys() == Trophies.all(), "trùm nào trên đường chính cũng có đúng một món, xếp theo thứ tự gặp")
 	var pictures := {}
-	for kind: String in Gems.SETS.keys() + [""]:
-		check(GemArt.SIGNS[kind].size() == 7 and GemArt.SIGNS[kind].all(func(row: String) -> bool: return row.length() == 7), "biểu tượng %s đúng cỡ" % kind)
-		for slot in 7:
-			var icon := GemArt.icon(kind, slot)
-			check(icon.get_size() == Vector2(14, 14), "hình %s ô %d đúng cỡ" % [kind, slot])
-			pictures[icon.get_image().get_data()] = true
-	check(pictures.size() == 9 * 7, "mỗi bộ, mỗi ô một hình riêng: %d" % pictures.size())
-	for id: String in Gems.KITS:
-		check(Data.HEROES.any(func(hero: Dictionary) -> bool: return hero.id == id) and Gems.KITS[id].size() == 6, "bộ gợi ý của %s" % id)
-		var six: Array = range(6).map(func(at: int) -> Dictionary: return _plain(Gems.KITS[id][at], at + 1))
-		check(Gems.working(six).all(func(on: bool) -> bool: return on), "bộ gợi ý của %s đủ bộ cả 6 ô" % id)
-	check(Gems.KITS.size() == Data.HEROES.size(), "nhân vật nào cũng có bộ gợi ý")
+	for id: String in Trophies.ITEMS:
+		var item: Dictionary = Trophies.ITEMS[id]
+		var steps := range(1, 5).map(func(i: int) -> float: return item.v[i] - item.v[i - 1])
+		check(item.v.size() == 5 and (steps.min() > 0.0 or steps.max() < 0.0), "%s: phẩm nào cũng khác phẩm trước, cùng một chiều" % id)
+		check(item.suits.size() == Data.HEROES.size() and item.suits.min() > 0.0, "%s có mức hợp cho mọi nhân vật" % id)
+		pictures[TrophyArt.icon(id).get_image().get_data().hex_encode()] = id
+		check(TrophyArt.icon(id, true) != TrophyArt.icon(id), "%s có hình bóng khi chưa có" % id)
+		for lang: String in ["VI", "EN"]:
+			Loc.use(lang)
+			for rarity in 5:
+				for text: String in [Trophies.title(id), Trophies.text(id, rarity), Trophies.short(id, rarity), Trophies.awakening(id)]:
+					check_quiet(text != "" and not text.contains("{") and not text.contains("TROPHY_"), "%s %s: %s" % [id, lang, text])
+			check(Trophies.text(id, 4).contains(Trophies.number(item.v[4])), "%s %s nói rõ con số của mình: %s" % [id, lang, Trophies.text(id, 4)])
+	Loc.use("VI")
+	check(pictures.size() == 34, "không hai món nào chung hình")
+	check(Trophies.number(2.5) == "2.5" and Trophies.number(40.0) == "40" and Trophies.amount("trungmau", 4) == "20s", "số viết gọn, có đơn vị")
+	check(Trophies.rarity(0, 6) == -1 and Trophies.rarity(1, 1) == 0 and Trophies.rarity(7, 1) == 1 and Trophies.rarity(8, 1) == 1 and Trophies.rarity(8, 2) == 2 and Trophies.rarity(40, 5) == 3 and Trophies.rarity(40, 6) == 4, "phẩm theo số bản và theo màn đã tới")
+	check(Trophies.room(1) == 8 and Trophies.room(2) == 18 and Trophies.room(4) == 40 and Trophies.room(6) == 40, "bản dư chỉ giữ tới phẩm sắp mở")
+	check(Trophies.rank_price(1) == 6 and Trophies.rank_price(10) == 24, "giá nâng ô")
 
 
-func _test_gem_stats() -> void:
-	var s := State.new()
-	var bare := s.hero_stats(1)
-	s.heroes[1].gems[0] = _plain("cong", 1)
-	check(is_equal_approx(s.hero_stats(1).atk, bare.atk * 1.36) and s.hero_stats(1).hp == bare.hp, "ngọc Công +36%")
-	for slot in [2, 4, 6]:
-		s.heroes[1].gems[slot - 1] = _plain("cong", slot, 6, 12, "hp_pct")
-	check(is_equal_approx(s.hero_stats(1).atk, bare.atk * 1.76) and is_equal_approx(s.hero_stats(1).hp, bare.hp * 2.08), "đủ 4 viên Cuồng Công thêm 40% Công")
-	s.heroes[1].gems[2] = _plain("sat", 3)
-	check(is_equal_approx(s.hero_stats(1).crit, bare.crit), "một viên Sát Ý chưa đủ bộ")
-	s.heroes[1].gems[4] = _plain("sat", 5)
-	var full := s.hero_stats(1)
-	check(is_equal_approx(full.crit, bare.crit + 0.1) and is_equal_approx(full.guard, 0.12), "đủ 2 viên Sát Ý, ô 5 giảm sát thương")
-	check(Gems.sets_of(s.heroes[1].gems) == [{"suit": "cong", "count": 4, "times": 1}, {"suit": "sat", "count": 2, "times": 1}], "đếm bộ")
-	var six := range(1, 7).map(func(slot: int) -> Dictionary: return _plain("son", slot))
-	check(Gems.sets_of(six)[0].times == 3 and is_equal_approx(Gems.bonus(six).hp_pct, 36.0 + 45.0), "bộ 2 viên lặp lại được ba lần")
-	check(Gems.suit_text("son") == "Máu +15%" and Gems.suit_text("son", 3) == "Máu +45%" and Gems.suit_text("the", 2).contains("+2% ") and Gems.suit_text("the", 2).contains("+24%"), "lời mô tả ghi đúng tổng khi lặp bộ: %s" % Gems.suit_text("the", 2))
-	check(Gems.suit_text("hoan").contains("50%") and Gems.suit_text("hoan").contains("Thiết Cốt") and Gems.suit_text("hoan").contains("25%"), "Liên Hoàn nói cả luật riêng của Thiết Cốt: %s" % Gems.suit_text("hoan"))
-	six[5] = _plain("ho", 6)
-	check(Gems.working(six) == ([true, true, true, true, false, false] as Array[bool]), "viên dư không góp vào bộ nào: %s" % [Gems.working(six)])
-	for kind: String in Gems.SETS:
-		var need := int(Gems.SETS[kind].need)
-		var plain := range(1, need + 1).map(func(slot: int) -> Dictionary: return _plain(kind, slot))
-		var mixed := plain.map(func(gem: Dictionary) -> Dictionary: return gem.merged({"suit": ""}, true))
-		check(State.power_of(s.stats_with(1, plain)) > State.power_of(s.stats_with(1, mixed)), "đủ bộ %s thì mạnh hơn" % kind)
-	# Damage cuts from the skill tree and the gems are taken one after the other.
-	check(is_equal_approx(State._join_guard(50.0, 20.0), 60.0) and is_equal_approx(s.battle_mods(1).guard, 12.0), "giảm sát thương không cộng thẳng: 50% rồi 20% là 60%")
-
-
-func _test_gem_raise() -> void:
-	var s := State.new()
-	s.rng.seed = 2
-	check(not s.settings.auto_raise, "chơi mới thì tự cường hóa tắt sẵn")
-	s.heroes[0].gems[0] = Gems.make(s.rng, "cong", 1, 2, 0)
-	check(s.raise(0, 1) == -2 and s.raise(0, 2) == -2, "hết Linh Sa hoặc ô trống thì không cường hóa được")
-	s.dust = 12
-	check(s.raise(0, 1) == -1 and s.raise(0, 1) == -1 and s.raise(0, 1) == 0 and s.dust == 0, "ba mức đầu tốn 4 mỗi mức, mức 3 thêm dòng đầu tiên")
-	s.dust = 1000000
-	while s.raise(0, 1) > -2:
-		pass
-	check(int(s.heroes[0].gems[0].plus) == 12, "dừng ở +12")
-	for i in s.team:
-		_dress(s, i, 2, 0, 0)
-	_dress(s, s.bench()[0], 2, 0, 0)
-	s.heroes[1].gems[3].plus = 2
-	s.dust = 4 * 17
-	s.set_auto_raise(true)
-	var levels: Array = []
-	for i in s.team:
-		levels.append_array(s.heroes[i].gems.map(func(gem: Dictionary) -> int: return int(gem.plus)))
-	check(levels.min() == 1 and levels.max() == 2 and s.dust == 0, "tự cường hóa nâng viên thấp nhất trước: %s" % [levels])
-	check(s.heroes[s.bench()[0]].gems.all(func(gem: Dictionary) -> bool: return int(gem.plus) == 0), "người đang nghỉ thì không tốn gì")
-	s.gain_loot({"kind": "dust", "count": 4})
-	check(s.dust == 0, "nhận Linh Sa là dùng tiếp")
-	s.set_auto_raise(false)
-	s.gain_loot({"kind": "dust", "count": 40})
-	check(s.dust == 40, "tắt thì để dành")
-
-
-func _test_gem_wear() -> void:
-	var s := State.new()
-	s.rng.seed = 2
-	s.settings.auto_equip = false
-	var old := _plain("cong", 1, 2, 6)
-	s.heroes[0].gems[0] = old
-	for i in Gems.BAG_SIZE:
-		s.bag.append(Gems.make(s.rng, "sat", 1 if i < 3 else 2, 2, 1))
-	check(not s.can_unequip(0, 1), "túi đầy thì chưa tháo được")
-	s.unequip(0, 1)
-	check(is_same(s.heroes[0].gems[0], old), "nên viên đang mặc vẫn ở nguyên")
-	var picked := s.bag[1]
-	s.equip_from_bag(0, 1)
-	check(is_same(s.heroes[0].gems[0], picked) and is_same(s.bag[1], old) and s.bag.size() == Gems.BAG_SIZE, "đổi viên thì viên cũ nằm đúng chỗ vừa lấy")
-	s.equip_from_bag(0, 1)
-	check(is_same(s.heroes[0].gems[0], old) and is_same(s.bag[1], picked), "bấm lại thì về như cũ")
-	s.bag.pop_back()
-	s.unequip(0, 1)
-	check(s.heroes[0].gems[0].is_empty() and is_same(s.bag[-1], old), "tháo ra thì vào túi")
-	s.bag.pop_front()
-	s.equip_from_bag(0, s.bag.size() - 1)
-	check(is_same(s.heroes[0].gems[0], old) and s.bag.size() == Gems.BAG_SIZE - 2, "mặc vào ô trống thì túi vơi một viên")
-	# A fresh gem is judged as if it were as enhanced as the worn one.
-	var fresh := _plain("cong", 1, 3, 0)
-	check(s.equip_gain(0, fresh) < 0.0 and s.fair_gain(0, fresh) > 0.0 and s.fair_plus(0, fresh) == 6 and int(fresh.plus) == 0, "viên +0 tốt hơn không bị chê oan, và không bị đổi mức")
-	check(s.best_fit(fresh) >= 0 and s.is_useful(fresh), "nên được coi là có ích")
-	# Breaking and completing sets.
-	for slot in 4:
-		s.heroes[1].gems[slot] = _plain("cong", slot + 1)
-	s.heroes[1].gems[4] = _plain("sat", 5)
-	check(s.set_change(1, _plain("sat", 6)) == {"lost": [], "won": ["sat"]} and s.set_change(1, _plain("sat", 1)) == {"lost": ["cong"], "won": ["sat"]}, "báo bộ nào vỡ, bộ nào đủ")
-	# Picked up with automatic wearing on.
-	var t := State.new()
-	t.rng.seed = 6
-	t.gain_gem(_plain("cong", 1, 1, 0))
-	check(t.bag.is_empty() and t.team.any(func(i: int) -> bool: return not t.heroes[i].gems[0].is_empty()), "nhặt được thì mặc cho người còn ô trống")
-	for i in 2:
-		t.gain_gem(_plain("cong", 1, 1, 0))
-	check(t.team.all(func(i: int) -> bool: return not t.heroes[i].gems[0].is_empty()) and t.bag.is_empty(), "ba viên cho ba người")
-	for i in t.team:
-		t.heroes[i].gems[0].plus = 6
-	t.gain_gem(_plain("cong", 1, 2, 0))
-	check(t.bag.size() == 1 and int(t.bag[0].star) == 2, "viên +0 chưa mạnh hơn viên +6 thì vào túi")
-	t.dust = 1000
-	t.settings.auto_raise = true
-	t.gain_gem(_plain("cong", 1, 2, 0))
-	var up: Array = t.team.filter(func(i: int) -> bool: return int(t.heroes[i].gems[0].star) == 2)
-	check(up.size() == 1 and int(t.heroes[up[0]].gems[0].plus) >= 6 and t.dust < 1000, "bật tự cường hóa thì nâng viên mới ngang viên cũ rồi mặc")
-	for i in 200:
-		t.settings.auto_equip = false
-		t.gain_gem(Gems.make(t.rng, "sat", 1 + i % 6, 1 + i % 3, i % 3))
-	check(t.bag.size() == Gems.BAG_SIZE and t.dust > 0, "túi đầy thì tán viên kém nhất, túi không vượt giới hạn")
-
-
-func _test_gem_form() -> void:
-	var s := State.new()
-	s.rng.seed = 12
-	s.settings.auto_equip = false
-	for i in 90:
-		s.bag.append(Gems.make(s.rng, Gems.SETS.keys()[i % 8], 1 + s.rng.randi() % 6, 3, Gems.roll_rarity(s.rng), 3 * (i % 3)))
-	s.bag.append(Gems.make(s.rng, "", 4, 6, 4))
-	var all := s.bag.duplicate()
-	var power: Array = s.team.map(func(i: int) -> float: return s.hero_power(i))
-	var gain := s.form_up(s.team)
-	check(gain > 0.3 and s.can_undo(), "lập bộ cả đội mạnh lên %.0f%%" % (gain * 100.0))
-	var held: Array = s.bag.duplicate()
-	for i in s.team:
-		held.append_array(s.heroes[i].gems)
-		check(s.heroes[i].gems.all(func(gem: Dictionary) -> bool: return not gem.is_empty() and not Gems.is_wild(gem)), "ai cũng đủ 6 viên, không ai mặc viên chưa định bộ")
-		check(Gems.working(s.heroes[i].gems).count(true) >= 4, "phần lớn các viên góp vào bộ: %s" % [Gems.sets_of(s.heroes[i].gems)])
-		for at in 6:
-			check(int(s.heroes[i].gems[at].slot) == at + 1, "viên nào vào đúng ô nấy")
-	check(held.size() == all.size() and all.all(func(gem: Dictionary) -> bool: return held.filter(func(other: Dictionary) -> bool: return is_same(gem, other)).size() == 1), "không mất và không nhân đôi viên nào")
-	check(s.form_up([s.team[0]]) >= 0.0, "lập lại cho một người thì không yếu đi")
-	var better := s.team.map(func(i: int) -> float: return s.hero_power(i))
-	for i in s.team.size():
-		check(better[i] > power[i], "người thứ %d mạnh hơn" % i)
-	# Taking it back, with a gem arriving in between.
-	var t := State.new()
-	t.rng.seed = 3
-	t.settings.auto_equip = false
-	var first := _plain("son", 1, 1, 0)
-	t.heroes[0].gems[0] = first
-	t.bag.assign([_plain("cong", 1), _plain("cong", 2)])
-	t.form_up(t.team)
-	check(t.can_undo() and t.bag.size() < 2, "có thay đổi")
-	t.gain_gem(_plain("ho", 3))
-	t.undo_form()
-	check(is_same(t.heroes[0].gems[0], first) and t.heroes[0].gems[1].is_empty() and t.bag.size() == 3 and not t.can_undo(), "hoàn tác thì về như cũ, viên mới nhặt vẫn còn")
-	t.form_up(t.team)
-	t.unequip(t.team.filter(func(i: int) -> bool: return not t.heroes[i].gems[0].is_empty())[0], 1)
-	check(not t.can_undo(), "tự tay đổi ngọc rồi thì thôi hoàn tác")
-	check(State.new().form_up([0, 1, 2]) == 0.0, "không có ngọc thì không đổi gì")
-
-
-func _test_gem_merge() -> void:
-	var s := State.new()
-	s.rng.seed = 5
-	s.settings.auto_equip = false
-	var three := [_plain("cong", 4, 3, 0, "crit"), _plain("cong", 4, 3, 0, "crit"), _plain("cong", 4, 3, 6, "crit")]
-	s.bag.assign(three)
-	check(s.merge([three[0], three[1]]).is_empty() and s.bag.size() == 3, "thiếu một viên thì không ghép")
-	var made := s.merge(three)
-	check(made.suit == "cong" and int(made.slot) == 4 and made.main == "crit" and int(made.star) == 3 and int(made.rarity) == 1 and int(made.plus) == 0 and made.subs.size() == 1, "ba viên giống nhau thì giữ bộ, ô và chỉ số chính: %s" % made)
-	check(s.bag.size() == 1 and is_same(s.bag[0], made) and s.dust == roundi(21 * 3 * 0.8), "trả lại 80% Linh Sa: %d" % s.dust)
-	check(s.merge([made, made, made]).is_empty(), "một viên không ghép với chính nó")
-	for other: Dictionary in [_plain("cong", 4, 2, 0, "crit"), made, _plain("", 4, 3, 0, "crit")]:
-		check(not Gems.can_merge([_plain("cong", 4, 3), _plain("cong", 4, 3), other]), "khác sao, khác phẩm hay chưa định bộ thì không ghép được")
-	check(not Gems.can_merge(range(3).map(func(_i: int) -> Dictionary: return Gems.make(s.rng, "cong", 1, 3, 4))), "phẩm Thiên thì không ghép nữa")
-	for i in 60:
-		var mixed := [_plain("cong", 2, 3, 0, "haste"), _plain("sat", 4, 3, 0, "crit"), _plain("cong", 5, 3, 0)]
-		var gem := Gems.merged(s.rng, mixed)
-		check_quiet(gem.main in Gems.MAINS[gem.slot - 1] and int(gem.slot) in [2, 4, 5] and gem.suit in ["cong", "sat"] and mixed.any(func(part: Dictionary) -> bool: return part.slot == gem.slot and part.main == gem.main), "ô và chỉ số chính đi cùng nhau: %s" % gem)
-	# Suggestions share as much as possible.
-	s.bag.assign([_plain("cong", 1, 3, 0), _plain("sat", 2, 3, 0, "hp_pct"), _plain("ho", 3, 3, 0), _plain("son", 4, 3, 0, "hp_pct"), _plain("son", 4, 3, 0, "hp_pct"), _plain("son", 4, 3, 0, "hp_pct")])
-	for i in s.team:
-		_dress(s, i, 6, 4, 12)
-	var pick := s.suggest_merge()
-	check(pick.size() == 3 and pick.all(func(gem: Dictionary) -> bool: return gem.suit == "son"), "chọn giúp ba viên giống nhau nhất")
-	s.bag.resize(2)
-	check(s.suggest_merge().is_empty(), "không đủ ba viên thì thôi")
-	# By itself: same set only, never enhanced gems, and chains upward.
-	s.bag.clear()
-	s.settings.auto_merge = [true, true, false, false]
-	for i in 9:
-		s.gain_gem(_plain("sat", 1 + i % 6, 2, 0))
-	check(s.bag.size() == 1 and int(s.bag[0].rarity) == 2 and s.bag[0].suit == "sat", "chín viên Phàm cùng bộ thành một viên Bảo: %s" % [s.bag.map(func(gem: Dictionary) -> int: return int(gem.rarity))])
-	s.bag.clear()
-	for kind: String in ["sat", "sat", "cong"]:
-		s.gain_gem(_plain(kind, 1, 2, 0))
-	s.gain_gem(_plain("sat", 1, 2, 3))
-	check(s.bag.size() == 4, "khác bộ hoặc đã cường hóa thì không tự ghép")
-
-
-func _test_gem_scrap() -> void:
+func _test_trophy_gain() -> void:
 	var s := State.new()
 	s.settings.auto_equip = false
-	for i in s.team:
-		_dress(s, i, 6, 4, 12)
-	s.best_depth = Data.depth(41, 1)
-	check(not s.settings.auto_scrap and s.spare_gems().is_empty(), "chơi mới thì không tự tán")
-	var kept := _plain("cong", 1, 1, 0)
-	s.bag.append(kept)
-	s.settings.auto_scrap = true
-	s.gain_gem(_plain("cong", 1, 1, 0))
-	check(s.bag.size() == 1 and is_same(s.bag[0], kept) and s.dust == 1, "viên mới thừa thì tán ngay, viên có sẵn không đụng tới")
-	s.gain_gem(_plain("cong", 1, 2, 0))
-	s.gain_gem(Gems.make(s.rng, "cong", 1, 1, 1))
-	check(s.bag.size() == 3, "đủ sao hoặc đủ phẩm thì giữ")
-	var stars: Array = []
-	for i in 6:
-		stars.append(int(s.settings.scrap_star))
-		s.turn_scrap_star()
-	check(stars == [2, 3, 4, 5, State.SCRAP_ALL, 2], "chọn được tới sao mới nhất, rồi mọi sao: %s" % [stars])
-	for rarity in 5:
-		check(int(s.settings.scrap_rarity) == rarity % 4, "phẩm Thiên không bao giờ nằm trong mức tán")
-		s.turn_scrap_rarity()
-	s.settings.scrap_star = State.SCRAP_ALL
-	s.settings.scrap_rarity = 2
-	s.heroes[1].gems[0] = {}
-	check(s.spare_gems().size() < 3 or s.bag.all(func(gem: Dictionary) -> bool: return not s.is_useful(gem)), "viên giúp đội mạnh hơn thì được giữ")
-	_dress(s, 1, 6, 4, 12)
-	s.bag.append(Gems.make(s.rng, "", 1, 1, 0))
-	check(s.spare_gems().size() == 3 and s.scrap(s.spare_gems()) > 0 and s.bag.size() == 1 and Gems.is_wild(s.bag[0]), "tán hết ngọc thừa, chừa viên chưa định bộ")
-	check(s.scrap([kept]) == 0, "viên không còn trong túi thì bỏ qua")
-	s.report_scrapped()
 	var said: Array[String] = []
 	s.notice.connect(func(text: String) -> void: said.append(text))
-	s.gain_gem(_plain("cong", 1, 1, 0))
-	s.report_scrapped()
-	s.report_scrapped()
-	check(said == [Loc.t("NOTICE_AUTO_SCRAPPED") % [1, "1"]], "mỗi hộp báo một lần: %s" % [said])
-	s.reset()
-	check(not s.settings.auto_scrap, "chơi lại từ đầu thì tắt tự tán")
+	for seed_value in 300:
+		s.rng.seed = seed_value
+		var first := s.roll_box(1)
+		check_quiet(first == ([{"kind": "trophy", "trophy": Data.boss_kind(1), "count": 1}, {"kind": "dust", "count": 12}] as Array[Dictionary]), "lần đầu luôn đúng một bản")
+	var id := Data.boss_kind(1)
+	s.gain_trophy(id)
+	check(s.trophies == {id: 1} and s.trophy_rarity(id) == 0 and said == [Loc.t("NOTICE_TROPHY_NEW") % Trophies.title(id)], "món mới thì báo: %s" % [said])
+	var triple := 0
+	for seed_value in 2000:
+		s.rng.seed = seed_value * 7919
+		triple += int(int(s.roll_box(1)[0].count) == 3)
+	check(absf(triple / 20.0 - Trophies.LUCKY) < 2.5, "khoảng 10%% số hộp cho 3 bản: %.1f%%" % (triple / 20.0))
+	s.gain_trophy(id, 3)
+	check(s.trophies[id] == 4 and s.trophy_rarity(id) == 1 and said.size() == 2, "đủ bản thì lên phẩm và báo")
+	check(s.next_rarity(id) == {"rarity": 2, "need": 8, "chapter": 2}, "phẩm kế tiếp cần gì: %s" % s.next_rarity(id))
+	for i in 9:
+		s.gain_trophy(id)
+	check(s.trophies[id] == 8 and s.trophy_rarity(id) == 1 and not s.trophy_room(id), "bản dư dừng ở mốc của phẩm chưa mở")
+	s.best_depth = Data.depth(11, 1)
+	check(s.trophy_rarity(id) == 2 and s.trophy_room(id), "sang màn 2 là phẩm Bảo mở ngay")
+	s.best_depth = Data.depth(60, 1)
+	s.gain_trophy(id, 99)
+	check(s.trophies[id] == 40 and s.trophy_rarity(id) == 4 and s.next_rarity(id).is_empty(), "40 bản là phẩm Thiên, không giữ thêm")
+	s.gain_trophy("khongco")
+	check(not s.trophies.has("khongco"), "món lạ thì bỏ qua")
+	# Essence counts as a copy, only for an item already found and only while a copy still counts.
+	var other := Data.boss_kind(2)
+	s.gain_loot({"kind": "essence", "count": 2})
+	check(s.essence == 2 and not s.use_essence(other) and not s.use_essence(id) and s.essence == 2, "Tinh Phách không dùng cho món chưa có hoặc đã đủ")
+	s.gain_loot({"kind": "trophy", "trophy": other, "count": 1})
+	check(s.use_essence(other) and s.trophies[other] == 2 and s.essence == 1, "một Tinh Phách là một bản")
 
 
-func _test_gem_tower() -> void:
+func _test_trophy_wear() -> void:
 	var s := State.new()
-	s.rng.seed = 9
-	var gem := Gems.make(s.rng, "", 4, 6, 4)
-	s.gain_gem(gem)
-	check(s.bag.size() == 1 and s.best_target(gem) == -1 and s.best_fit(gem) == -1, "viên chưa định bộ nằm chờ trong túi, không ai tự mặc")
-	s.equip_from_bag(0, 0)
-	check(s.bag.size() == 1 and s.heroes[0].gems[3].is_empty(), "chưa chọn bộ thì không mặc được")
-	s.choose_set(gem, "khongco")
-	check(Gems.is_wild(gem), "bộ lạ thì bỏ qua")
-	s.choose_set(gem, "hoan")
-	s.choose_set(gem, "cong")
-	check(gem.suit == "hoan", "chọn một lần là xong")
-	s.equip_from_bag(0, 0)
-	check(is_same(s.heroes[0].gems[3], gem), "chọn rồi thì mặc được")
+	s.settings.auto_equip = false
+	s.gain_trophy("langvuong")
+	s.gain_trophy("truvuong")
+	s.gain_trophy("nhayvuong")
+	check(s.heroes.all(func(hero: Dictionary) -> bool: return hero.worn == State._bare()), "tắt tự mặc thì món mới nằm yên")
+	check(not s.wear_trophy(0, "hoalong") and s.wear_trophy(0, "langvuong") and s.wear_trophy(1, "truvuong"), "chỉ đeo được món đã có")
+	check(s.wear_trophy(1, "langvuong") and s.heroes[1].worn.weapon == "langvuong" and s.heroes[0].worn.weapon == "truvuong", "lấy món người khác đang đeo thì hai người đổi cho nhau")
+	check(s.wear_trophy(1, "truvuong") and s.heroes[0].worn.weapon == "langvuong" and not s.wear_trophy(1, "truvuong"), "bấm lại món cũ thì về như trước")
+	s.take_off(0, "weapon")
+	check(s.heroes[0].worn.weapon == "" and s.trophies.has("langvuong") and s.trophy_holder("langvuong") == -1, "cất đi thì món vẫn còn")
+	check(is_equal_approx(s.hero_kit(1).truvuong, 3.5) and s.hero_kit(1).size() == 1, "sức mạnh theo phẩm")
+	s.trophies.truvuong = 3
+	check(is_equal_approx(s.hero_kit(1).truvuong, 5.0), "lên phẩm là mạnh lên ngay")
+	# Handing out: everything that fits is worn, each once, and one step back undoes it.
+	s.best_depth = Data.depth(25, 1)
+	for night in range(1, 25):
+		s.gain_trophy(Data.boss_kind(night), 2)
+	var before := s.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn.duplicate())
+	check(s.dress_team() and s.can_undo(), "tự đeo cho cả đội")
+	var worn := []
+	for i in s.team:
+		worn.append_array(s.heroes[i].worn.values())
+	check(worn.size() == 9 and not "" in worn and worn.all(func(id: String) -> bool: return worn.count(id) == 1), "9 ô đủ 9 món khác nhau: %s" % [worn])
+	check(not s.dress_team(), "bấm lại thì không đổi gì")
+	s.undo_dress()
+	check(s.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn) == before and not s.can_undo(), "hoàn tác thì về như cũ")
+	# With auto-wear on: new items fill empty slots only, and a hero who leaves hands over to the newcomer.
+	var t := State.new()
+	check(t.settings.auto_equip, "chơi mới thì tự đeo bật sẵn")
+	for i in 4:
+		t.gain_trophy(["langvuong", "truvuong", "thituong", "oannuong"][i])
+	var arms: Array = t.team.map(func(i: int) -> String: return t.heroes[i].worn.weapon)
+	arms.sort()
+	check(arms == ["langvuong", "thituong", "truvuong"] and t.trophy_holder("oannuong") == -1, "món mới vào ô trống, không ai bị thay món: %s" % [arms])
+	var had: Dictionary = t.heroes[1].worn.duplicate()
+	t.put_in_team(1, 3)
+	check(t.heroes[3].worn == had and t.heroes[1].worn == State._bare(), "đổi người thì người mới nhận món của người cũ")
 
 
-func _test_gem_save() -> void:
+func _test_ranks() -> void:
 	var s := State.new()
-	s.rng.seed = 5
-	s.save_path = "user://save_gem_test.json"
-	_dress(s, 0, 3, 2, 7)
-	s.bag.assign([Gems.make(s.rng, "the", 2, 4, 1, 4), Gems.make(s.rng, "", 6, 6, 4)])
+	check(not s.settings.auto_raise, "chơi mới thì tự nâng ô tắt sẵn")
+	var bare := s.hero_stats(1)
+	s.dust = 1000
+	check(not s.can_rank("weapon") and s.at_rank_cap("weapon"), "chưa qua cảnh nào thì chưa nâng được")
+	s.best_depth = Data.depth(4, 1)
+	check(s.scenes_cleared() == 3 and s.rank_up("weapon") and s.dust == 994 and s.rank_up("weapon") and s.dust == 986 and s.rank_up("weapon") and not s.rank_up("weapon"), "ba cảnh thì ba mức, giá 6, 8, 10")
+	var now := s.hero_stats(1)
+	check(is_equal_approx(now.atk / bare.atk, 1.081) and is_equal_approx(now.hp, bare.hp) and is_equal_approx(s.hero_stats(4).atk / State.new().hero_stats(4).atk, 1.081), "ô vũ khí mức 3: công +8.1% cho mọi người, kể cả người nghỉ")
+	s.dust = 6 + 6 + 8 + 8 + 9
+	s.set_auto_rank(true)
+	check(s.ranks == {"weapon": 3, "armor": 2, "charm": 2} and s.dust == 9, "tự nâng ô thấp nhất trước: %s" % s.ranks)
+	s.gain_loot({"kind": "dust", "count": 1})
+	check(s.ranks.armor == 3 and s.dust == 0, "nhận Linh Sa là dùng tiếp")
+	s.gain_loot({"kind": "dust", "count": 100})
+	check(s.ranks.charm == 3 and s.dust == 90, "tới trần thì để dành")
+	s.best_depth = 5000
+	s.on_stage_cleared()
+	check(s.scenes_cleared() == 60, "trần cao nhất là 60")
+	check(Trophies.rank_text("charm", 10).contains("7") and Trophies.rank_text("charm", 10).contains("4"), "nói rõ mỗi mức cho gì: %s" % Trophies.rank_text("charm", 10))
+
+
+func _test_trophy_save() -> void:
+	var s := State.new()
+	s.save_path = "user://save_trophy_test.json"
+	s.best_depth = Data.depth(20, 1)
+	_dress(s, 19)
 	s.dust = 321
-	s.settings.auto_merge = [true, false, true, true]
-	s.settings.scrap_star = 4
-	s.settings.scrap_rarity = 2
+	s.essence = 5
 	s.settings.auto_raise = true
 	s.save()
+	check(not FileAccess.file_exists(s.save_path + ".v5"), "bản lưu cùng đời thì không cần bản sao")
 	var back := State.new()
 	back.save_path = s.save_path
 	back.load_game()
-	check(_same_gems(back.heroes[0].gems, s.heroes[0].gems) and back.heroes[1].gems == Gems.empty() and _same_gems(back.bag, s.bag), "ngọc lưu rồi mở lại y nguyên")
-	check(back.dust == 321 and back.settings.auto_merge == [true, false, true, true] and back.settings.scrap_star == 4 and back.settings.scrap_rarity == 2 and back.settings.auto_raise, "Linh Sa và cài đặt cũng vậy")
-	check(not FileAccess.file_exists(s.save_path + ".v2"), "bản lưu mới thì không cần bản sao cũ")
+	check(back.trophies == s.trophies and back.ranks == s.ranks and back.essence == 5 and back.dust == 321 and back.settings.auto_raise, "lưu rồi mở lại y nguyên")
+	check(back.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn) == s.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn), "ai đeo gì vẫn đeo nấy")
 	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(s.save_path))
-	data.heroes[0].gems[2] = {"slot": 3, "suit": "la"}
-	data.heroes[0].gems[3] = 5
-	data.heroes[2].gems = "hỏng"
-	data.bag.append({"slot": 99})
-	data.dust = -50
-	data.settings.scrap_star = 99
+	data.trophies = {"langvuong": 999, "la": 5, "truvuong": -3, "docvuong": "x", "xavuong": 2}
+	data.ranks = {"weapon": 999, "armor": "x"}
+	data.essence = -4
+	data.heroes[0].worn = {"weapon": "langvuong", "armor": "langvuong", "charm": "la"}
+	data.heroes[1].worn = {"weapon": "langvuong", "armor": "xavuong"}
+	data.heroes[2].worn = "hỏng"
 	_write(s.save_path, data)
 	back.load_game()
-	check(back.heroes[0].gems[2].is_empty() and back.heroes[0].gems[3].is_empty() and not back.heroes[0].gems[0].is_empty() and back.heroes[2].gems == Gems.empty() and back.bag.size() == 2 and back.dust == 0 and back.settings.scrap_star == State.SCRAP_ALL, "file sửa bậy thì chỉ mất viên hỏng")
+	check(back.trophies == {"langvuong": 40, "xavuong": 2} and back.ranks == {"weapon": 60, "armor": 0, "charm": 0} and back.essence == 0, "số hỏng thì sửa về mức hợp lệ: %s %s" % [back.trophies, back.ranks])
+	check(back.heroes[0].worn == {"weapon": "langvuong", "armor": "", "charm": ""} and back.heroes[1].worn == {"weapon": "", "armor": "xavuong", "charm": ""} and back.heroes[2].worn == State._bare(), "mỗi món chỉ một người đeo, đúng ô")
+	back.reset()
+	check(back.trophies.is_empty() and back.essence == 0 and back.ranks == State._no_ranks() and back.heroes[0].worn == State._bare(), "chơi lại từ đầu thì hết đồ trùm")
 	DirAccess.remove_absolute(s.save_path)
 
 
-## Saves from before gems: gear turns into gems already in place, the rest into dust.
-func _test_old_gear() -> void:
-	var s := State.new()
+## Saves from before boss items, of every earlier version: gear and gems go, what the road would have given comes.
+func _test_trade_in() -> void:
+	for version in [1, 2, 3, 4]:
+		var s := State.new()
+		s.save_path = "user://save_trade_test.json"
+		var kept := s.save_path + ".v%d" % version
+		DirAccess.remove_absolute(kept)
+		s.gold = 777.0
+		s.heroes[1].level = 44
+		s.night = 24
+		s.best_depth = Data.depth(24, 1)
+		s.tower_best = 0
+		var data := s.to_dict().duplicate(true)
+		data.version = version
+		for key: String in ["trophies", "ranks", "essence"]:
+			data.erase(key)
+		data.dust = 99999
+		for hero: Dictionary in data.heroes:
+			hero.erase("worn")
+			if version < 3:
+				hero.equip = {"weapon": {"slot": "weapon", "rarity": 4, "ilvl": 200, "tier": 9, "affixes": []}}
+			else:
+				hero.gems = [{"suit": "cong", "slot": 1, "star": 5, "rarity": 3, "plus": 12, "main": "atk_pct", "subs": []}, {}, {}, {}, {}, 5]
+		data.bag = [{"slot": 1, "suit": "cong"}, "hỏng"]
+		if version == 4:
+			data.seekers = [0, 0, 2, 0, 1, 0]
+			data.seek = {"suit": "cong", "tier": 4, "left": 7}
+		_write(s.save_path, data)
+		var t := State.new()
+		t.save_path = s.save_path
+		var said: Array[String] = []
+		t.notice.connect(func(text: String) -> void: said.append(text))
+		t.load_game()
+		var cleared := t.scenes_cleared()
+		check(cleared > 0 and t.heroes[1].level == 44 and t.gold == 777.0, "bản %d: cấp và linh thạch còn nguyên, đã qua %d cảnh" % [version, cleared])
+		check(range(1, cleared + 1).all(func(night: int) -> bool: return t.trophy_rarity(Data.boss_kind(night)) >= 1) and t.trophies.size() == range(1, cleared + 1).map(func(night: int) -> String: return Data.boss_kind(night)).reduce(func(seen: Dictionary, id: String) -> Dictionary: return seen.merged({id: true}), {}).size(), "bản %d: có món của mọi trùm đã hạ, ít nhất phẩm Linh" % version)
+		check(t.ranks.values() == [cleared, cleared, cleared] and t.dust < 1000, "bản %d: ba ô ngang số cảnh đã qua, Linh Sa còn %d" % [version, t.dust])
+		check(t.team.all(func(i: int) -> bool: return not "" in t.heroes[i].worn.values()), "bản %d: đội được đeo sẵn đủ 9 món" % version)
+		check(said == [Loc.t("NOTICE_TRADED_IN")], "bản %d: có báo cho người chơi: %s" % [version, said])
+		check(int(t.cores[2]) == (6 if version == 4 else 0) and int(t.cores[4]) == (3 if version == 4 else 0) and t.herbs.size() == (6 if version == 4 else 0), "bản %d: Tầm Ngọc Đan trả lại dược liệu" % version)
+		check(not FileAccess.file_exists(kept), "mới xem thì chưa cần bản sao")
+		t.save()
+		check(FileAccess.file_exists(kept) and int(JSON.parse_string(FileAccess.get_file_as_string(kept)).version) == version, "bản %d: lưu đè thì giữ bản sao của bản lưu cũ" % version)
+		t.save()
+		check(int(JSON.parse_string(FileAccess.get_file_as_string(kept)).version) == version, "lưu lần nữa không đè lên bản sao")
+		var again := State.new()
+		again.save_path = s.save_path
+		again.load_game()
+		check(again.trophies == t.trophies and again.ranks == t.ranks and again.dust == t.dust and again.cores == t.cores and again.herbs.size() == t.herbs.size(), "bản %d: mở lại thì không đổi lần nữa" % version)
+		DirAccess.remove_absolute(s.save_path)
+		DirAccess.remove_absolute(kept)
+	# The great bosses of the tower are made up for; a brand new save gets nothing and is told nothing.
+	var far := _climber()
+	far.save_path = "user://save_trade_test.json"
+	far.tower_best = 37
+	var data := far.to_dict().duplicate(true)
+	data.version = 4
+	_write(far.save_path, data)
+	far.load_game()
+	check(far.essence == 3 * Tower.GIANT_ESSENCE and far.trophies.size() == 34, "qua ba đại trùm tháp thì được bù Tinh Phách: %d" % far.essence)
+	data = State.new().to_dict().duplicate(true)
+	data.version = 4
+	_write(far.save_path, data)
+	var fresh := State.new()
+	fresh.save_path = far.save_path
+	fresh.notice.connect(func(text: String) -> void: check(false, "bản lưu mới tinh thì không báo gì: %s" % text))
+	fresh.load_game()
+	check(fresh.trophies.is_empty() and fresh.ranks == State._no_ranks(), "chưa hạ trùm nào thì chưa có món nào")
+	DirAccess.remove_absolute(far.save_path)
+
+
+var _sim: Sim
+var _a: Sim.Unit
+var _b: Sim.Unit
+var _c: Sim.Unit
+var _dummy: Sim.Unit
+
+
+## Stage 4 of scene 2-9 with items of these strengths. a: Pan Shi, b: Ling Wei, c: Ling Zhi. The first enemy gets
+## endless health and stands near; nobody dodges, reflects or gets back up by a skill.
+func _set_up(kits: Dictionary, top := false) -> void:
+	var s := Kitted.new()
+	s.top = top
+	s.settings.auto_equip = false
+	s.best_depth = Data.depth(19, 4)
+	for hero in s.heroes:
+		hero.level = 85
+		hero.train = 90
+	for slot in Trophies.SLOTS:
+		s.ranks[slot] = 18
+	s.kits = kits
+	s.night = 19
+	s.stage = 4
 	s.rng.seed = 5
-	s.save_path = "user://save_old_gear_test.json"
-	s.best_depth = 230
-	var data := s.to_dict().duplicate(true)
-	data.version = 2
-	data.erase("dust")
-	for hero: Dictionary in data.heroes:
-		hero.erase("gems")
-		hero.equip = {}
-	# Tier 10 (counted from 0: 9) Heaven weapon at +3, tier 9 Rare armor at +0, no charm.
-	data.heroes[1].equip = {
-		"weapon": {"slot": "weapon", "rarity": 4, "ilvl": 9 * 25 - 1 + 15, "tier": 9, "affixes": [{"stat": "gold", "value": 9.0}]},
-		"armor": {"slot": "armor", "rarity": 2, "ilvl": 8 * 25 - 1, "tier": 8, "affixes": []},
-	}
-	data.bag = [{"slot": "weapon", "rarity": 3, "ilvl": 9 * 25 - 1, "tier": 9, "affixes": []}, {"slot": "charm", "rarity": 0, "ilvl": 0, "affixes": []}]
-	data.irons = [3, 0, 2]
-	data.settings.auto_sell = 5
-	data.settings.auto_merge = [true, true, true, true]
-	data.settings.auto_refine = true
-	_write(s.save_path, data)
-	DirAccess.remove_absolute(s.save_path + ".v2")
-	var t := State.new()
-	t.save_path = s.save_path
-	t.load_game()
-	var gems: Array = t.heroes[1].gems
-	check(gems[0].suit == "cong" and int(gems[0].star) == 5 and int(gems[0].rarity) == 4 and int(gems[0].plus) == 9 and gems[0].main == "atk_pct", "pháp khí Thiên bậc 10 +3 thành viên Thiên 5 sao +9 ở ô 1: %s" % gems[0])
-	check(int(gems[3].rarity) == 3 and int(gems[3].slot) == 4 and gems[3].main == "crit", "và một viên Địa ở ô 4")
-	check(int(gems[2].rarity) == 2 and int(gems[2].plus) == 6 and int(gems[4].rarity) == 1 and gems[1].is_empty() and gems[5].is_empty(), "đạo bào thành ô 3 và 5, chưa có ngọc bội thì ô 2 và 6 trống")
-	check(t.heroes[0].gems == Gems.empty() and t.bag.is_empty() and t.dust == 5 * 7 + 1 + 3 * 1 + 2 * 2, "đồ trong túi và Tinh Thiết thành Linh Sa: %d" % t.dust)
-	check(not t.settings.auto_scrap and not t.settings.auto_raise and t.settings.auto_merge == [true, true, true, true], "tự bán theo bậc cũ thì tắt")
-	check(not FileAccess.file_exists(s.save_path + ".v2"), "mới xem thì chưa cần bản sao")
-	t.save()
-	check(FileAccess.file_exists(s.save_path + ".v2") and JSON.parse_string(FileAccess.get_file_as_string(s.save_path + ".v2")).heroes[1].has("equip"), "lưu đè thì giữ một bản sao của bản lưu cũ")
-	t.save()
-	var again := State.new()
-	again.save_path = s.save_path
-	again.load_game()
-	check(_same_gems(again.heroes[1].gems, t.heroes[1].gems) and again.dust == t.dust, "lưu lại rồi thì không đổi lần nữa")
-	# Saves of the first gem version knew four rarities, the highest one numbered 3. Every line stays.
-	var three: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(s.save_path))
-	three.version = 3
-	var best := Gems.make(t.rng, "cong", 1, 5, 4, 3)
-	three.heroes[1].gems[0] = best.merged({"rarity": 3}, true)
-	three.bag = [Gems.make(t.rng, "ho", 2, 5, 3).merged({"rarity": 2}, true), Gems.make(t.rng, "ho", 2, 5, 1).merged({"rarity": 0}, true)]
-	three.settings.auto_merge = [true, false, true]
-	_write(s.save_path, three)
-	again.load_game()
-	check(int(again.heroes[1].gems[0].rarity) == 4 and _same_gems(again.heroes[1].gems[0].subs, best.subs), "viên Thiên của bản 4 phẩm vẫn là Thiên, đủ dòng phụ")
-	check(int(again.bag[0].rarity) == 2 and again.bag[0].subs.size() == 3 and int(again.bag[1].rarity) == 0 and again.bag[1].subs.size() == 1, "viên khác giữ tên phẩm và mọi dòng phụ đã có")
-	check(again.settings.auto_merge == [true, false, true, false], "công tắc tự ghép của phẩm mới tắt sẵn")
-	again.save()
-	again.load_game()
-	check(int(again.heroes[1].gems[0].rarity) == 4 and int(again.bag[0].rarity) == 2, "lưu lại rồi thì không đổi lần nữa")
-	# A full old set comes out as a complete formation, whoever wore it.
-	for i in Data.HEROES.size():
-		var six := Gems.empty()
-		for slot: String in Gems.OLD_SLOTS:
-			for gem in Gems.from_gear(t.rng, Data.HEROES[i].id, slot, {"slot": slot, "rarity": 4, "ilvl": 299, "tier": 11}):
-				six[gem.slot - 1] = gem
-		check(Gems.working(six).all(func(on: bool) -> bool: return on) and six.all(func(gem: Dictionary) -> bool: return int(gem.star) == 6 and int(gem.plus) == 11), "%s mặc đủ đồ cũ thì ra đủ bộ" % Data.HEROES[i].id)
-	DirAccess.remove_absolute(s.save_path)
-	DirAccess.remove_absolute(s.save_path + ".v2")
+	_sim = Sim.new(s)
+	while _sim.phase != Sim.Phase.FIGHT:
+		_sim.step(0.05)
+	for unit in _sim.heroes:
+		for trick: String in ["undying", "dodge", "thorns"]:
+			unit.mods.erase(trick)
+		unit.shield = 0.0
+		match unit.hero:
+			0: _a = unit
+			1: _b = unit
+			2: _c = unit
+	_dummy = _sim.enemies[0]
+	_dummy.max_hp *= 1e6
+	_dummy.hp = _dummy.max_hp
+	_dummy.x = _a.x + 90.0
 
 
-## The three sets that act in battle.
-func _test_gem_battle() -> void:
-	# Guardian: a shield at the start of every wave, for as long as it lasts.
+func _deal(from: Sim.Unit) -> float:
+	var before := _dummy.hp
+	_sim._hit(from, _dummy, from.atk * 10.0, false)
+	return before - _dummy.hp
+
+
+## Hurts this hero by a share of their health, before anything softens it. Returns the share lost.
+func _hurt(unit: Sim.Unit, share: float) -> float:
+	var before := unit.hp
+	_sim._hit(_dummy, unit, unit.max_hp * share / unit.taken, false)
+	return (before - unit.hp) / unit.max_hp
+
+
+func _wait(seconds: float) -> void:
+	for i in roundi(seconds * 20.0):
+		_sim._items_team_step(0.05)
+
+
+## Every item does what its text says.
+func _test_trophy_powers() -> void:
+	_set_up({})
+	var plain := _deal(_b)
+	var pain := _hurt(_a, 0.05)
+
+	_set_up({0: {"nhayvuong": 30.0}})
+	var slime := _sim.props[0]
+	check(_sim.props.size() == 1 and _near(slime.max_hp / _a.max_hp, 0.3) and slime.x > _a.x, "Ấu Thể Dịch Linh đứng chắn trước đội")
+	_a.hp = _a.max_hp * 0.5
+	_sim._items_wave_end()
+	check(_near(_a.hp / _a.max_hp, 0.55) and _sim.props.is_empty(), "hết đợt thì bò về hồi máu")
+	_set_up({0: {"nhayvuong": 40.0}})
+	_sim.props[0].dead = true
+	for i in 390:
+		_sim._items_step(0.05)
+	var none := _sim.props.is_empty()
+	for i in 20:
+		_sim._items_step(0.05)
+	check(none and _sim.props.size() == 1, "vỡ thì 20 giây sau có con khác")
+
+	_set_up({1: {"langvuong": 30.0}})
+	for unit in _sim.enemies:
+		unit.hp = unit.max_hp * 0.3
+	_b.cooldown = 9.0
+	_b.waits = [9.0, 9.0]
+	_b.loadout = ["", ""]
+	_sim._act(_b, _sim.enemies, 1.0, 1.0)
+	check(_near(9.0 - _b.cooldown, 1.3, 0.01) and _near(9.0 - _b.waits[0], 1.3, 0.01), "Nanh Nguyệt Lang: thấy quái yếu thì đánh và hồi chiêu nhanh hơn 30%")
+
+	_set_up({1: {"docvuong": 5.0}})
+	_b.leech = 0.0
+	_b.max_hp = 1e12
+	_b.hp = 1.0
+	var bite := _deal(_b)
+	check(_near((_b.hp - 1.0) / bite, 0.05, 0.0005), "giáp kén: hút 5% sát thương")
+	_set_up({0: {"docvuong": 5.0}})
+	_a.hp = _a.max_hp * 0.36
+	_hurt(_a, 0.05)
+	check(_near(_a.shield / _a.max_hp, 0.15), "xuống dưới 35% thì kén bọc 15%")
+	_a.shield = 0.0
+	_hurt(_a, 0.01)
+	check(_a.shield == 0.0, "mỗi đợt một lần")
+
+	_set_up({0: {"xavuong": 55.0}})
+	_a.add_buff("slow", 50.0, 9.0)
+	_hurt(_a, 90.0)
+	check(not _a.dead and _near(_a.hp / _a.max_hp, 0.55) and _a.buff("slow") == 0.0, "lột xác: đứng dậy với 55% máu, sạch hiệu ứng xấu")
+	_hurt(_a, 90.0)
+	check(_a.dead, "mỗi chặng một lần")
+
+	_set_up({1: {"truvuong": 10.0}})
+	check(_b.boar, "đầu đợt là hồn heo sẵn sàng")
+	for unit in _sim.enemies:
+		unit.x = 400.0
+		unit.max_hp *= 1000.0
+		unit.hp = unit.max_hp
+	_sim._items_step(0.05)
+	check(not _b.boar and _sim.enemies.all(func(unit: Sim.Unit) -> bool: return _near(unit.hp / unit.max_hp, 0.9) and unit.x == 436.0), "hồn heo húc một lần: 10% máu, đẩy lùi cả bầy")
+
+	_set_up({1: {"sonquan": 16.0}})
+	for unit: Sim.Unit in _sim.enemies.duplicate():
+		_sim._hit(_b, unit, unit.max_hp * 90.0, true)
+	var count := _sim.ghosts.size()
+	check(count == mini(3, _sim.enemies.size()), "hồn quái vừa hạ, nhiều nhất ba")
+	_dummy.max_hp *= 1000.0
+	_dummy.hp = _dummy.max_hp
+	_dummy.dead = false
+	var haunted := _deal(_b)
+	_sim.ghosts.clear()
+	check(_near(haunted / _deal(_b) - 1.0, 0.16 * count, 0.001), "mỗi hồn đánh thêm 16% sát thương")
+
+	# A blow a billion times too strong on a boss gives its ten ghosts at most, and does not hang the game.
+	_dummy.max_hp = 100.0
+	_dummy.hp = 100.0
+	_dummy.rank = 2
+	_sim._hit(_b, _dummy, 1e18, false)
+	check(_dummy.dead and _dummy.ghosted <= 10 and _sim.ghosts.size() <= 3, "đòn quá mạnh vào trùm yếu: %d hồn" % _dummy.ghosted)
+
+	_set_up({0: {"thituong": 6.0}})
+	var strong := _deal(_a)
+	_sim._hit(_dummy, _sim.props[0], 1e12, false)
+	check(_sim.props[0].dead and _near(strong / _deal(_a), 1.06), "cờ còn đứng thì +6%, quái chặt gãy được")
+
+	_set_up({0: {"truonglao": 6.0}})
+	check(_near(_hurt(_a, 0.05), 0.05 * 0.82) and _a.charms == 3, "ba lá bùa giảm 18%")
+	_hurt(_a, 0.3)
+	check(_a.charms == 2, "đòn nặng làm cháy một lá")
+	_sim._recharm(_a)
+	_sim._recharm(_a)
+	check(_a.charms == 3, "tung chiêu thì vẽ lại, nhiều nhất ba")
+
+	_set_up({1: {"oannuong": 100.0}})
+	for unit in _sim.heroes:
+		unit.max_hp = 1e12
+		unit.hp = 1.0
+	_b.leech = 0.0
+	_b.curse = 0.0
+	_dummy.x = _b.x + 100.0
+	_sim._items_step(0.05)
+	check(_b.cursed == _dummy, "nguyền con nhiều máu nhất")
+	var seen := _deal(_b)
+	var left := _dummy.hp
+	_b.cursed_left = 0.0
+	_sim._items_step(0.05)
+	check(_near((left - _dummy.hp) / seen, 1.0, 0.001) and _near((_a.hp - 1.0) / seen, 0.04, 0.001), "hết giờ thì nổ lại 100% và hồi cả đội 4%")
+
+	_set_up({1: {"quyvuong": 90.0}})
+	var alive := _deal(_b)
+	_sim._kill(_b)
+	check(_near(_deal(_b) / alive, 0.9), "bóng ma đánh tiếp với 90% công")
+	_sim._hit(_dummy, _b, 1e12, false)
+	check(_b.dead and _b.revive > 8.0, "không gì đánh được bóng ma")
+	for unit in _sim.heroes:
+		unit.dead = true
+	_sim._step_fight(0.05)
+	check(_sim.phase == Sim.Phase.WIPED, "cả đội ngã vẫn là thua")
+
+	_set_up({1: {"hatvuong": 2.0}})
+	for i in 30:
+		_sim._on_basic(_b, _dummy, 0.0)
+	check(_dummy.venom == 10 and _near(_deal(_b) / plain, 1.2) and _near(_deal(_c) / _c.atk, plain / _b.atk, 1.0), "nọc chồng 10 lần, +20% cho người đeo")
+
+	_set_up({0: {"giapvuong": 20.0}})
+	check(_near(_hurt(_a, 0.15), 0.0) and _near(_hurt(_a, 0.15), 0.10, 0.005) and _a.buff("haste") == 25.0, "vỏ đỡ 20% rồi vỡ, vỡ thì nhanh hơn")
+	_wait(15.3)
+	check(_near(_a.plate / _a.max_hp, 0.2), "15 giây sau mọc lại")
+
+	_set_up({0: {"thulao": 10.0}})
+	_b.hp = _b.max_hp * 0.52
+	_hurt(_b, 0.05)
+	check(_near(_b.hp / _b.max_hp, 0.57, 0.005) and _sim.flowers == 2, "một đóa hoa hồi người vừa xuống nửa máu")
+	_hurt(_b, 0.03)
+	check(_sim.flowers == 2, "chỉ khi vừa xuống nửa máu")
+
+	_set_up({1: {"ungvuong": 100.0}})
+	var dives := 0
+	for i in 10:
+		_sim.shots.clear()
+		_sim._attack(_b, _dummy)
+		dives += int(_sim.shots[0].crit and _sim.shots[0].damage > _b.atk * 1.75)
+	check(dives == 2, "cứ năm đòn có một cú bổ nhào")
+
+	_set_up({0: {"trungmau": 20.0}})
+	check(_near(_hurt(_b, 0.05), 0.05, 0.02) and _near(_hurt(_b, 0.3), 0.0) and _hurt(_b, 0.3) > 0.2 and _sim.egg == 20.0, "trứng nuốt một đòn nặng rồi nghỉ 20 giây")
+
+	_set_up({1: {"longvuong": 40.0}})
+	_b.hp = _b.max_hp * 0.35
+	check(_near(_deal(_b) / plain, 1.4) and _near(_hurt(_b, 0.1), 0.08), "dưới 40% máu: đánh +40%, chịu ít hơn 20%")
+
+	_set_up({0: {"donvuong": 12.0}})
+	_hurt(_a, 0.4)
+	check(_b.shield == 0.0, "mới mất 40% thì cá nóc chưa phồng")
+	_hurt(_a, 0.25)
+	check(_near(_b.shield / _b.max_hp, 0.12) and _near(_c.shield / _c.max_hp, 0.12), "mất đủ 60% thì cả đội có khiên")
+
+	_set_up({1: {"giaivuong": 9.0}})
+	_deal(_b)
+	check(_near(_hurt(_a, 0.05) / pain, 0.91), "quái bị kẹp đánh nhẹ hơn 9%")
+
+	_set_up({0: {"suahau": 9.0}})
+	var before := _dummy.hp
+	for i in 30:
+		_deal(_b)
+	check(_near((before - _dummy.hp) / plain, 30.0 * 1.09, 0.1), "sét đánh lại 9% của 30 đòn")
+
+	_set_up({2: {"muclao": 50.0}})
+	for unit in _sim.heroes:
+		unit.hp = 1.0
+		unit.max_hp *= 10.0
+	_c.loadout = ["phap", ""]
+	_c.ranks["phap"] = 1
+	_sim._cast_hero(_c, "phap", _sim._within(_c, _sim.enemies, 9999.0))
+	var once := _a.hp - 1.0
+	before = _a.hp
+	_sim._cast(_c, _sim.enemies, 0)
+	check(_near((_a.hp - before) / once, 1.5, 0.01), "vết mực làm lại chiêu với nửa sức: %.2f" % ((_a.hp - before) / once))
+
+	_set_up({0: {"cauvuong": 100.0}})
+	_sim.lamp = 1.0
+	check(_sim._roll_crit(_b), "đèn tắt thì bạo kích")
+	_sim.lamp = 8.0
+	check(range(200).filter(func(_i: int) -> bool: return _sim._roll_crit(_b)).size() < 100, "đèn sáng thì không")
+
+	_set_up({0: {"huyenquy": 40.0}})
+	check(_near(_hurt(_a, 0.1), 0.06), "mai rùa giữ lại 40%")
+	before = _a.hp
+	_wait(9.0)
+	check(_near((before - _a.hp) / _a.max_hp, 0.04) and _a.debts.is_empty(), "phần giữ lại trả dần trong 8 giây")
+
+	_set_up({0: {"mocvuong": 1.0}})
+	var big := _a.max_hp / (1.0 + 0.01 * _a.vines)
+	check(_a.vines == 9, "chặng 4 bắt đầu với 9 đợt đã qua")
+	_sim._items_wave_end()
+	check(_near(_a.max_hp / big, 1.1), "mỗi đợt thêm 1% máu")
+
+	_set_up({0: {"covuong": 12.0}})
+	_hurt(_a, 0.05)
+	check(_near(_deal(_b) / plain, 1.12), "ai đánh người đeo thì chịu thêm 12%")
+
+	_set_up({0: {"hoahau": 12.0}})
+	_sim.tide = 1.0
+	check(_near(_deal(_b) / plain, 1.12), "lúc héo thì đội đánh +12%")
+	_sim.tide = 8.0
+	_b.hp = _b.max_hp * 0.5
+	_wait(1.0)
+	check(_near(_deal(_b) / plain, 1.0) and _near(_b.hp / _b.max_hp, 0.503, 0.0005), "lúc nở thì hồi máu")
+
+	_set_up({1: {"tienvuong": 25.0}})
+	_b.arrow = 0.5
+	_b.arrow_sum = 0.0
+	var dealt := _deal(_b)
+	for unit in _sim.enemies:
+		unit.dead = unit != _dummy
+	before = _dummy.hp
+	_wait(0.6)
+	check(_near((before - _dummy.hp) / dealt, 0.25), "mũi tên mang 25% sát thương đã gây")
+
+	_set_up({2: {"daivu": 30.0}})
+	_sim._recharm(_c)
+	for who: Sim.Unit in [_b, _c]:
+		who.waits = [9.0, 9.0]
+		who.loadout = ["", ""]
+		who.cooldown = 9.0
+		_sim._act(who, _sim.enemies, 1.0, 1.0)
+	check(_near(9.0 - _b.cooldown, 1.3) and _near(9.0 - _c.cooldown, 1.0) and _near(9.0 - _b.waits[0], 1.3), "đồng đội nhanh hơn 30%, người đeo thì không")
+
+	_set_up({0: {"kienmoc": 1.0}})
+	check(_near(_hurt(_a, 0.05), 0.04) and _near(_hurt(_a, 0.01), 0.005, 0.001), "mỗi đòn bớt 1% máu, nhiều nhất một nửa")
+
+	_set_up({0: {"viemho": 20.0}})
+	_hurt(_b, 5.0)
+	check(not _b.dead and _near(_b.hp / _b.max_hp, 0.2) and _sim.tails == 1, "đồng đội ngã thì dậy ngay, mất một đuôi")
+	_hurt(_a, 5.0)
+	check(_a.dead, "người đeo thì không")
+
+	_set_up({1: {"luyenkhi": 10.0}})
+	for i in 6:
+		_sim._recharm(_b)
+	check(_near(_deal(_b) / plain, 1.4), "nung nhiều nhất bốn lần")
+	_wait(11.0)
+	check(_near(_deal(_b) / plain, 1.0), "10 giây sau thì nguội")
+
+	_set_up({0: {"tatphuong": 10.0}})
+	before = _dummy.hp
+	_sim.omen = 1.5
+	_sim._recharm(_b)
+	_wait(0.6)
+	check(_near((before - _dummy.hp) / _dummy.max_hp, 0.1), "tung chiêu thì lửa trời tới sớm một giây")
+
+	_set_up({0: {"hoakylan": 5.0}})
+	check(_near(_hurt(_b, 0.1), 0.095), "cả đội chịu ít hơn 5%")
+	_c.hp = 1.0
+	_hurt(_c, 1.0)
+	check(_near(_hurt(_b, 0.1), 0.09), "có người ngã thì gấp đôi")
+
+	_set_up({0: {"nhamtam": 17.0}})
+	check(_near(_hurt(_a, 0.6), 0.17), "một đòn lấy nhiều nhất 17%")
+
+	_set_up({0: {"hoalong": 2.0}})
+	_sim.wave_time = 27.0
+	check(_near(_deal(_b) / plain, 1.1), "cứ 5 giây của đợt thì +2%")
+
+	# Items worn during a fight wait for the next stage, and do nothing in the Grounds of Inheritance.
+	_set_up({})
+	(_sim.state as Kitted).kits = {1: {"longvuong": 40.0}}
+	_sim.refresh_stats()
+	check(_b.item("longvuong") == 0.0, "đổi món giữa trận thì chưa tính")
+	_sim.restart_stage()
+	check(_sim.heroes.any(func(unit: Sim.Unit) -> bool: return unit.item("longvuong") == 40.0), "sang chặng thì tính")
+
+
+## Powers of awakened items seen since the last _set_up_top: {id: times}.
+var _seen := {}
+
+
+## As _set_up, with every item at the highest rarity, and a second enemy beside the first that also lasts.
+func _set_up_top(kits: Dictionary) -> Sim.Unit:
+	_set_up(kits, true)
+	_seen = {}
+	_sim.event.connect(func(kind: String, info: Dictionary) -> void:
+		if kind == "peak":
+			_seen[info.id] = _seen.get(info.id, 0) + 1)
+	while _sim.enemies.size() < 2:
+		_sim.enemies.append(_sim._enemy({"kind": "soi", "rank": 0}))
+	var other := _sim.enemies[1]
+	for foe in _sim.enemies:
+		foe.max_hp = 1e12
+		foe.hp = 1e12
+		foe.buried = false
+		foe.rolling = false
+	_dummy.x = _a.x + 90.0
+	other.x = _dummy.x + 40.0
+	for foe: Sim.Unit in _sim.enemies.slice(2):
+		foe.dead = true
+	return other
+
+
+func _lost(foe: Sim.Unit) -> float:
+	return (foe.max_hp - foe.hp) / foe.max_hp * 100.0
+
+
+## At the highest rarity every item awakens: one strong power more.
+func _test_awakening() -> void:
 	var s := State.new()
-	s.rng.seed = 5
-	s.settings.auto_equip = false
-	for slot in 2:
-		s.heroes[0].gems[slot] = _plain("ho", slot + 1)
-	var sim := Sim.new(s)
-	sim._spawn_wave()
-	var tank := sim.heroes[0]
-	check(is_equal_approx(tank.shield, tank.max_hp * 0.2) and sim.heroes[1].shield == 0.0, "Hộ Thể: vào đợt quái có khiên 20% máu")
-	for slot in [2, 3]:
-		s.heroes[0].gems[slot] = _plain("ho", slot + 1)
-	sim.refresh_stats()
-	sim._spawn_wave()
-	check(is_equal_approx(tank.shield, tank.max_hp * 0.4), "hai bộ Hộ Thể thì khiên 40% máu")
-	for slot in [2, 3]:
-		s.heroes[0].gems[slot] = {}
-	sim.refresh_stats()
-	tank.shield = 1.0
-	sim._spawn_wave()
-	check(is_equal_approx(tank.shield, tank.max_hp * 0.2), "đợt sau có lại")
-	tank.shield = tank.max_hp
-	sim._spawn_wave()
-	check(is_equal_approx(tank.shield, tank.max_hp), "khiên đang dày hơn thì giữ nguyên")
+	s.best_depth = 300
+	s.trophies = {"langvuong": 39}
+	s.wear_trophy(0, "langvuong")
+	check(s.hero_peaks(0).is_empty(), "phẩm Địa thì chưa có gì")
+	var said: Array[String] = []
+	s.notice.connect(func(text: String) -> void: said.append(text))
+	s.gain_trophy("langvuong")
+	check(s.hero_peaks(0) == (["langvuong"] as Array[String]) and said == [Loc.t("NOTICE_TROPHY_AWAKE") % Trophies.title("langvuong")], "lên Thiên thì thức tỉnh, có báo: %s" % [said])
+	# What looks poor can be the best choice once awake.
+	s.trophies = {"nhamtam": 39, "giapvuong": 40}
+	s.team.assign([0])
+	s.dress_team()
+	check(s.heroes[0].worn.armor == "giapvuong", "chưa thức tỉnh thì món kia hơn")
+	s.trophies.nhamtam = 40
+	s.dress_team()
+	check(s.heroes[0].worn.armor == "nhamtam", "thức tỉnh rồi thì Tự đeo biết chọn nó")
+	var K := Trophies.AWAKE
+	var hits := [0.0]
+	var count_hits := func() -> void:
+		hits[0] = 0.0
+		_sim.event.connect(func(kind: String, info: Dictionary) -> void:
+			if kind == "hit":
+				hits[0] += info.amount)
 
-	# Momentum: 2% per basic hit on the same target, up to 12%, gone on a new target.
-	s = State.new()
-	s.settings.auto_equip = false
-	for slot in 2:
-		s.heroes[1].gems[slot] = _plain("the", slot + 1)
-	sim = _arena({"slime": 500.0, "soi": 520.0}, s)
-	var archer := sim.heroes[1]
-	var one := sim.enemies[0]
-	var two := sim.enemies[1]
-	for foe in [one, two]:
-		foe.max_hp = 1e9
-		foe.hp = 1e9
-	var plain := sim._bonus(archer, one)
-	var steps: Array = []
-	for i in 8:
-		sim._on_basic(archer, one, 1.0)
-		steps.append(roundi((sim._bonus(archer, one) / plain - 1.0) * 100.0))
-	check(steps == [2, 4, 6, 8, 10, 12, 12, 12], "Tích Thế: mỗi đòn +2%%, tối đa +12%%: %s" % [steps])
-	check(is_equal_approx(sim._bonus(archer, two), plain), "mục tiêu khác thì không được cộng")
-	sim._on_basic(archer, two, 1.0)
-	check(is_equal_approx(sim._bonus(archer, one), plain) and is_equal_approx(sim._bonus(archer, two), plain * 1.02), "đổi mục tiêu thì tính lại")
-	check(is_equal_approx(sim._bonus(sim.heroes[0], one), plain), "người không mặc bộ thì không có gì")
+	_set_up({})
+	var plain := _deal(_b)
+	var pain := _hurt(_a, 0.05)
 
-	# Echo: about half the casts come back at once, never twice in a row.
-	s = State.new()
-	s.rng.seed = 21
-	s.settings.auto_equip = false
-	for slot in 4:
-		s.heroes[1].gems[slot] = _plain("hoan", slot + 1)
-	sim = _arena({"slime": 400.0}, s)
-	sim.enemies[0].max_hp = 1e12
-	sim.enemies[0].hp = 1e12
-	archer = sim.heroes[1]
-	var rings := [0]
-	sim.event.connect(func(kind: String, _info: Dictionary) -> void: rings[0] += int(kind == "echo"))
-	var fresh := 0
-	var again := false
-	for i in 400:
-		sim._cast(archer, sim.enemies, 0)
-		check_quiet(not (again and archer.waits[0] == 0.0), "không nối tiếp hai lần")
-		fresh += int(not again)
-		again = archer.waits[0] == 0.0
-	check(absf(100.0 * rings[0] / fresh - 50.0) < 9.0, "Liên Hoàn: %d%% số lần dùng được hồi ngay" % (100 * rings[0] / fresh))
+	_set_up_top({0: {"nhayvuong": 20.0}})
+	var made := 0
+	for i in 12:
+		if _sim.props.is_empty():
+			break
+		_sim.props[0].dead = true
+		_sim._items_step(0.05)
+		made += 1
+	check(made == 7, "một con nhầy tách hai lần thành sáu con nữa: %d" % made)
+	check(_lost(_dummy) > K.slime_acid, "con nào vỡ cũng phun axit")
 
-	# The body cultivator has no cooldowns: his moves go off twice instead.
-	s = State.new()
-	s.rng.seed = 3
-	s.settings.auto_equip = false
-	s.team.assign([5])
-	for slot in 4:
-		s.heroes[5].gems[slot] = _plain("hoan", slot + 1)
-	sim = _arena({"slime": 380.0}, s)
-	var foe := sim.enemies[0]
-	foe.max_hp = 1e12
-	foe.hp = 1e12
-	var blows := [0]
-	sim.event.connect(func(kind: String, info: Dictionary) -> void: blows[0] += int(kind == "skill" and info.id == "quyen"))
-	for i in 400:
-		foe.x = 380.0
-		sim._crush(sim.heroes[0], foe)
-	check(blows[0] > 460 and blows[0] < 545, "Thiết Cốt: khoảng một phần tư số chiêu tung hai lần (%d/400)" % blows[0])
+	_set_up_top({1: {"langvuong": 40.0}})
+	count_hits.call()
+	_sim._on_basic(_b, _dummy, _b.atk)
+	check(_seen.has("langvuong") and hits[0] > 0.0, "quái đầy máu cũng bị cào thêm")
+	_b.cooldown = 9.0
+	_b.waits = [9.0, 9.0]
+	_b.loadout = ["", ""]
+	_sim._act(_b, _sim.enemies, 1.0, 1.0)
+	check(_near(9.0 - _b.cooldown, 1.4, 0.01), "và người đeo lúc nào cũng nhanh")
 
-	# Without any gems nothing changes.
-	s = State.new()
-	check(s.battle_mods(1).echo == 0.0 and s.battle_mods(1).ward == 0.0 and s.battle_mods(1).press == 0.0 and s.battle_mods(1).guard == float(s.hero_mods(1).get("guard", 0.0)), "không mặc ngọc thì không có hiệu ứng")
+	_set_up_top({0: {"docvuong": 2.5}})
+	_b.hp = _b.max_hp * 0.3
+	_a.hp = _a.max_hp * 0.36
+	_hurt(_a, 0.05)
+	check(_near(_b.hp / _b.max_hp, 0.7) and _a.hp > _a.max_hp * 0.6, "cuộn kén thì dơi hồi cả đội")
+	_wait(K.cocoon_again + 0.1)
+	check(not _a.cocooned, "tám giây sau lại cuộn được")
+
+	_set_up_top({0: {"xavuong": 30.0}})
+	_hurt(_a, 90.0)
+	check(_a.hp == _a.max_hp and _sim.props.size() == 1 and _sim.props[0].kind == "xavuong" and _near(_sim.props[0].max_hp, _a.max_hp, 1.0), "lột xác thì đầy máu, da cũ ở lại đỡ đòn")
+	_hurt(_a, 90.0)
+	check(not _a.dead, "lột được lần thứ hai")
+	_hurt(_a, 90.0)
+	check(_a.dead, "hết lượt thì thôi")
+
+	_set_up_top({1: {"truvuong": 10.0}})
+	_dummy.x = 400.0
+	_sim._items_step(0.05)
+	check(_near(_lost(_dummy), 10.0, 0.01), "heo húc đầu đợt")
+	for i in 250:
+		_sim._items_step(0.05)
+	check(_near(_lost(_dummy), 10.0 + 2.0 * 3.5, 0.01), "mỗi sáu giây húc thêm: %.1f" % _lost(_dummy))
+
+	_set_up_top({1: {"sonquan": 26.0}})
+	for i in 4:
+		_sim._raise_ghost()
+	_sim._items_step(0.05)
+	check(_sim.ghosts.size() == 3 and _seen.get("sonquan", 0) == 1 and _sim.enemies.filter(func(foe: Sim.Unit) -> bool: return foe.hp < foe.max_hp).size() == 2, "ma trành rời đi thì nổ tung cả đám")
+
+	_set_up_top({0: {"thituong": 12.5}})
+	_sim._hit(_dummy, _sim.props[0], 1e12, false)
+	check(not _sim.props[0].dead and _near(_deal(_b) / plain, 1.375, 0.01), "cờ không gãy, tăng gấp ba")
+
+	_set_up_top({0: {"truonglao": 8.0}})
+	check(_near(_hurt(_b, 0.05), 0.05 * 0.76, 0.001), "bùa che cả đồng đội")
+	_hurt(_a, 0.4)
+	_wait(0.1)
+	check(_a.charms == 2 and _near(_lost(_dummy), K.ward_burn, 0.01), "lá rụng đốt quái")
+	_wait(K.ward_every)
+	check(_a.charms == 3, "rồi tự mọc lại")
+
+	var other := _set_up_top({1: {"oannuong": 70.0}})
+	_dummy.x = _b.x + 100.0
+	other.x = _b.x + 140.0
+	_b.curse = 0.0
+	other.hp = 1e11
+	_sim._items_step(0.05)
+	_deal(_b)
+	var stored := _b.stored
+	_dummy.dead = true
+	_sim._items_step(0.05)
+	check(_b.cursed == other and _b.stored == stored and _b.cursed_left >= K.curse_least, "kẻ mang dấu chết thì dấu nhảy sang kẻ khác")
+	for i in 130:
+		_sim._items_step(0.05)
+	check(_b.cursed != null, "vỡ rồi lại có dấu ngay")
+
+	_set_up_top({0: {"quyvuong": 60.0}})
+	_sim._kill(_b)
+	var wait := _b.revive
+	check(_near(_deal(_b) / plain, 2.4, 0.01) and _near(wait - _b.revive, K.reap), "bóng quỷ mạnh gấp bốn, hồi sinh sớm hơn")
+
+	other = _set_up_top({1: {"hatvuong": 6.0}})
+	for i in 20:
+		_sim._on_basic(_b, _dummy, 0.0)
+	check(_dummy.venom == 30, "độc chồng ba mươi lớp")
+	_sim._kill(_dummy)
+	check(other.venom == 30, "chết thì lây hết")
+
+	other = _set_up_top({0: {"giapvuong": 18.0}})
+	check(_near(_a.plate / _a.max_hp, 0.36), "vảy dày gấp đôi")
+	_hurt(_a, 0.5)
+	_wait(0.1)
+	check(_near(_lost(other), K.scales, 0.01), "vảy vỡ bắn vào quái")
+	_wait(K.plate_again)
+	check(_a.plate > 0.0, "năm giây là mọc lại")
+
+	_set_up_top({0: {"thulao": 7.0}})
+	_b.hp = _b.max_hp * 0.52
+	_c.hp = _c.max_hp * 0.6
+	_hurt(_b, 0.05)
+	check(_near(_c.hp / _c.max_hp, 0.81) and _near(_b.hp / _b.max_hp, 0.68, 0.005) and _sim.flowers == 2, "hoa rụng hồi cả đội gấp ba")
+	_wait(K.flower_again + 0.1)
+	check(_sim.flowers == 3, "hoa nở lại")
+
+	other = _set_up_top({1: {"ungvuong": 140.0}})
+	_sim._attack(_b, _dummy)
+	_sim._step_shots(1.0)
+	check(other.hp == other.max_hp, "đòn đầu chưa bổ nhào")
+	_sim._attack(_b, _dummy)
+	_sim._step_shots(1.0)
+	check(_lost(other) > 0.0 and _seen.has("ungvuong"), "cứ đòn thứ hai là bổ nhào, gió quật kẻ bên cạnh")
+
+	_set_up_top({0: {"trungmau": 20.0}})
+	_b.hp = _b.max_hp * 0.5
+	_hurt(_b, 0.2)
+	_wait(0.1)
+	check(_near(_b.hp / _b.max_hp, 0.7) and _sim.egg < 8.1, "đòn bị nuốt thành máu hồi, tám giây lại đói: %.3f" % (_b.hp / _b.max_hp))
+
+	_set_up_top({1: {"longvuong": 50.0}})
+	check(_near(_deal(_b) / plain, 1.75, 0.01) and _sim.is_bare(_b), "đầy máu vẫn lộ xương, mạnh gấp rưỡi")
+	_hurt(_b, 9.0)
+	check(not _b.dead and _b.hp == 1.0 and _b.buff("immortal") > 0.0, "lúc gục thì bất tử")
+	_b.buffs.clear()
+	_hurt(_b, 9.0)
+	check(_b.dead, "mỗi chặng một lần")
+
+	_set_up_top({0: {"donvuong": 8.0}})
+	_hurt(_a, 0.3)
+	_wait(0.1)
+	check(_near(_lost(_dummy), K.spines, 0.01) and _b.shield > 0.0, "mất ba mươi phần trăm là phồng, gai bắn ra")
+
+	_set_up_top({1: {"giaivuong": 4.5}})
+	_sim._hit(_b, _dummy, 1.0, false)
+	_sim._hit(_b, _dummy, 1.0, false)
+	check(_near(_hurt(_a, 0.05) / pain, 1.0 - 0.315), "quái bị kẹp yếu hẳn đi")
+	_wait(0.1)
+	check(_near(_lost(_dummy), K.snap, 0.01), "bốn giây bập một lần")
+
+	other = _set_up_top({0: {"suahau": 10.0}})
+	for i in 30:
+		_sim._hit(_b, _dummy, 1e9, false)
+	_wait(0.1)
+	check(_lost(other) > 0.0, "sét nhảy sang mọi quái")
+
+	_set_up_top({2: {"muclao": 60.0}})
+	_c.loadout = ["phap", ""]
+	_c.ranks["phap"] = 1
+	for unit in _sim.heroes:
+		unit.max_hp *= 100.0
+		unit.hp = 1.0
+	_sim._cast_hero(_c, "phap", _sim._within(_c, _sim.enemies, 9999.0))
+	var once := _a.hp - 1.0
+	_a.hp = 1.0
+	_sim._cast(_c, _sim.enemies, 0)
+	check(_near((_a.hp - 1.0) / once, 3.0, 0.02), "vẽ lại hai lần, mạnh như lần đầu: %.2f" % ((_a.hp - 1.0) / once))
+
+	_set_up_top({0: {"cauvuong": 36.0}})
+	_sim.lamp = 7.9
+	check(_sim.is_dark(), "tối tám giây")
+	_dummy.stun = 0.0
+	_wait(0.15)
+	check(not _sim.is_dark() and _dummy.stun > 1.0, "sáng lại thì quái chói mắt")
+
+	_set_up_top({0: {"huyenquy": 42.0}})
+	check(_near(_hurt(_a, 0.2), 0.116) and _a.debts.is_empty(), "rắn nuốt luôn, không phải trả")
+
+	_set_up_top({0: {"mocvuong": 0.6}})
+	var large: float = _b.max_hp / (1.0 + K.grove * 9 / 100.0)
+	_sim._items_wave_end()
+	check(_near(_b.max_hp / large, 1.25, 0.001), "cả đội cùng lớn: %.3f" % (_b.max_hp / large))
+
+	other = _set_up_top({0: {"covuong": 20.0}})
+	_wait(0.05)
+	check(other.buff("spore") == 40.0, "quái nào cũng dính bào tử")
+
+	_set_up_top({0: {"hoahau": 16.0}})
+	_sim.tide = 8.0
+	_b.hp = _b.max_hp * 0.5
+	_wait(1.0)
+	check(_near(_deal(_b) / plain, 1.24, 0.01) and _near(_b.hp / _b.max_hp, 0.515), "hai mùa cùng lúc")
+
+	other = _set_up_top({1: {"tienvuong": 23.0}})
+	_b.arrow = 0.02
+	_b.arrow_sum = 1e10
+	_wait(0.05)
+	check(_near(_lost(other), 0.92, 0.001) and _near(_lost(_dummy), 0.92, 0.001), "mưa tên trúng mọi quái")
+
+	_set_up_top({2: {"daivu": 11.0}})
+	_sim._recharm(_c)
+	_wait(20.0)
+	for who: Sim.Unit in [_b, _c]:
+		who.waits = [9.0, 9.0]
+		who.loadout = ["", ""]
+		who.cooldown = 9.0
+		_sim._act(who, _sim.enemies, 1.0, 1.0)
+	check(_near(9.0 - _b.cooldown, 1.33) and _near(9.0 - _c.cooldown, 1.33), "trụ không đổ, người đeo cũng hưởng")
+
+	_set_up_top({0: {"kienmoc": 2.0}})
+	_a.hp = _a.max_hp * 0.5
+	_hurt(_a, 0.1)
+	_wait(0.05)
+	check(_near(_a.hp / _a.max_hp, 0.48), "vỏ chặn bao nhiêu thì hồi bấy nhiêu: %.3f" % (_a.hp / _a.max_hp))
+
+	_set_up_top({0: {"viemho": 14.0}})
+	_sim.tails = 2
+	_hurt(_b, 5.0)
+	check(_near(_b.hp / _b.max_hp, 0.5) and _sim.tails == 1, "cứu dậy với nửa máu")
+	_wait(K.tail_again + 0.1)
+	check(_sim.tails == 2, "đuôi mọc lại")
+
+	_set_up_top({1: {"luyenkhi": 12.0}})
+	for i in 12:
+		_sim._recharm(_b)
+	_wait(30.0)
+	check(_near(_deal(_b) / plain, 2.2, 0.01), "búa không nguội, mười nấc")
+
+	_set_up_top({0: {"tatphuong": 13.0}})
+	_dummy.rank = 2
+	_sim.omen = 0.02
+	_wait(0.05)
+	check(_near(_lost(_dummy), 13.0, 0.01) and _sim.omen > 9.0 and _sim.omen <= 10.0, "trùm cũng mất đủ, mười giây một lần")
+
+	_set_up_top({0: {"hoakylan": 3.5}})
+	check(_near(_hurt(_b, 0.1), 0.086), "che chở gấp bốn")
+	_sim._kill(_c)
+	_wait(0.05)
+	_sim._kill(_b)
+	_wait(0.05)
+	check(_near(_lost(_dummy), K.qilin, 0.01), "đồng đội ngã thì kỳ lân húc, mỗi đợt một lần")
+
+	_set_up_top({0: {"nhamtam": 33.0}})
+	check(_near(_hurt(_a, 0.6), 0.06), "một đòn chỉ lấy được 6%")
+	_wait(0.05)
+	check(_near(_lost(_dummy), K.stones, 0.01), "đá vỡ văng vào kẻ đánh")
+	_sim.wave_time = K.crust_wear + 20.0
+	check(_near(_hurt(_a, 0.6), 0.26, 0.005), "đợt kéo quá lâu thì đá mòn, không ai trụ được mãi")
+
+	_set_up_top({0: {"hoalong": 3.5}})
+	_sim.old_heat = 0.0
+	_sim.wave_time = 14.98
+	_wait(0.05)
+	check(_near(_lost(_dummy), K.dragon, 0.01), "mười lăm giây rồng phun lửa một lần")
+	_sim._items_wave()
+	check(_sim.old_heat > 15.0 and _near(_deal(_b) / plain, 1.105, 0.01), "sang đợt mới vẫn còn nóng")
 
 
+## Auto-train: off by default, only for the battle team, lowest first, never spends more than is held.
 func _test_auto_train() -> void:
 	var s := State.new()
 	check(not s.settings.auto_train, "chơi mới thì tự luyện tắt sẵn")
@@ -841,8 +1110,9 @@ func _test_save() -> void:
 	s.save_path = "user://sim_test_save.json"
 	s.gold = 1234.0
 	s.heroes[2].level = 7
-	s.heroes[0].gems[1] = Gems.make(s.rng, "son", 2, 1, 2, 4)
-	s.bag.append(Gems.make(s.rng, "ho", 3, 2, 1))
+	s.ranks.weapon = 9
+	s.gain_trophy("langvuong")
+	s.wear_trophy(0, "langvuong")
 	s.best_depth = 7
 	s.night = 2
 	s.stage = 3
@@ -851,8 +1121,8 @@ func _test_save() -> void:
 	loaded.save_path = s.save_path
 	loaded.load_game()
 	check(loaded.gold == 1234.0 and int(loaded.heroes[2].level) == 7, "nạp vàng và cấp")
-	check(is_equal_approx(loaded.hero_stats(0).atk, s.hero_stats(0).atk), "nạp ngọc đang mặc")
-	check(loaded.bag.size() == 1 and loaded.current_depth() == 7, "nạp túi và chặng")
+	check(is_equal_approx(loaded.hero_stats(0).atk, s.hero_stats(0).atk), "nạp mức của các ô")
+	check(loaded.trophies == {"langvuong": 1} and loaded.heroes[0].worn.weapon == "langvuong" and loaded.current_depth() == 7, "nạp đồ trùm và chặng")
 	var data := s.to_dict()
 	data.time = Time.get_unix_time_from_system() - 7200.0
 	var file := FileAccess.open(s.save_path, FileAccess.WRITE)
@@ -876,7 +1146,6 @@ func _test_save() -> void:
 	loaded.load_game()
 	check(loaded.night == 3 and loaded.stage == 4 and loaded.best_depth == 13, "chuyển bản lưu cũ")
 	DirAccess.remove_absolute(s.save_path)
-	DirAccess.remove_absolute(s.save_path + ".v2")
 
 
 func _test_stages() -> void:
@@ -983,6 +1252,17 @@ func _test_stage_plans() -> void:
 
 
 ## The boss of a scene, already fighting a team that cannot die.
+## Runs until half a second into a boss fight. Nobody falls to the first blows, whatever their level.
+func _meet_boss(sim: Sim, harmless := false) -> void:
+	_run_arena(sim, Sim.NIGHT_TITLE_TIME + 0.5)
+	for hero in sim.heroes:
+		hero.max_hp = 1e40
+		hero.hp = 1e40
+		if harmless:
+			hero.atk = 0.001
+	_run_arena(sim, Sim.INTRO_TIME)
+
+
 func _duel_boss(night: int, seen: Dictionary = {}) -> Sim:
 	var s := State.new()
 	s.rng.seed = 11
@@ -994,12 +1274,11 @@ func _duel_boss(night: int, seen: Dictionary = {}) -> Sim:
 	sim.event.connect(func(kind: String, info: Dictionary) -> void:
 		var key: String = "turn_" + str(info.id) if kind == "turn" else kind
 		seen[key] = int(seen.get(key, 0)) + 1)
-	_run_arena(sim, Sim.NIGHT_TITLE_TIME + 0.5)
+	_meet_boss(sim, true)
 	for hero in sim.heroes:
+		hero.dots.clear()
 		hero.max_hp = 1e12
 		hero.hp = 1e12
-		hero.atk = 0.001
-	_run_arena(sim, Sim.INTRO_TIME)
 	var king := sim.boss()
 	sim.enemies.assign([king])
 	king.max_hp = 1e6
@@ -1082,7 +1361,11 @@ func _test_boss_stages() -> void:
 			_run_arena(sim, 0.1)
 			check(king.stun > Data.COCOON_DAZE - 0.2 and king.hp <= before and king.stance == "", "phá kén kịp thì trùm choáng, không hồi máu")
 		else:
-			_run_arena(sim, Data.COCOON_TIME)
+			# The team may stun it in there, which holds the clock.
+			king.stun = 0.0
+			for hero in sim.heroes:
+				hero.stun = 99.0
+			_run_arena(sim, Data.COCOON_TIME + 0.3)
 			check(absf(king.hp - before - 1e4 * Data.COCOON_HEAL) < 100.0 and king.shield == 0.0 and king.stance == "", "để hết giờ thì hồi máu: %.0f" % (king.hp - before))
 
 	# Shedding: one life more, clean of everything bad.
@@ -1101,9 +1384,11 @@ func _test_boss_stages() -> void:
 	seen.clear()
 	sim = _duel_boss(5, seen)
 	king = sim.boss()
+	# Let the team run up to its place first.
+	_run_arena(sim, 3.0)
 	_smite(sim)
-	var homes := sim.heroes.map(func(hero: Sim.Unit) -> float: return hero.x)
 	_run_arena(sim, Data.TURN_TIME + 1.3)
+	var homes := sim.heroes.map(func(hero: Sim.Unit) -> float: return hero.x)
 	check(king.stance == "paw" and king.x > 600.0 and seen.get("ram", 0) == 0, "lợn rừng lùi ra xa rồi cào đất: %.0f" % king.x)
 	_run_arena(sim, Data.RUSH_PAW + 1.0)
 	check(king.stance == "pant" and king.buff("vuln") == Data.RUSH_WEAK and seen.get("ram", 0) == 3, "húc trúng cả ba người rồi thở dốc: %s, %s" % [king.stance, seen])
@@ -1555,6 +1840,7 @@ func _test_wood_stages() -> void:
 		check(king.victim == prey, "ngắm người yếu máu nhất")
 		king.skill_left = 999.0
 		king.cooldown = 999.0
+		king.stun = 0.0
 		sim.shots.clear()
 		_run_arena(sim, Data.HUNT_TIME)
 		var arrows := sim.shots.filter(func(shot: Sim.Shot) -> bool: return shot.big)
@@ -1634,6 +1920,9 @@ func _test_fire_stages() -> void:
 		sim = _begun(52)
 		king = sim.boss()
 		check(king.stance == "forge", "quay về đe rèn")
+		for hero in sim.heroes:
+			hero.stun = 99.0
+		king.stun = 0.0
 		_run_arena(sim, Data.FORGE_EVERY + 0.1)
 		if stopped:
 			king.effort = king.max_hp
@@ -1731,6 +2020,9 @@ func _test_fire_stages() -> void:
 	# The team holds still, so nothing stuns the soul in the middle of its round.
 	for ally in sim.heroes:
 		ally.stun = 99.0
+		ally.shield = 0.0
+		ally.buffs.clear()
+	king.stun = 0.0
 	var post := king.x
 	_run_arena(sim, Sim.SOUL_BLOWN + 0.05)
 	check(seen.get("soulfire", 0) == 1 and sim.heroes.all(func(ally: Sim.Unit) -> bool: return burnt.get(ally, 0) == Data.SOUL_PUFFS), "long hồn phun lửa lên cả đội: %s" % [burnt.values()])
@@ -1902,8 +2194,6 @@ func _test_team() -> void:
 	check(s.put_in_team(1, 4) and s.put_in_team(2, 0) and s.team == [3, 4, 0], "thêm người")
 	check(not s.put_in_team(3, 1) and s.team.size() == 3, "không quá 3 người")
 
-	check(s.best_target(Gems.make(s.rng, "cong", 1, 6, 4)) in s.team, "ngọc chỉ gợi ý cho người trong đội")
-
 	s.save_path = "user://sim_test_team.json"
 	s.save()
 	var loaded := State.new()
@@ -2041,8 +2331,8 @@ func _test_chase() -> void:
 			before_hit[0] = tank.x)
 	_run_arena(sim, 12.0)
 	var snake := sim.enemies[0]
-	check(before_hit[0] > 0.0 and before_hit[0] <= 321.0, "chưa bị bắn thì chưa đuổi")
-	check(tank.x > 321.0 and absf(snake.x - tank.x) <= tank.reach, "bị rắn bắn thì áp sát: %.0f và %.0f" % [tank.x, snake.x])
+	check(before_hit[0] > 0.0, "rắn đứng xa bắn thì bị bắn rồi")
+	check(tank.x > tank.home and absf(snake.x - tank.x) <= tank.reach, "rắn đứng yên ở xa thì áp sát: %.0f và %.0f" % [tank.x, snake.x])
 	var hurt := snake.hp
 	tank.cooldown = 0.0
 	for hero in [sim.heroes[1], sim.heroes[2]]:
@@ -2061,13 +2351,13 @@ func _test_chase() -> void:
 		sim.step(1.0 / 30.0)
 	check(tank.x == tank.home, "về hàng trước khi đợt sau ra")
 
-	# While a melee enemy is in reach, hit it first; don't leave the line.
+	# While a melee enemy is in reach, hit it first.
 	sim = _arena({"slime": 400.0, "ran": 480.0})
 	_run_arena(sim, 10.0)
-	check(sim.heroes[0].chasing and sim.heroes[0].x <= 321.0, "đang có quái áp sát thì giữ hàng")
+	check(sim.heroes[0].chasing and absf(sim.enemies[0].x - sim.heroes[0].x) <= sim.heroes[0].reach, "đang có quái áp sát thì đánh nó trước")
 	sim.enemies[0].hp = 0.1
 	_run_arena(sim, 3.0)
-	check(sim.heroes[0].x > 321.0 and absf(sim.enemies[0].x - sim.heroes[0].x) <= sim.heroes[0].reach, "dọn xong thì đuổi rắn")
+	check(absf(sim.enemies[0].x - sim.heroes[0].x) <= sim.heroes[0].reach, "dọn xong thì đuổi rắn")
 
 
 ## The best gear picked up in a scene plus the level at that point must be enough to clear the next scene.
@@ -2087,8 +2377,9 @@ func _test_late_balance() -> void:
 		for i in s.team:
 			s.heroes[i].level = 72
 			s.heroes[i].train = 80
-			_dress(s, i, 2, 2, 6)
 		s.night = 14
+		s.best_depth = Data.depth(14, 1)
+		_dress(s, 13)
 		var sim := Sim.new(s)
 		s.changed.connect(sim.refresh_stats)
 		var result := [""]
@@ -2100,7 +2391,7 @@ func _test_late_balance() -> void:
 			if result[0] != "":
 				break
 		wins += int(result[0] == "box_open")
-	check(wins >= 5, "Đủ bộ ngọc Bảo 2 sao +6 thì qua được 2-4 (%d/6)" % wins)
+	check(wins >= 5, "Đủ đồ trùm của 13 cảnh trước thì qua được 2-4 (%d/6)" % wins)
 
 
 func check_quiet(ok: bool, label: String) -> void:
@@ -2112,7 +2403,7 @@ func _test_level_gain() -> void:
 	var s := State.new()
 	s.team.assign([1])
 	s.heroes[1].level = 5
-	_dress(s, 1, 1, 2, 3)
+	_dress(s, 1)
 	var sim := _arena({"slime": 700.0}, s)
 	var seen: Array[Dictionary] = []
 	sim.event.connect(func(kind: String, info: Dictionary) -> void:
@@ -2146,6 +2437,8 @@ func _test_skill_range() -> void:
 		var foe := sim.enemies[0]
 		foe.speed = 0.0
 		foe.reach = 1.0
+		# Stays where it is, or it would go and get an enemy that stands still.
+		hero.speed = 0.0
 		hero.skill_left = 0.0
 		_run_arena(sim, 5.0)
 		check(casts[0] == 0 and hero.skill_left == 0.0, "%s giữ kỹ năng khi chưa ai trong tầm" % Loc.t(base.name))
@@ -2172,12 +2465,12 @@ func _test_box() -> void:
 		intro = intro or sim.phase == Sim.Phase.INTRO
 		if sim.phase == Sim.Phase.BOX:
 			break
-		check(s.bag.is_empty(), "không có đồ trước khi hạ trùm")
-	check(intro and sim.phase == Sim.Phase.BOX and sim.box_items.size() == Gems.BOX_GEMS + 1, "có cảnh trùm rồi tới hộp")
-	check(sim.box_items.any(func(item: Dictionary) -> bool: return int(item.get("rarity", 0)) >= 1), "hộp có ít nhất một viên từ phẩm Linh")
+		check(s.trophies.is_empty(), "không có đồ trước khi hạ trùm")
+	check(intro and sim.phase == Sim.Phase.BOX and sim.box_items.size() == 2, "có cảnh trùm rồi tới hộp")
+	check(sim.box_items[0].trophy == "nhayvuong", "hộp có món của đúng con trùm vừa hạ")
 	sim.claim_box()
 	sim.claim_box()
-	check(s.bag.size() == Gems.BOX_GEMS and s.dust == Gems.BOX_DUST and s.night == 2 and s.stage == 1, "nhận hộp đúng một lần và sang cảnh 1-2")
+	check(s.trophies == {"nhayvuong": 1} and s.dust == Trophies.BOX_DUST and s.night == 2 and s.stage == 1, "nhận hộp đúng một lần và sang cảnh 1-2")
 
 
 func _test_theme() -> void:
@@ -2307,7 +2600,7 @@ func _test_secret() -> void:
 		if box.size() == 2 and sim.phase == Sim.Phase.WALK:
 			break
 	check(box.size() == 2 and box[0].size() == 3 and s.secret == 0 and s.secret_scene == 1 and s.secret_open[0] == 2, "hạ trùm thì mở cảnh 2 và lặp lại cảnh 1")
-	check(levels == s.heroes.map(func(h: Dictionary) -> float: return h.xp + h.level) and s.bag.is_empty(), "không có kinh nghiệm hay trang bị")
+	check(levels == s.heroes.map(func(h: Dictionary) -> float: return h.xp + h.level) and s.trophies.is_empty(), "không có kinh nghiệm hay trang bị")
 	check(s.night == 3 and s.best_depth == 12, "đường chính giữ nguyên")
 	s.enter_secret(0, 2)
 	s.on_party_wiped()
@@ -2649,8 +2942,8 @@ func _simulate_path(start: int, seed_value: int) -> void:
 			s.heroes[i].level = start * 30 + 28
 			s.heroes[i].realm = start
 			s.heroes[i].train = roundi((start * 30 + 28) * 1.1)
-			_dress(s, i, mini(Gems.STARS, start + 1), 2, 6)
 		s.best_depth = start * 30 + 35
+		_dress(s, mini(60, start * 6 + 6))
 		# A player this far has used demon cores of the previous tier to upgrade the Spirit Field.
 		s.field_level = start + 1
 		s.go_to(roundi(s.best_depth / 5.0))
@@ -2779,15 +3072,15 @@ func _simulate_teams(part: String) -> void:
 			check(depths.min() >= 10, "đội 3 người nào cũng qua được cảnh 1-2")
 
 
-## The player drops by: spends spirit stones, puts on the best gems, enhances them, and goes back up a scene after 2 boxes.
+## The player drops by: spends spirit stones, hands out the boss items, raises the slots, and goes back up a scene after 2 boxes.
 func _visit(s: State, boxes: int) -> void:
 	if not s.settings.auto_advance and boxes >= 2:
 		s.climb()
 	for i in s.team:
 		while s.train(i):
 			pass
-	s.form_up(s.team)
-	s.set_auto_raise(true)
+	s.dress_team()
+	s.set_auto_rank(true)
 
 
 func _simulate(seed_value: int) -> void:
@@ -2812,7 +3105,8 @@ func _simulate(seed_value: int) -> void:
 			var caster: Sim.Unit = _info.unit
 			check(sim.enemies.any(func(e: Sim.Unit) -> bool: return not e.dead and absf(e.x - caster.x) <= Skills.node(_info.id).range), "%s dùng kỹ năng khi không có ai trong tầm" % caster.kind))
 	var last_night := 1
-	var chase_ticks := 0
+	var clashes := 0
+	var in_zone := 0
 	var farthest := 0.0
 	for tick in 60 * 60 * 30:
 		sim.step(dt)
@@ -2823,9 +3117,14 @@ func _simulate(seed_value: int) -> void:
 			_visit(s, boxes[0])
 		var tank := sim.heroes[0]
 		farthest = maxf(farthest, tank.x)
-		if sim.phase == Sim.Phase.FIGHT and tank.x > 321.0:
-			chase_ticks += 1
-			check(tank.chasing, "Bàn Thạch chỉ vượt quá giữa màn hình khi đuổi quái đánh xa")
+		# Where the fighting is: halfway between Pan Shi and the nearest enemy, in % of the screen.
+		if sim.phase == Sim.Phase.FIGHT and not tank.dead:
+			var close := sim.enemies.filter(func(e: Sim.Unit) -> bool: return not e.dead and absf(e.x - tank.x) <= maxf(e.reach, tank.reach))
+			if not close.is_empty():
+				var gap: float = close.map(func(e: Sim.Unit) -> float: return absf(e.x - tank.x)).min()
+				var spot := (tank.x + gap * 0.5) / Sim.WIDTH * 100.0
+				clashes += 1
+				in_zone += int(spot >= 50.0 and spot <= 70.0)
 		# Once an enemy has closed on Pan Shi, count the time each hero has nobody in range.
 		if sim.phase == Sim.Phase.FIGHT and not sim.heroes[0].dead:
 			var near := sim.enemies.filter(func(e: Sim.Unit) -> bool: return absf(e.x - sim.heroes[0].x) <= e.reach)
@@ -2847,7 +3146,8 @@ func _simulate(seed_value: int) -> void:
 	print(line, "  ", counts)
 	print("  phút bắt đầu từng cảnh mới: ", nights)
 	print("  %% thời gian không với tới quái (Bàn Thạch, Lăng Vi, Linh Chi): ", idle.map(func(n: int) -> int: return roundi(100.0 * n / engaged)))
-	print("  Bàn Thạch đuổi quái: %.1f%% thời gian, xa nhất x=%d" % [100.0 * chase_ticks / (60 * 60 * 30), farthest])
+	print("  đánh ở 50-70%% màn hình: %.1f%% thời gian, Bàn Thạch xa nhất x=%d" % [100.0 * in_zone / clashes, farthest])
+	check(in_zone > clashes * 0.8, "đội và quái gặp nhau ở khoảng 50-70% màn hình")
 	check(idle[0] < engaged * 0.05, "Bàn Thạch luôn đánh được quái cận chiến và trùm")
 	check(idle[1] < engaged * 0.05 and idle[2] < engaged * 0.05, "Lăng Vi và Linh Chi gần như luôn với tới quái")
 	check(s.best_depth >= 10, "qua được cảnh 1-2 trong 60 phút")
@@ -3220,12 +3520,12 @@ func _build_time(plan: Array) -> float:
 	for i in s.heroes.size():
 		s.heroes[i].level = 72
 		s.heroes[i].train = 80
-		_dress(s, i, 2, 1, 6)
 	if plan[1] >= 0:
 		_spend(s, index, plan[1])
 		# The body cultivator carries no moves.
 		check(s.free_points(index) >= 0 and "" not in s.heroes[index].loadout or not Skills.is_active(Data.HEROES[index].id), "nhánh có đủ hai chiêu chủ động")
 	s.best_depth = 200
+	_dress(s, 10)
 	s.settings.auto_advance = false
 	s.go_to(11)
 	s.settings.auto_advance = false
@@ -3545,7 +3845,7 @@ func _test_desert_bosses() -> void:
 	sim.event.connect(func(kind: String, info: Dictionary) -> void:
 		if kind == "skill" and info.unit.is_boss():
 			named[info.id] = named.get(info.id, 0) + 1)
-	_run_arena(sim, Sim.NIGHT_TITLE_TIME + Sim.INTRO_TIME + 0.5)
+	_meet_boss(sim)
 	var dragon := sim.boss()
 	check(dragon != null and dragon.kind == "longvuong" and dragon.is_giant() and sim.phase == Sim.Phase.FIGHT, "rồng ra trận ở cảnh 3-10")
 	for unit in sim.heroes:
@@ -3566,6 +3866,7 @@ func _test_desert_bosses() -> void:
 	for unit in sim.heroes:
 		unit.hp = unit.max_hp
 		unit.shield = 0.0
+		unit.buffs.clear()
 	sim._storm_tick = 0.0
 	sim._step_storm(0.001)
 	check(sim.heroes.all(func(u: Sim.Unit) -> bool: return is_equal_approx((u.max_hp - u.hp) / u.max_hp, Data.STORM_DRAIN / 100.0)), "bão cát rút đúng phần máu tối đa của từng người mỗi nhịp")
@@ -3859,7 +4160,7 @@ func _test_ocean_bosses() -> void:
 	sea.event.connect(func(kind: String, info: Dictionary) -> void:
 		if kind == "skill" and info.unit.is_boss():
 			named[info.id] = named.get(info.id, 0) + 1)
-	_run_arena(sea, Sim.NIGHT_TITLE_TIME + Sim.INTRO_TIME + 0.5)
+	_meet_boss(sea)
 	var turtle := sea.boss()
 	check(turtle != null and turtle.kind == "huyenquy" and turtle.is_giant() and sea.phase == Sim.Phase.FIGHT, "Huyền Quy ra trận ở cảnh 4-10")
 	for unit in sea.heroes:
@@ -3867,7 +4168,8 @@ func _test_ocean_bosses() -> void:
 		unit.hp = 1e12
 	turtle.max_hp = 1e12
 	turtle.hp = 0.75e12
-	_run_arena(sea, 1.0)
+	_run_arena(sea, 3.0)
+	turtle.hp = 0.75e12
 	check(sea.flood <= 0.0 and not turtle.raged, "chưa tới mốc thì chưa có sóng thần")
 	var places: Array = sea.heroes.map(func(u: Sim.Unit) -> float: return u.x)
 	turtle.hp = 0.69e12
@@ -4199,7 +4501,7 @@ func _test_forest_bosses() -> void:
 			named[info.id] = named.get(info.id, 0) + 1
 		if kind == "ripen":
 			ripened[0] += 1)
-	_run_arena(grove, Sim.NIGHT_TITLE_TIME + Sim.INTRO_TIME + 0.5)
+	_meet_boss(grove)
 	var tree := grove.boss()
 	check(tree != null and tree.kind == "kienmoc" and tree.is_giant() and grove.phase == Sim.Phase.FIGHT, "Kiến Mộc ra trận ở cảnh 5-10")
 	for unit in grove.heroes:
@@ -4207,7 +4509,8 @@ func _test_forest_bosses() -> void:
 		unit.hp = 1e18
 	tree.max_hp = 1e12
 	tree.hp = 0.6e12
-	_run_arena(grove, 1.0)
+	_run_arena(grove, 3.0)
+	tree.hp = 0.6e12
 	check(not tree.raged and grove.enemies.all(func(e: Sim.Unit) -> bool: return e.kind != "linhqua"), "còn trên nửa máu thì chưa kết quả")
 	tree.hp = 0.49e12
 	_run_arena(grove, Data.TURN_TIME + 0.1)
@@ -4219,12 +4522,14 @@ func _test_forest_bosses() -> void:
 	tree.skill_left = 99.0
 	for unit in grove.heroes:
 		unit.stun = 99.0
+	grove.shots.clear()
+	var had := tree.gain
 	var base := tree.atk
 	grove._hit(Sim.Unit.new(), pods[0], 1e30, false)
 	_run_arena(grove, float(Data.ENEMIES.linhqua.ripen) + 0.3)
 	var gain := float(Data.ENEMIES.linhqua.fruit)
 	var left := Data.FRUIT_COUNT - 1
-	check(ripened[0] == left and is_equal_approx(tree.gain, gain * left) and is_equal_approx(tree.atk, base * (1.0 + gain * left / 100.0)), "hạ được một quả, hai quả còn lại chín: cây thêm %d%%%% công" % int(gain * left))
+	check(ripened[0] == left and is_equal_approx(tree.gain, had + gain * left) and is_equal_approx(tree.atk, base * (1.0 + gain * left / (100.0 + had))), "hạ được một quả, hai quả còn lại chín: cây thêm %d%%%% công" % int(gain * left))
 	check(grove.enemies.all(func(e: Sim.Unit) -> bool: return e.kind != "linhqua") and named.get("ketqua", 0) == 1, "quả chín xong thì biến mất, cây không kết quả lần nữa")
 
 
@@ -4897,10 +5202,10 @@ func _test_mate_skills() -> void:
 		sim = _mated("gau", 1 if talent < 0 else 2, talent)
 		watch.call(sim)
 		var power := 1.0 if talent < 0 else 1.6
-		var line: Array = [_foe(sim, "soi", 500.0), _foe(sim, "soi", 520.0), _foe(sim, "soi", 540.0), _foe(sim, "soi", 560.0)]
+		var line: Array = [_foe(sim, "soi", 600.0), _foe(sim, "soi", 620.0), _foe(sim, "soi", 640.0), _foe(sim, "soi", 660.0)]
 		sim._step_mate(0.05)
 		check(seen.is_empty(), "Phi Trúc chờ quái tới gần")
-		line[0].x = 430.0
+		line[0].x = 530.0
 		for i in 40:
 			sim._step_mate(0.05)
 		check(seen.count("mate") == 1 and is_equal_approx(line[0].stun, 2.0 * power), "Phi Trúc mỗi đợt một lần, choáng %.2f giây" % line[0].stun)
@@ -5050,7 +5355,7 @@ func _test_mate_skills() -> void:
 func _test_localization() -> void:
 	var tables := Loc.parse(Loc.PATH)
 	check(tables.keys().slice(0, 2) == ["EN", "VI"] and tables.VI.size() > 600, "đọc được file Excel: %s, %d dòng" % [tables.keys(), tables.get("VI", {}).size()])
-	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|BOSS_ACT|ENEMY|GEM|RARITY|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
+	var id_shape := RegEx.create_from_string("\"((?:UI|GUIDE|STEP|NOTICE|LOOT|BATTLE|GAME|MAP|SCENE|REALM|HERO|PET|BOSS_SKILL|BOSS_ACT|ENEMY|TROPHY|RARITY|SECRET|PILL|CORE|HERB|SKILL|RELIC|MATE)_[A-Z0-9_]+)\"")
 	var used := {"LANGUAGE_NAME": true}
 	for file in DirAccess.get_files_at("res://scripts"):
 		if file.ends_with(".gd"):
@@ -5079,7 +5384,10 @@ func _test_localization() -> void:
 	check(Loc.t("GUIDE_PEAK_TEXT").contains("\n\n") and not Loc.t("GUIDE_PEAK_TEXT").contains("\r"), "chữ nhiều dòng giữ đúng chỗ xuống dòng")
 	var s := State.new()
 	check(s.settings.lang == "VI", "mặc định là tiếng Việt")
-	check(not Gems.make(s.rng, "cong", 1, 1, 1).has("name"), "tên ngọc không lưu theo viên nên đổi ngôn ngữ là đổi theo")
+	Loc.use("EN")
+	var name_en := Trophies.title("langvuong")
+	Loc.use("VI")
+	check(name_en != Trophies.title("langvuong"), "tên món đổi theo ngôn ngữ")
 
 
 ## A Ling Wei who has reached Void Refining, with enough points in this branch.
@@ -5533,8 +5841,7 @@ func _test_volcano() -> void:
 		s.team.assign(plan[1])
 		s.best_depth = 400
 		s.go_to(night)
-		for i in s.team:
-			_dress(s, i, Gems.STARS, 4, Gems.MAX_PLUS)
+		_dress(s, 60, 40)
 		var sim := Sim.new(s)
 		var start := s.current_depth()
 		var bad := false
@@ -5710,8 +6017,7 @@ func _test_volcano_bosses() -> void:
 	s.go_to(60)
 	s.stage = Data.STAGES_PER_NIGHT
 	# Good gear, so the team lives through this part.
-	for i in s.team:
-		_dress(s, i, Gems.STARS, 4, Gems.MAX_PLUS)
+	_dress(s, 60, 40)
 	var nest := Sim.new(s)
 	nest.wave = Data.WAVES_PER_STAGE
 	var log := {"longviem": 0, "breath": 0, "puffs": 0}
@@ -5720,9 +6026,9 @@ func _test_volcano_bosses() -> void:
 			log.longviem += 1
 		if kind == "breath":
 			log.breath += 1
-		if kind == "hit" and info.tag == "breath" and info.unit == nest.heroes[0]:
+		if kind == "hit" and info.tag == "breath" and info.unit == nest.heroes[2]:
 			log.puffs += 1)
-	_run_arena(nest, Sim.NIGHT_TITLE_TIME + Sim.INTRO_TIME + 0.5)
+	_meet_boss(nest)
 	var dragon := nest.boss()
 	check(dragon != null and dragon.kind == "hoalong" and dragon.is_giant() and nest.phase == Sim.Phase.FIGHT, "rồng lửa ra trận ở cảnh 6-10")
 	for hero in nest.heroes:
@@ -5919,14 +6225,14 @@ func _test_stele() -> void:
 	fight.phase = Sim.Phase.FIGHT
 	fight.enemies.clear()
 	fight._wave_cleared()
-	check(fight.phase == Sim.Phase.BOX and fight.box_items.size() == Data.BOX_ITEMS + 1 and fight.box_items[-1] == {"kind": "relic", "relic": id}, "Bảo Hạp có thêm pháp bảo ngoài ba phần thường")
+	check(fight.phase == Sim.Phase.BOX and fight.box_items.size() == 3 and fight.box_items[-1] == {"kind": "relic", "relic": id}, "Bảo Hạp có thêm pháp bảo ngoài hai phần thường")
 	var power := s.team.map(func(i: int) -> float: return s.hero_power(i))
 	var strongest: int = s.team[power.find(power.max())]
 	fight.claim_box()
 	check(s.heroes.all(func(hero: Dictionary) -> bool: return hero.relic == ""), "tắt tự mặc đồ thì không tự mang")
 	check(s.relic_level(id) == Relics.Level.FOUND and s.relics[id].by == Data.HEROES[strongest].id and s.night == 26, "nhận pháp bảo, khắc tên người mạnh nhất: %s" % s.relics)
 	check(s.stele_news == {id: 0, "hatvi": 0}, "chưa mở bia xem thì vẫn nhớ mức cũ để hiện rõ dần: %s" % s.stele_news)
-	check(s.team.map(func(i: int) -> float: return s.hero_power(i)) == power and s.bag.size() == Gems.BOX_GEMS, "pháp bảo không cộng thẳng vào chỉ số, không chiếm chỗ trong túi")
+	check(s.team.map(func(i: int) -> float: return s.hero_power(i)) == power, "pháp bảo không cộng thẳng vào chỉ số")
 	s.night = 25
 	s.stage = Data.STAGES_PER_NIGHT
 	check(s.relic_loot().is_empty(), "đã có rồi thì không rơi nữa")
@@ -6117,11 +6423,14 @@ func _test_relic_powers() -> void:
 	for id: String in ["caunguyet", ""]:
 		var sim := _bearing(id, 0, {"ran": 600.0, "slime": 640.0})
 		var pulls := [0]
-		sim.event.connect(func(kind: String, _info: Dictionary) -> void: pulls[0] += int(kind == "lure"))
+		var gaps := []
+		sim.event.connect(func(kind: String, info: Dictionary) -> void:
+			if kind == "lure":
+				pulls[0] += 1
+				gaps.append(info.unit.x - sim.heroes[0].x))
 		_run_arena(sim, 6.0)
 		check(pulls[0] == int(id != ""), "Nguyệt Đăng: chỉ kéo rắn đánh xa, đúng một lần: %d" % pulls[0])
-		var gap := sim.enemies[0].x - sim.heroes[0].x
-		check((gap < 90.0) == (id != ""), "rắn đứng cách đội %.0f" % gap)
+		check(gaps.all(func(gap: float) -> bool: return is_equal_approx(gap, Sim.LURE_GAP)), "rắn bị kéo tới sát đội: %s" % [gaps])
 	var stout := _bearing("caunguyet", 0, {"thulao": 420.0})
 	stout.enemies[0].rank = 2
 	stout._lure()
@@ -6281,7 +6590,7 @@ func _test_tower_climb() -> void:
 	s.record_floor(5)
 	check(s.roll_tower_box(5).is_empty(), "hộp đã mở thì không mở lại")
 	box = s.roll_tower_box(10)
-	check(box.size() == 3 and int(box[0].rarity) == 4 and int(box[0].star) == Gems.STARS and Gems.is_wild(box[0]), "đại trùm cho một viên Thiên 6 sao chưa định bộ")
+	check(box.size() == 3 and box[0] == {"kind": "essence", "count": Tower.GIANT_ESSENCE}, "đại trùm cho Tinh Phách")
 	var scrolls := s.scrolls
 	s.gain_loot(box[1])
 	check(s.scrolls == scrolls + Tower.GIANT_SCROLLS, "nhận đủ Tàn Quyển")
@@ -6327,7 +6636,7 @@ func _test_tower_battle() -> void:
 	var s := _climber()
 	for i in s.heroes.size():
 		s.heroes[i].merge({"level": 270, "realm": 8, "train": Data.MAX_TRAIN * 40}, true)
-		_dress(s, i, Gems.STARS, 4, Gems.MAX_PLUS)
+	_dress(s, 60, 40)
 	s.enter_tower(1)
 	var sim := Sim.new(s)
 	s.changed.connect(sim.refresh_stats)
@@ -6360,7 +6669,6 @@ func _test_tower_battle() -> void:
 	check(s.tower == 0 and s.tower_best == 5 and s.marrow == marrow + Tower.BOSS_MARROW and sim.law == "", "rời tháp lúc hộp đang mở vẫn nhận thưởng")
 	# The fire dragon of floor 60 is a tower boss: its lair does not burn, whatever scene the main road is on.
 	s.night = Data.LAST_NIGHT
-	s.heroes[s.team[0]].gems = Gems.empty()
 	s.tower = 60
 	sim.restart_stage()
 	sim.wave = Data.WAVES_PER_STAGE

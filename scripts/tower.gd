@@ -9,7 +9,7 @@ const Loc := preload("res://scripts/loc.gd")
 const FLIGHT := 5
 const LAND_FLOORS := 10
 ## The main road stage whose enemies are as strong as those of floor 1, and how many times stronger each floor is
-## than the one before. Far gentler than the main road: levels, training and gems are all near their caps by now.
+## than the one before. Far gentler than the main road: levels, training and items are all near their caps by now.
 const START_DEPTH := 282
 const HP_STEP := 1.026
 const ATK_STEP := 1.016
@@ -50,6 +50,7 @@ const BOSS_DUST := 120
 const BOSS_CORES := 3
 const BOSS_MARROW := 10
 const GIANT_SCROLLS := 5
+const GIANT_ESSENCE := 8
 
 
 ## Which land a floor is in, counted from 0 without end.

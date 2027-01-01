@@ -24,29 +24,19 @@ func _initialize() -> void:
 	_run()
 
 
-## A gem of the game, made on the state's own dice.
-func _gem(kind: String, slot: int, star := 5, rarity := 1, plus := 0, stat := "") -> Dictionary:
-	return main.ui.Gems.make(main.state.rng, kind, slot, star, rarity, plus, stat)
-
-
-## Dresses a hero in six gems.
-func _dress(index: int, star := 5, rarity := 4, plus := 12) -> void:
-	var kit: Array = main.ui.Gems.KITS[main.ui.Data.HEROES[index].id]
-	for at in 6:
-		main.state.heroes[index].gems[at] = _gem(kit[at], at + 1, star, rarity, plus)
-
-
-## Everything the gem tests touch, to put back afterwards.
-func _keep_gems() -> Dictionary:
+## Everything the boss item tests touch, to put back afterwards.
+func _keep_items() -> Dictionary:
 	var state: RefCounted = main.state
-	return {"gems": state.heroes.map(func(hero: Dictionary) -> Array: return hero.gems.duplicate()), "bag": state.bag.duplicate(), "dust": state.dust, "depth": state.best_depth, "night": state.night, "stage": state.stage, "settings": state.settings.duplicate(true)}
+	return {"worn": state.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn.duplicate()), "trophies": state.trophies.duplicate(), "ranks": state.ranks.duplicate(), "essence": state.essence, "dust": state.dust, "depth": state.best_depth, "night": state.night, "stage": state.stage, "settings": state.settings.duplicate(true)}
 
 
 func _give_back(kept: Dictionary) -> void:
 	var state: RefCounted = main.state
 	for i in state.heroes.size():
-		state.heroes[i].gems.assign(kept.gems[i])
-	state.bag.assign(kept.bag)
+		state.heroes[i].worn = kept.worn[i]
+	state.trophies = kept.trophies
+	state.ranks = kept.ranks
+	state.essence = kept.essence
 	state.dust = kept.dust
 	state.best_depth = kept.depth
 	state.night = kept.night
@@ -67,259 +57,137 @@ func _in_panel() -> bool:
 	return main.ui._tip.visible and main.ui._panel.get_global_rect().encloses(main.ui._tip.get_global_rect())
 
 
-func _bag_button(gem: Dictionary) -> Control:
-	return _named("gem_%d" % main.ui._bag_index(gem))
-
-
-## The bag: filters, looking at a gem, wearing it, swapping back.
-func _test_gem_bag(state: RefCounted) -> void:
-	var kept := _keep_gems()
-	state.settings.auto_equip = false
-	for hero: Dictionary in state.heroes:
-		hero.gems = main.ui.Gems.empty()
-	var old := _gem("son", 1, 2, 0)
-	state.heroes[1].gems[0] = old
-	state.bag.clear()
-	for i in 30:
-		state.bag.append(_gem(main.ui.Gems.SETS.keys()[i % 8], 1 + i % 6, 3, i % 3))
-	var star := _gem("cong", 1, 5, 4)
-	state.bag.append(star)
-	_open_page(1)
-	await _frames(3)
-	check(_named("gem_grid").get_child_count() == 31 and _has_text("31/120") and _fits(), "túi hiện đủ ngọc, vừa khung %s" % main.ui._panel.get_combined_minimum_size())
-	check(is_same(state.bag[int(str(_named("gem_grid").get_child(0).name).trim_prefix("gem_"))], star), "viên nhiều sao nhất đứng đầu")
-	await _press(_named("bag_set_cong"))
-	check(_named("gem_grid").get_child_count() == 5, "lọc theo bộ: %d" % _named("gem_grid").get_child_count())
-	await _press(_named("bag_slot_1"))
-	check(_named("gem_grid").get_child_count() == 3, "lọc thêm theo ô: %d" % _named("gem_grid").get_child_count())
-	await _press(_named("bag_set_cong"))
-	await _press(_named("bag_slot_1"))
-	check(_named("gem_grid").get_child_count() == 31, "bấm lần nữa thì bỏ lọc")
-	await _point(_bag_button(star))
-	check(_has_text("Ngọc Cuồng Công") and _has_text("Rơi ở cảnh 5-1, 5-5, 5-6, 5-10") and _has_text("% sức mạnh"), "rê vào là thấy chỉ số, chỗ rơi và ai hợp")
-	check(_named("wear_1") == null and _named("scrap_one") == null, "chưa bấm thì chưa có nút mặc hay tán")
-	await _press(_bag_button(star))
-	await _point(main.ui._bar)
-	check(main.ui._shown == main.ui._bag_index(star) and _named("wear_1") != null and _fits(), "bấm thì ghim lại, rời chuột vẫn còn")
-	await _press(_named("wear_1"))
-	check(is_same(state.heroes[1].gems[0], star) and state.bag.size() == 31 and is_same(main.ui._picked, old), "mặc thì viên cũ về túi và được chọn sẵn")
-	await _press(_named("wear_1"))
-	check(is_same(state.heroes[1].gems[0], old) and is_same(main.ui._picked, star), "bấm Mặc lần nữa là đổi lại")
-	for at in 6:
-		state.heroes[state.team[0]].gems[at] = _gem(["cong", "phong", "huyet", "hoan", "son", "sat"][at], at + 1, 3, 3)
-	await _press(_named("bag_better"))
-	check(_named("gem_grid").get_child_count() < 31 and _bag_button(star) != null, "chỉ hiện viên giúp mạnh hơn")
-	await _press(_named("bag_better"))
-	await _press(_bag_button(star))
-	var dust: int = state.dust
-	await _press(_named("scrap_one"))
-	check(state.bag.size() == 31 and _has_button("Chắc chưa?"), "tán một viên phải bấm hai lần")
-	await _press(_named("scrap_one"))
-	check(state.bag.size() == 30 and state.dust == dust + 60, "bấm lần nữa thì tán, được 60 Linh Sa")
-	await _give_back(kept)
-	_open_page(1)
-
-
-## Merging three gems by hand and by itself.
-func _test_fuse(state: RefCounted) -> void:
-	var kept := _keep_gems()
-	state.settings.auto_equip = false
-	for i in state.team:
-		_dress(i)
-	state.bag.clear()
-	for i in 4:
-		state.bag.append(_gem("sat", 2, 3, 0, 0, "haste"))
-	state.bag.append(_gem("ho", 5, 3, 0))
-	state.bag.append(_gem("ho", 5, 4, 0))
-	_open_page(1)
-	await _frames(3)
-	await _press(_named("fuse"))
-	check(_named("fuse_go").disabled and _has_text("giữ nếu 3 viên giống nhau") and _fits(), "chế độ ghép nói luật trước")
-	await _press(_bag_button(state.bag[4]))
-	check(_named("gem_grid").get_child_count() == 5 and _has_button("Còn thiếu 2 viên"), "chọn một viên thì chỉ còn các viên cùng sao, cùng phẩm")
-	await _press(_named("fuse_0"))
-	check(main.ui._fuse.is_empty(), "bấm viên đã chọn thì bỏ ra")
-	await _press(_named("fuse_suggest"))
-	check(main.ui._fuse.size() == 3 and _has_text("Sát Ý, giữ nguyên") and _has_text("Tốc đánh, giữ nguyên") and _has_text("Linh, 1 dòng phụ mới") and _fits(), "Chọn giúp lấy ba viên giống nhau nhất")
-	await _press(_named("fuse_go"))
-	var made: Dictionary = main.ui._picked
-	check(state.bag.size() == 4 and int(made.rarity) == 1 and made.suit == "sat" and int(made.slot) == 2 and made.main == "haste" and not main.ui._fusing, "ghép xong thì chọn sẵn viên mới")
-	await _press(_named("fuse"))
-	await _point(_named("auto_merge_0"))
-	check(_in_panel() and _has_text("Tự ghép Phàm: Đang tắt"), "rê vào công tắc tự ghép thì có giải thích")
-	await _press(_named("auto_merge_0"))
-	check(state.settings.auto_merge[0], "bấm thì bật")
-	await _press(_named("auto_merge_0"))
-	check(not state.settings.auto_merge[0], "bấm lần nữa thì tắt")
-	await _give_back(kept)
-	_open_page(1)
-
-
-## The rule for spare gems.
-func _test_scrap(state: RefCounted) -> void:
-	var kept := _keep_gems()
-	for i in state.team:
-		_dress(i, 6)
-	state.best_depth = main.ui.Data.depth(41, 1)
-	state.settings.scrap_star = 2
-	state.settings.scrap_rarity = 0
-	state.settings.auto_scrap = false
-	state.bag.clear()
-	for i in 12:
-		state.bag.append(_gem("cong", 1 + i % 6, 1 + i % 4, i % 2))
-	_open_page(1)
-	await _frames(3)
-	check(_named("scrap_all").text == "Tán 3 viên" and _has_button("dưới 2★") and _has_button("tới phẩm Phàm"), "hàng tán đếm đúng: %s" % _named("scrap_all").text)
-	await _press(_named("scrap_star"))
-	await _press(_named("scrap_rarity"))
-	check(_named("scrap_all").text == "Tán 6 viên" and _has_button("dưới 3★") and _has_button("tới phẩm Linh"), "đổi mức thì đếm lại: %s" % _named("scrap_all").text)
-	await _point(_named("scrap_star"))
-	check(_in_panel() and _has_text("Giữ lại"), "rê vào thì có luật")
-	await _press(_named("scrap_all"))
-	check(state.bag.size() == 12 and _has_button("Chắc chưa?"), "bấm lần đầu chưa mất gì")
-	await _press(_named("scrap_star"))
-	check(not main.ui._scrap_sure, "đổi mức thì phải hỏi lại")
-	for i in 4:
-		await _press(_named("scrap_star"))
-	check(int(state.settings.scrap_star) == 3, "vòng qua mọi sao rồi về 2★: %d" % state.settings.scrap_star)
-	await _press(_named("scrap_all"))
-	await _press(_named("scrap_all"))
-	check(state.bag.size() == 6 and _named("scrap_all").disabled, "bấm lần nữa thì tán hết phần thừa")
-	await _press(_named("scrap_auto"))
-	check(state.settings.auto_scrap and _has_button("Tự động: Bật"), "có công tắc tự động")
-	await _give_back(kept)
-	_open_page(1)
-
-
-## The gem from the tower waits for its set.
-func _test_wild(state: RefCounted) -> void:
-	var kept := _keep_gems()
-	var gem := _gem("", 4, 6, 4)
-	state.bag.append(gem)
-	_open_page(1)
-	await _frames(3)
-	check(_bag_button(gem).get_index() == 0, "viên chưa định bộ đứng đầu túi")
-	await _press(_bag_button(gem))
-	check(_named("wild_seal").disabled and _named("wear_0") == null and _fits(), "chưa chọn bộ thì chưa chốt, chưa mặc được")
-	await _press(_named("wild_the"))
-	check(main.ui.Gems.is_wild(gem) and _has_button("Chốt bộ Tích Thế") and _fits(), "chọn bộ mới chỉ là xem trước")
-	await _press(_named("wild_seal"))
-	check(gem.suit == "the" and _named("wear_%d" % state.team[0]) != null, "bấm chốt thì xong, mặc được ngay")
-	await _give_back(kept)
-	_open_page(1)
-
-
-## The Team page and the ring of six.
-func _test_ring(state: RefCounted) -> void:
-	var kept := _keep_gems()
+## The boss items: looking at one never wears it, wearing swaps, taking off has its own button.
+func _test_trophies(state: RefCounted) -> void:
+	var kept := _keep_items()
 	state.settings.auto_equip = false
 	state.settings.auto_raise = false
-	for i in state.team:
-		_dress(i, 5, 2, 6)
-	var who: int = state.team[0]
-	state.heroes[who].gems[5] = {}
-	state.bag.clear()
-	state.bag.append(_gem("the", 6, 5, 4))
-	state.dust = 0
+	state.best_depth = main.ui.Data.depth(12, 1)
+	state.trophies = {"langvuong": 2, "truvuong": 1, "docvuong": 8}
+	for hero in state.heroes:
+		hero.worn = state._bare()
+	state.dust = 20
+	var one: int = state.team[0]
+	var two: int = state.team[1]
 	_open_page(0)
 	await _frames(3)
-	check(_named("gem_%d_1" % who) != null and _named("gem_%d_6" % who).text == "6" and _fits(), "thẻ nhân vật có sáu ô, ô trống ghi số: %s" % main.ui._panel.get_combined_minimum_size())
-	check(_has_text("Sơn Nhạc 2") and _has_text("Hộ Thể 2"), "ghi tên bộ đã đủ")
-	var pairs: Array = state.heroes[who].gems.duplicate()
-	for at in 4:
-		state.heroes[who].gems[at] = _gem("son", at + 1, 5, 2, 6)
-	state.changed.emit()
-	await _frames(3)
-	check(_has_text("Sơn Nhạc 2 ×2"), "hai bộ 2 viên ghi là ×2 trên thẻ")
-	await _press(_named("gem_%d_1" % who))
-	check(_has_text("×2") and _has_text("Máu +30%") and _fits(), "vòng ngọc ghi ×2 và tổng hiệu ứng")
-	await _press(_named("ring_back"))
-	state.heroes[who].gems.assign(pairs)
-	state.changed.emit()
-	await _frames(3)
-	await _point(_named("gem_%d_1" % who))
-	check(_in_panel() and _has_text("Bấm để mở Trận Ngọc"), "rê vào viên ngọc thì hiện thông tin")
-	state.changed.emit()
-	await _frames(3)
-	check(main.ui._tip.visible, "bảng dựng lại thì khung vẫn còn")
+	check(_named("gear_%d_weapon" % one) != null and _has_text("+ Ô vũ khí trống") and _named("dress_undo") == null and _fits(), "thẻ nhân vật có ba ô, đang trống: %s" % main.ui._panel.get_combined_minimum_size())
+	await _press(_named("gear_%d_weapon" % one))
+	check(main.ui.tab == 1 and main.ui._trophy_who == one and _has_text("Vũ khí cho") and _fits(), "bấm ô trống thì mở Đồ Trùm, đợi chọn vũ khí")
+	check(_named("trophy_langvuong").modulate.a == 1.0 and _named("trophy_docvuong").modulate.a < 1.0 and _named("trophy_hoalong").modulate.a < 1.0, "món không đeo vào ô này được thì mờ đi")
+	check(_named("book").find_children("trophy_*", "Button", true, false).size() == 34, "thấy đủ 34 món, cả món chưa có")
+	await _press(_named("trophy_langvuong"))
+	check(state.heroes[one].worn.weapon == "" and _named("wear") != null and _named("strengths").get_child_count() == 5 and _named("copies").text == "2/3 lần tới phẩm Linh" and _fits(), "bấm món thì chỉ xem: %s" % _named("copies").text)
+	await _press(_named("wear"))
+	check(state.heroes[one].worn.weapon == "langvuong" and _has_button("Tháo khỏi"), "nút Đeo mới đeo")
+	await _press(_named("who_%d" % two))
+	check(main.ui._trophy_who == two and _has_button("Lấy của"), "chọn người khác thì nút nói lấy của ai")
+	await _press(_named("trophy_truvuong"))
+	await _press(_named("wear"))
+	await _press(_named("trophy_langvuong"))
+	check(_has_button("Đổi với"), "cả hai cùng có vũ khí thì là đổi")
+	await _press(_named("wear"))
+	check(state.heroes[two].worn.weapon == "langvuong" and state.heroes[one].worn.weapon == "truvuong", "đổi xong không ai mất món nào")
+	await _press(_named("worn_%d_weapon" % two))
+	check(state.heroes[two].worn.weapon == "langvuong", "bấm món đang đeo thì không tháo")
+	await _press(_named("wear"))
+	check(state.heroes[two].worn.weapon == "" and state.trophies.has("langvuong"), "nút Tháo mới tháo, món vẫn còn")
+	await _point(_named("trophy_docvuong"))
+	check(_in_panel(), "rê vào món thì có giải thích, nằm trong bảng: %s" % main.ui._tip.get_global_rect())
 	await _point(main.ui._bar)
-	check(not main.ui._tip.visible, "rời chuột thì ẩn khung")
-	var worn: Dictionary = state.heroes[who].gems[0]
-	await _press(_named("gem_%d_1" % who))
-	check(is_same(state.heroes[who].gems[0], worn) and _named("ring_off") != null and _fits(), "bấm vào thì mở vòng sáu ô, không tháo: %s" % main.ui._panel.get_combined_minimum_size())
-	check(_named("raise").disabled and _has_button("Còn thiếu"), "thiếu Linh Sa thì nói thiếu bao nhiêu")
-	state.dust = 50 * 3
+	await _press(_named("trophy_hoalong"))
+	check(_named("wear") == null and _has_text("lần đầu thì chắc chắn được") and _fits(), "món chưa có thì nói lấy ở đâu")
+	# Copies, essence and the next rarity.
+	state.essence = 1
+	state.changed.emit()
+	await _press(_named("trophy_langvuong"))
+	check(_named("essence") != null, "có Tinh Phách thì hiện số đang có")
+	await _press(_named("use_essence"))
+	check(state.trophies.langvuong == 3 and state.essence == 0 and _named("use_essence") == null and _has_text("3/8 lần tới phẩm Bảo"), "một Tinh Phách là thêm một lần")
+	await _press(_named("trophy_docvuong"))
+	check(_has_text("8/18 lần tới phẩm Địa") and _has_text("mở ở màn 4"), "phẩm chưa mở thì nói mở ở màn nào")
+	# Slot levels.
+	await _press(_named("rank_weapon"))
+	check(state.ranks.weapon == 1 and state.dust == 14, "nâng ô vũ khí tốn 6")
+	await _press(_named("auto_rank"))
+	check(state.settings.auto_raise and state.ranks == {"weapon": 1, "armor": 1, "charm": 1} and state.dust == 2 and _named("rank_weapon").disabled, "bật Tự nâng thì nâng ô thấp nhất ngay: %s còn %d" % [state.ranks, state.dust])
+	await _press(_named("auto_rank"))
+	check(not state.settings.auto_raise, "bấm lần nữa thì tắt")
+	state.ranks = {"weapon": 11, "armor": 1, "charm": 1}
+	state.dust = 9999
 	state.changed.emit()
 	await _frames(3)
-	var lines: float = worn.subs.reduce(func(sum: float, sub: Dictionary) -> float: return sum + sub.value, 0.0)
-	for i in 3:
-		await _press(_named("raise"))
-	check(int(worn.plus) == 9 and state.dust == 0 and worn.subs.reduce(func(sum: float, sub: Dictionary) -> float: return sum + sub.value, 0.0) > lines, "cường hóa tới +9, một dòng phụ đổi")
-	var raised: Array = worn.subs.filter(func(sub: Dictionary) -> bool: return sub.ups > 0)
-	check(not raised.is_empty() and main.ui.find_children("ups_*", "Control", true, false).filter(func(marks: Control) -> bool: return marks.is_visible_in_tree()).size() == raised.size() and _named("ups_%d" % raised[0].ups) != null, "dòng phụ nào được tăng thì có tam giác bên cạnh")
-	await _press(_named("ring_6"))
-	check(main.ui._ring_slot == 6 and _has_text("Ô 6 đang trống") and _named("ring_off") == null and _fits(), "ô trống nói chỉ số chính có thể có")
-	await _press(_named("ring_change"))
-	check(main.ui.tab == 1 and main.ui._aim == who and _named("gem_grid").get_child_count() == 1, "Đổi viên mở túi, lọc sẵn ô và người")
-	await _press(_named("gem_grid").get_child(0))
-	await _press(_named("wear_%d" % who))
-	check(not state.heroes[who].gems[5].is_empty() and state.bag.is_empty() and _fits(), "mặc luôn từ đó")
+	check(_named("rank_weapon").disabled and not _named("rank_armor").disabled and _fits(), "ô đã ngang số cảnh đã qua thì khóa")
+	# Handing out to everyone, and back.
+	var before: Array = state.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn.duplicate())
+	await _press(_named("dress_team"))
+	check(state.trophies.keys().all(func(id: String) -> bool: return state.trophy_holder(id) in state.team) and _named("dress_undo") != null and _fits(), "Tự đeo chia hết đồ cho đội")
+	await _press(_named("dress_undo"))
+	check(state.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn) == before and _named("dress_undo") == null, "Hoàn tác thì về như cũ")
+	await _press(_named("trophy_docvuong"))
+	await _press(_named("trophy_map"))
+	check(main.ui.tab == 3 and main.ui._view_chapter == 1 and main.ui.Data.boss_kind(main.ui._view_scene) == "docvuong" and _named("map_item") != null and _fits(), "nút Bản đồ mở đúng cảnh có con trùm đó: 1-%d" % main.ui._view_scene)
+	await _press(_named("map_item"))
+	check(main.ui.tab == 1 and main.ui._trophy_pick == "docvuong", "bấm món trên bản đồ thì quay lại xem món")
+	# The power of an awakened item is told only once it is there. Before, nothing hints at it.
+	state.best_depth = main.ui.Data.depth(60, 1)
+	var Trophies: GDScript = main.ui.Trophies
+	for id: String in Trophies.all():
+		for copies: int in [0, 1, 39, 40]:
+			if copies > 0:
+				state.trophies[id] = copies
+			else:
+				state.trophies.erase(id)
+			var told: bool = main.ui._trophy_tip(id).any(func(line: Array) -> bool: return line[1] == Trophies.rarity_color(4) and line[0].strip_edges() != Trophies.title(id))
+			main.ui._open_trophies(-1, id)
+			await _frames(1)
+			if told != (copies == 40) or (_named("trophy_awake") != null) != (copies == 40):
+				check(false, "%s với %d bản: dòng thức tỉnh hiện sai lúc" % [id, copies])
+	await _press(_named("trophy_longvuong"))
+	check(_named("trophy_awake") != null and _named("trophy_awake").text.contains("bất tử 3 giây") and _named("trophy_awake").get_theme_color("font_color") == Trophies.rarity_color(4), "lên Thiên thì có thêm dòng màu Thiên")
+	for id: String in ["hoalong", "oannuong", "truonglao", "nhayvuong"]:
+		await _point(_named("trophy_" + id))
+		check(_in_panel(), "chú thích dài của %s nằm trong bảng: %s" % [id, main.ui._tip.get_global_rect()])
+	await _point(main.ui._bar)
+	# A full set on every hero, the widest the pages get.
+	state.best_depth = main.ui.Data.depth(60, 1)
+	for id: String in main.ui.Trophies.all():
+		state.trophies[id] = 40
+	state.dress_team()
+	await _frames(3)
+	for id: String in main.ui.Trophies.all():
+		await _press(_named("trophy_" + id))
+		if not _fits() or _named("wear") == null:
+			check(false, "món %s không vừa khung: %s" % [id, main.ui._panel.get_combined_minimum_size()])
 	_open_page(0)
 	await _frames(3)
-	await _press(_named("gem_%d_2" % who))
-	await _press(_named("ring_off"))
-	check(state.heroes[who].gems[1].is_empty() and state.bag.size() == 1, "chỉ nút Tháo mới tháo")
-	await _press(_named("form_up"))
-	check(not state.heroes[who].gems[1].is_empty() and _named("form_undo") != null, "Tự lập bộ mặc lại")
-	await _press(_named("form_undo"))
-	check(state.heroes[who].gems[1].is_empty() and _named("form_undo") == null, "Hoàn tác thì về như cũ")
-	await _press(_named("face_%d" % state.bench()[0]))
-	check(main.ui._ring_who == state.bench()[0] and _fits(), "xem được cả người đang nghỉ")
-	await _press(_named("ring_back"))
-	check(_named("form_up") != null and _named("auto_raise") != null and main.ui._ring_who == -1, "về trang Đội")
-	await _press(_named("form_up"))
-	check(state.team.all(func(i: int) -> bool: return not state.heroes[i].gems.any(func(gem: Dictionary) -> bool: return gem.is_empty())), "Lập bộ cả đội lấp ô trống")
-	state.dust = 25
-	await _press(_named("auto_raise"))
-	check(state.settings.auto_raise and state.dust < 25, "bật tự cường hóa thì dùng Linh Sa ngay")
-	while state.bag.size() < 120:
-		state.bag.append(_gem("ho", 3, 1, 0))
-	await _press(_named("gem_%d_1" % who))
-	check(_named("ring_off").disabled and _has_button("Túi đầy"), "túi đầy thì nút tháo tắt và nói lý do")
+	check(_fits(), "thẻ nhân vật đủ ba món vẫn vừa khung: %s" % main.ui._panel.get_combined_minimum_size())
+	await _press(_named("open_trophies"))
+	check(main.ui.tab == 1 and main.ui._pocket == 0, "nút Đồ Trùm ở trang Đội mở đúng ngăn")
 	await _give_back(kept)
 	_open_page(0)
+	await _frames(3)
 
 
-## The map says what every scene drops, and finds a gem.
-func _test_map_gems(state: RefCounted) -> void:
-	var kept := _keep_gems()
+## The map says what every scene drops, and that looking at a scene does not go there.
+func _test_map_items(state: RefCounted) -> void:
+	var kept := _keep_items()
 	state.best_depth = main.ui.Data.depth(47, 1)
+	state.trophies = {main.ui.Data.boss_kind(43): 18, main.ui.Data.boss_kind(42): 40}
 	state.go_to(46)
 	_open_page(3)
 	await _frames(3)
 	check(_named("map_go").disabled and _has_button("Đang ở đây") and _named("drops_46") != null and _fits(), "mở ra ở cảnh đang đánh: %s" % main.ui._panel.get_combined_minimum_size())
+	check(_named("scene_note").text == "Lần đầu chắc chắn được", "chưa có món thì nói lần đầu chắc chắn được")
 	await _press(_named("scene_43"))
-	check(state.night == 46 and _has_text("Cuồng Công") and _has_text("5★ 50% · 4★ 50%") and _has_button("Vào cảnh"), "bấm một cảnh chỉ để xem ngọc rơi ra")
-	await _press(_named("seek_set_phong"))
-	await _press(_named("seek_slot_2"))
-	check(_has_text("Không rơi loại đang tìm") and _named("scene_43").modulate.a < 0.5 and _named("scene_42").modulate.a == 1.0 and _named("scene_45").modulate.a == 1.0, "lọc thì cảnh không rơi mờ đi")
+	check(state.night == 46 and _named("scene_note").text == "18/40 lần tới phẩm Thiên" and _has_button("Vào cảnh"), "bấm một cảnh chỉ để xem: %s" % _named("scene_note").text)
 	await _press(_named("scene_42"))
-	check(_has_text("Trung bình 6 hộp một viên") and _fits(), "nói trung bình mấy hộp")
-	await _press(_named("seek_clear"))
-	check(_named("seek_clear") == null and _named("scene_43").modulate.a == 1.0, "bỏ lọc")
+	check(_named("scene_note").text == "Đã đủ số lần. Phẩm kế tiếp mở ở màn 6." and _fits(), "đủ số lần rồi thì nói mở ở màn nào: %s" % _named("scene_note").text)
 	await _press(_named("scene_50"))
 	check(_named("map_go").disabled and _has_button("Chưa mở"), "cảnh chưa mở thì xem được, chưa vào được")
 	await _press(_named("scene_42"))
 	await _press(_named("map_go"))
 	check(state.night == 42 and state.stage == 1, "bấm Vào cảnh mới đi")
-	# From a gem slot straight to the right scene.
-	_dress(state.team[0], 5, 1, 0)
-	state.heroes[state.team[0]].gems[3] = _gem("huyet", 4, 5, 1)
-	_open_page(0)
-	await _frames(3)
-	await _press(_named("gem_%d_4" % state.team[0]))
-	await _press(_named("ring_find"))
-	check(main.ui.tab == 3 and main.ui._seek_set == "huyet" and main.ui._seek_slot == 4 and main.ui._view_scene == 4 and _fits(), "Tìm chỗ cày mở bản đồ ở cảnh 5-4: %d" % main.ui._view_scene)
 	await _give_back(kept)
 	_open_page(3)
 
@@ -362,11 +230,7 @@ func _run() -> void:
 	await _test_tree(state)
 	await _test_trial(state)
 	state.settings.auto_equip = false
-	await _test_gem_bag(state)
-	await _test_fuse(state)
-	await _test_scrap(state)
-	await _test_wild(state)
-	await _test_ring(state)
+	await _test_trophies(state)
 	check(main.ui._panel.size == Vector2(712, 276), "bảng Đội vừa khung %s" % main.ui._panel.size)
 	await _test_innate(state)
 	await _test_team(state)
@@ -424,7 +288,7 @@ func _run() -> void:
 	await _frames(20)
 	check(state.night == 41 and state.stage == 1 and _has_text("Cảnh 5-1"), "vào được cảnh 5-1 của rừng già")
 	check(main.ui._panel.size == Vector2(712, 276), "trang 5 vừa khung %s" % main.ui._panel.size)
-	await _test_map_gems(state)
+	await _test_map_items(state)
 	state.best_depth = 5
 	state.go_to(2)
 	await _test_tower(state)
@@ -472,6 +336,18 @@ func _run() -> void:
 	main._process(0.1)
 	check(is_equal_approx(main.sim.scroll - before, 70.0 * 0.2), "x2 chạy nhanh gấp đôi")
 	main.sim.timer = 1000.0
+	await _click("x4")
+	check(int(state.settings.speed) == 4, "bật tốc độ x4")
+	before = main.sim.scroll
+	main.sim.timer = 100.0
+	main._process(0.1)
+	check(is_equal_approx(main.sim.scroll - before, 70.0 * 0.4), "x4 chạy nhanh gấp bốn")
+	main.sim.timer = 1000.0
+	state.save()
+	var again: RefCounted = state.get_script().new()
+	again.save_path = state.save_path
+	again.load_game()
+	check(int(again.settings.speed) == 4, "mở lại game vẫn là x4")
 	await _click("x1")
 	check(int(state.settings.speed) == 1, "về tốc độ x1")
 	await _click("Chơi lại từ đầu")
@@ -491,19 +367,19 @@ func _run() -> void:
 ## leftover Vietnamese text.
 func _test_language(state: RefCounted) -> void:
 	var Loc: GDScript = main.ui.Loc
-	var kept: Dictionary = {"best": state.best_depth, "bag": state.bag.duplicate(), "heroes": state.heroes.duplicate(true), "herbs": state.herbs.duplicate(true), "pills": state.pills.duplicate(), "recipes": state.recipes.duplicate(), "seeds": state.seeds.duplicate(), "cores": state.cores.duplicate(), "docked": state.settings.docked, "dust": state.dust}
+	var kept: Dictionary = {"best": state.best_depth, "trophies": state.trophies.duplicate(), "ranks": state.ranks.duplicate(), "essence": state.essence, "heroes": state.heroes.duplicate(true), "herbs": state.herbs.duplicate(true), "pills": state.pills.duplicate(), "recipes": state.recipes.duplicate(), "seeds": state.seeds.duplicate(), "cores": state.cores.duplicate(), "docked": state.settings.docked, "dust": state.dust}
 	state.stele = true
 	for i in state.heroes.size():
 		state.heroes[i].level = 149
 		state.heroes[i].realm = 4
 		state.heroes[i].train = 160
-		_dress(i, 6, 4, 12)
 	state.heroes[state.team[1]].level = 150
 	state.best_depth = 249
-	state.bag.clear()
-	for i in 12:
-		state.bag.append(_gem(main.ui.Gems.SETS.keys()[i % 8], 1 + i % 6, 3 + i % 4, i % 5, 12 if i < 6 else 0))
-	state.bag.append(_gem("", 4, 6, 4))
+	for id: String in main.ui.Trophies.all():
+		state.trophies[id] = 40
+	state.ranks = {"weapon": 48, "armor": 49, "charm": 48}
+	state.essence = 12
+	state.dress_team()
 	state.dust = 123456
 	state.herbs.assign([{"id": 0, "years": 90}, {"id": 0, "years": 9999}, {"id": 5, "years": 320}])
 	state.pills.assign([2, 1, 1, 1, 1, 1, 0, 12])
@@ -522,6 +398,26 @@ func _test_language(state: RefCounted) -> void:
 		main.ui.open_tab(0)
 		await _frames(3)
 		_check_page(code, "Đội")
+		# Every item on a hero card once, at the rarities with the longest numbers.
+		var worn: Array = state.heroes.map(func(hero: Dictionary) -> Dictionary: return hero.worn)
+		var before: int = state.best_depth
+		state.best_depth = main.ui.Data.depth(main.ui.Data.LAST_NIGHT, 1)
+		for copies: int in [3, 40]:
+			for turn in 4:
+				for i in state.heroes.size():
+					state.heroes[i].worn = state._bare()
+				for at in state.team.size():
+					for slot: String in main.ui.Trophies.SLOTS:
+						var kinds: Array = main.ui.Trophies.all().filter(func(id: String) -> bool: return main.ui.Trophies.slot_of(id) == slot)
+						var id: String = kinds[(turn * 3 + at) % kinds.size()]
+						state.trophies[id] = copies
+						state.heroes[state.team[at]].worn[slot] = id
+				main.ui._dirty = true
+				await _frames(2)
+				_check_page(code, "Đội, bộ %d" % turn)
+		state.best_depth = before
+		for i in worn.size():
+			state.heroes[i].worn = worn[i]
 		for hero in state.heroes.size():
 			main.ui._tree = hero
 			main.ui._skill_pick = main.ui.Data.HEROES[hero].id
@@ -543,19 +439,6 @@ func _test_language(state: RefCounted) -> void:
 		await _frames(2)
 		_check_page(code, "thay người")
 		main.ui._filling = -1
-		for slot in range(1, 7):
-			main.ui._open_ring(state.team[0], slot)
-			await _frames(2)
-			_check_page(code, "vòng ngọc ô %d" % slot)
-		var off: Dictionary = state.heroes[state.team[0]].gems[3]
-		state.heroes[state.team[0]].gems[3] = {}
-		main.ui._open_ring(state.team[0], 4)
-		await _frames(2)
-		_check_page(code, "ô ngọc trống")
-		state.heroes[state.team[0]].gems[3] = off
-		main.ui._open_ring(-1)
-		main.ui._filling = 0
-		main.ui._filling = -1
 		for hero: int in [state.team[0], state.team[1]]:
 			main.ui._breaking = hero
 			main.ui._dirty = true
@@ -572,12 +455,28 @@ func _test_language(state: RefCounted) -> void:
 			main.ui._dirty = true
 			await _frames(2)
 			_check_page(code, "ngăn túi %d" % pocket)
-		for item: Dictionary in state.bag:
-			main.ui._pocket = 0
-			main.ui._picked = item
-			main.ui._dirty = true
+		# Every item, at a middling rarity for the longest notes, at the top one and not found at all.
+		# Chapter 6, or nothing can reach the highest rarity.
+		var chapter_five: int = state.best_depth
+		state.best_depth = main.ui.Data.depth(main.ui.Data.LAST_NIGHT, 1)
+		for copies: int in [18, 40, 0]:
+			for id: String in main.ui.Trophies.all():
+				if copies > 0:
+					state.trophies[id] = copies
+				else:
+					state.trophies.erase(id)
+				main.ui._open_trophies(state.team[0], id)
+				# Wrapped text settles its height only after a few frames.
+				await _frames(4)
+				_check_page(code, "%s %d bản" % [id, copies], false)
+		_check_page(code, "chưa có món nào")
+		state.best_depth = chapter_five
+		for id: String in main.ui.Trophies.all():
+			state.trophies[id] = 40
+		for slot: String in main.ui.Trophies.SLOTS:
+			main.ui._open_trophies(state.team[1], "", slot)
 			await _frames(2)
-			_check_page(code, "chọn ngọc")
+			_check_page(code, "chọn món cho ô %s" % slot)
 		for goods: Array in [[1, {"kind": "herb", "id": 0, "years": 9999}], [1, {"kind": "scroll", "id": 0}], [1, {"kind": "seed", "id": 7}], [1, {"kind": "seed", "id": 2}], [1, {"kind": "seed", "id": 9}], [1, {"kind": "seed", "id": 13}], [1, {"kind": "core", "id": 7}], [2, {"kind": "pill", "id": 5}], [1, {"kind": "core", "id": 3}], [1, {"kind": "core", "id": 0}], [2, {"kind": "pill", "id": 4}]]:
 			main.ui._pocket = goods[0]
 			main.ui._goods_pick = goods[1]
@@ -585,27 +484,6 @@ func _test_language(state: RefCounted) -> void:
 			main.ui._dirty = true
 			await _frames(2)
 			_check_page(code, "xem %s" % goods[1].kind)
-		main.ui._pocket = 0
-		main.ui._aim_bag(state.team[0], 2)
-		await _frames(2)
-		_check_page(code, "túi lọc cho một người")
-		main.ui._aim = -1
-		main.ui._bag_slot = 0
-		main.ui._picked = state.bag[-1]
-		for kind: String in main.ui.Gems.SETS:
-			main.ui._wild_pick = kind
-			main.ui._dirty = true
-			await _frames(2)
-			_check_page(code, "chọn bộ %s" % kind)
-		main.ui._fusing = true
-		for three: Array in [[], [_gem("cong", 2, 5, 1, 6, "atk_pct"), _gem("huyet", 4, 5, 1, 6, "crit_dmg"), _gem("the", 5, 5, 1, 9)]]:
-			state.bag.append_array(three)
-			main.ui._fuse = three
-			main.ui._dirty = true
-			await _frames(2)
-			_check_page(code, "ghép ngọc %d" % three.size())
-		main.ui._fusing = false
-		main.ui._fuse = []
 		main.ui.open_tab(2)
 		for page: bool in [false, true]:
 			main.ui._cave = main.ui.Cave.ALCHEMY if page else main.ui.Cave.GARDEN
@@ -635,13 +513,9 @@ func _test_language(state: RefCounted) -> void:
 			_check_map(code)
 			for scene: int in [1, 5, 10]:
 				main.ui._view_scene = scene
-				main.ui._seek_set = "the" if scene == 5 else ""
-				main.ui._seek_slot = 4 if scene == 5 else 0
 				main.ui._dirty = true
 				await _frames(2)
-				_check_page(code, "ngọc rơi ở %d-%d" % [chapter + 1, scene])
-			main.ui._seek_set = ""
-			main.ui._seek_slot = 0
+				_check_page(code, "món rơi ở %d-%d" % [chapter + 1, scene])
 			await _check_boss_notes(code, chapter)
 		state.best_depth = reached
 		main.ui._map_secret = true
@@ -671,7 +545,10 @@ func _test_language(state: RefCounted) -> void:
 	state.scrolls = 0
 	state.settings.docked = kept.docked
 	state.dust = kept.dust
-	for key: String in ["bag", "herbs", "pills", "recipes", "seeds", "cores"]:
+	state.trophies = kept.trophies
+	state.ranks = kept.ranks
+	state.essence = kept.essence
+	for key: String in ["herbs", "pills", "recipes", "seeds", "cores"]:
 		state.get(key).assign(kept[key])
 	for i in state.heroes.size():
 		state.heroes[i] = kept.heroes[i]
@@ -1625,12 +1502,8 @@ func _test_team(state: RefCounted) -> void:
 	await _frames(3)
 	await _press(_named("bench_next"))
 	await _press(_named("pick_4"))
-	var spare := _gem("cong", 1)
-	state.bag.append(spare)
 	await _click("Túi đồ")
-	await _press(_bag_button(spare))
-	check(_named("wear_2") != null and _named("wear_4") != null and _named("wear_0") == null, "so sánh ngọc chỉ có người trong đội")
-	state.bag.erase(spare)
+	check(_named("who_2") != null and _named("who_4") != null and _named("who_0") == null, "chỉ người trong đội mới đeo đồ trùm")
 	await _click("Đội")
 	await _press(_named("add_2"))
 	await _press(_named("pick_0"))

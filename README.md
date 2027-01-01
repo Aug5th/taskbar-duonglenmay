@@ -1,11 +1,11 @@
 # Đường Lên Mây (Road to the Clouds)
 
 An idle cultivation RPG that lives on the Windows taskbar. A team of three heroes fights its way through
-the scenes on its own while you work; you look in to change gems, train, pick skills and brew pills.
+the scenes on its own while you work; you look in to change items, train, pick skills and brew pills.
 
 - 6 chapters of 10 scenes: Morning, Night, Desert, Ocean, Forest and Volcano, each scene with its own boss that fights in stages
 - 6 heroes, 3 in battle at a time, each with a skill tree and two Ultimates
-- Gems instead of gear: six slots per hero, eight sets, one to six stars; enhance, merge, form a team in one click, and look up on the map which scene drops what
+- Boss items: each of the 34 bosses always drops its own item, which carries that boss's trick; three slots per hero, one of each item, repeats raise its rarity
 - Secret realms, a herb garden, alchemy and realm breakthroughs
 - Hidden treasures ranked on an ancient stele
 - Spirit pets: 6 species hatched from boss eggs, each with its own skill, talents and team passive; rare bloodlines to hunt
@@ -62,12 +62,12 @@ scene 2-1 on a separate save. The full list is at the top of `scripts/main.gd`.
 | Path | Contents |
 | --- | --- |
 | `scripts/main.gd` | Entry point: connects state, battle, UI and window |
-| `scripts/state.gd` | Player progress, gems worn and in the bag, saving and loading |
+| `scripts/state.gd` | Player progress, items found and worn, saving and loading |
 | `scripts/battle_sim.gd` | Battle rules, with no drawing |
 | `scripts/battle_view.gd` | Draws the battle |
 | `scripts/ui.gd`, `scripts/menu.gd` | Panels and main menu |
 | `scripts/data.gd` | Balance numbers, heroes, enemies |
-| `scripts/gems.gd` | Gems: stats, sets, where each one drops, merging, turning old gear into gems |
+| `scripts/trophies.gd` | Boss items: what each one does, rarities, slot levels |
 | `scripts/skills.gd`, `legacy.gd`, `relics.gd`, `alchemy.gd`, `companions.gd` | Skills, Ultimates, treasures, secret realms and pills, spirit pets |
 | `scripts/*_art.gd`, `scripts/sprites.gd` | Pixel art, stored as code |
 | `localization/localization.xlsx` | All in-game text, one column per language |

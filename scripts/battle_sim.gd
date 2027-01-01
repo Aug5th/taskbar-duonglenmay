@@ -25,7 +25,9 @@ extends RefCounted
 ## (the hammer glows brighter, goes cold), omen (fire falls from the sky), calm (the qilin lost some of its flames),
 ## fly, pass (the dragon takes wing, sweeps over toward dir), choke (its breath failed), soulfire (the dragon soul
 ## breathes), souldive, soulhit (it dives through the team, and through unit), ascend (the dragon soul fades into the sky),
-## bite (the team's spirit pet bites target), mate (the spirit pet of species id casts its skill on targets)
+## bite (the team's spirit pet bites target), mate (the spirit pet of species id casts its skill on targets),
+## trophy (the boss item id has just done something for unit), boar (the phantom boar of an item sets off), skyfire
+## (fire called by an item), arrow (an item's arrow hits unit, shot by from)
 signal event(kind: String, info: Dictionary)
 
 const Data := preload("res://scripts/data.gd")
@@ -36,7 +38,7 @@ const Legacy := preload("res://scripts/legacy.gd")
 const Relics := preload("res://scripts/relics.gd")
 const Companions := preload("res://scripts/companions.gd")
 const Tower := preload("res://scripts/tower.gd")
-const Gems := preload("res://scripts/gems.gd")
+const Trophies := preload("res://scripts/trophies.gd")
 
 const WIDTH := 720.0
 const WALK_SPEED := 70.0
@@ -117,7 +119,7 @@ const MATE_HOME := 72.0
 ## Seconds before its first timed skill of a scene.
 const MATE_FIRST_WAIT := 3.0
 ## Flying Bamboo waits until the first enemy is this close to the left edge.
-const BAMBOO_REACH := 440.0
+const BAMBOO_REACH := 540.0
 ## Sand Toss: enemies with at least this range count as ranged.
 const SAND_RANGED := 130.0
 ## Clear Spring heals someone who is not afflicted only below this share of health.
@@ -163,13 +165,8 @@ class Unit:
 	var ranks: Dictionary = {}
 	var waits: Array[float] = [0.0, 0.0]
 	var cast_gap := 0.0
-	## Passive stats from the skill tree and the gems (State.battle_mods).
+	## Passive stats from the skill tree (State.hero_mods).
 	var mods: Dictionary = {}
-	## Pressing set: who the last basic attack landed on, and how many in a row.
-	var pressed: Unit
-	var presses := 0
-	## Echoing set: the last cast of this slot was itself an echo, so it does not echo again.
-	var echoed: Array[bool] = [false, false]
 	## Temporary effects: {name: [value, time left]}.
 	var buffs: Dictionary = {}
 	## Poison and fire: {id, source, dps, left, tick}.
@@ -303,6 +300,57 @@ class Unit:
 	var windup := 0.0
 	## Carried treasure ("" means none), cooldown of Hundred Flower Parasol, and how long the hero has stood still.
 	var relic := ""
+	## Boss items worn: {id: value}, see trophies.gd. Everything down to `ghosted` is what those items keep track of.
+	var kit: Dictionary = {}
+	## Bloodwing Cloak: whether the cocoon was used in this wave. Shed Snakeskin: whether it was used in this stage.
+	var cocooned := false
+	var cocoon_wait := 0.0
+	var molted := 0
+	## Triple Talisman: how many hang around the wearer.
+	var charms := 0
+	## Weeping Silk: seconds until the next mark, who is marked, seconds until it bursts, damage gathered so far.
+	var curse := 0.0
+	var cursed: Unit
+	var cursed_left := 0.0
+	var stored := 0.0
+	## Iron Boar Tusk: the boar of this wave has not set off yet.
+	var boar := false
+	## Scorpion Hook: layers of venom on this enemy.
+	var venom := 0
+	## Steelscale Mail: what the scales still soak, and seconds until broken ones grow back.
+	var plate := 0.0
+	var plate_wait := 0.0
+	## Tortoise-Snake Shell: damage held back, as [{left, dps}].
+	var debts: Array[Dictionary] = []
+	## Eaglewing Blade: basic attacks so far, and whether this one swoops.
+	var dives := 0
+	var diving := false
+	## Spinefish Robe: % HP lost since it last swelled.
+	var bruise := 0.0
+	## Ink Elder's Brush: strength of the skill being cast, below 1 while it is being redrawn.
+	var redraw := 1.0
+	## Evergreen Vine: waves cleared in this scene.
+	var vines := 0
+	## Earthforge Hammer: seconds left of each heat.
+	var heats: Array[float] = []
+	## Ancestral Totem Staff: seconds the totem still stands.
+	var totem := 0.0
+	## Forest Star Bow: seconds until the next arrow, and damage dealt since the last.
+	var arrow := 0.0
+	var arrow_sum := 0.0
+	## Slime Heart: seconds until a new slime once the old one broke.
+	var slime_wait := 0.0
+	## Tiger Ghost Pendant: ghosts this boss has already given for its lost health.
+	var ghosted := 0
+	## Items at their highest rarity, which have awakened (Trophies.AWAKE), and what their powers keep track of.
+	var peaks: Array[String] = []
+	## Slimes: how many times the first one has split to make this one.
+	var splits := 0
+	var boar_wait := 0.0
+	var ward_wait := 0.0
+	var deathless := false
+	var snap_wait := 0.0
+	var stone_wait := 0.0
 	var veil := 0.0
 	var rooted := 0.0
 	## The body cultivator's Blood Fury, time since last attacking or being hit, consecutive basic attacks, time left
@@ -352,6 +400,12 @@ class Unit:
 		clock = time
 		clock_full = maxf(time, 0.01)
 
+	func item(id: String) -> float:
+		return float(kit.get(id, 0.0))
+
+	func peak(id: String) -> bool:
+		return id in peaks
+
 	func mod(stat: String) -> float:
 		return float(mods.get(stat, 0.0))
 
@@ -386,6 +440,7 @@ class Shot:
 	var t := 0.0
 	var duration := 0.3
 	## Basic attack, triggers the skill tree's "basic attack" effects.
+	var swoop := false
 	var basic := false
 	## A main attack, drawn bigger.
 	var big := false
@@ -432,6 +487,33 @@ var state: State
 var heroes: Array[Unit] = []
 ## Spirit pets currently summoned.
 var pets: Array[Unit] = []
+## Slimes and flags set up by boss items: enemies can hit them, nothing heals them.
+var props: Array[Unit] = []
+## Ghosts of slain enemies: {source, left}.
+var ghosts: Array[Dictionary] = []
+## What boss items keep track of for the whole team. Thorn Blossom: flowers left in this wave.
+var flowers := 0
+## Sandworm Egg: seconds until it is hungry again.
+var egg := 0.0
+## Violet Thunder Pearl: charges, and the damage of the hits that made them.
+var bolt_hits := 0
+var bolt_sum := 0.0
+## Abyssal Lantern and Fan of Bloom and Wither: where they are in their cycles.
+var lamp := 0.0
+var tide := 0.0
+## Bifang Plume: seconds until fire rains down.
+var omen := 0.0
+## Flame Fox Tail: tails left in this scene.
+var tails := int(Trophies.RULES.fox_tails)
+## Qilin Robe: someone fell in this wave. Flame Dragon Halberd: how long the wave has lasted.
+var angry := false
+var wave_time := 0.0
+## Powers of awakened items waiting for the blow that set them off to be over.
+var _later: Array[Callable] = []
+## Heat gathered in earlier waves of this stage (Flame Dragon Halberd), seconds until the next flower and the next tail.
+var old_heat := 0.0
+var flower_wait := 0.0
+var tail_wait := 0.0
 ## The team's spirit pet, null if there is none. Kept out of friends(), so enemies never target it.
 var mate: Unit
 ## Souls held by Youming, and the time until each remaining puff of Chiyan's breath.
@@ -449,8 +531,8 @@ var phase := Phase.WALK
 var wave := 1
 var scroll := 0.0
 var timer := 1.2
-## Items in the Treasure Box being opened; they go to the bag only when opening finishes. Boxes in secret realms
-## hold {kind, id} instead of gems.
+## Items in the Treasure Box being opened; they go to the bag only when opening finishes. Each is
+## {kind, ...}, see State.gain_loot.
 var box_items: Array[Dictionary] = []
 ## Walking the first part of a scene, while the scene name is shown.
 var night_title := false
@@ -562,6 +644,556 @@ func friends() -> Array[Unit]:
 	return result
 
 
+## Everyone and everything an enemy can hit: friends() and what boss items have set up.
+func marks() -> Array[Unit]:
+	var result := friends()
+	result.append_array(props)
+	return result
+
+
+# --- Boss items -----------------------------------------------------------------
+
+func _wearer(id: String) -> Unit:
+	for unit in heroes:
+		if unit.kit.has(id):
+			return unit
+	return null
+
+
+## The hero wearing this item if it has awakened and they are still standing. Null if nobody.
+func _peak(id: String) -> Unit:
+	var unit := _wearer(id)
+	return unit if unit != null and not unit.dead and unit.peak(id) else null
+
+
+## The power of an awakened item at work at this unit. look: how the drawing side shows it.
+func _show_peak(unit: Unit, id: String, look: String) -> void:
+	event.emit("peak", {"unit": unit, "id": id, "look": look})
+
+
+## An enemy loses this % of its full health, a boss less.
+func _scorch(foe: Unit, share: float) -> void:
+	_smite(foe, foe.max_hp * share / 100.0 * (Trophies.AWAKE.boss_share / 100.0 if foe.is_boss() else 1.0))
+
+
+func _scorch_near(center: Unit, share: float, reach: float) -> void:
+	for foe in _on_screen(enemies):
+		if absf(foe.x - center.x) <= reach:
+			_scorch(foe, share)
+
+
+## Gives a hero back % of their health.
+func _gift(ally: Unit, percent: float) -> void:
+	if ally.dead:
+		return
+	var amount := ally.max_hp * percent / 100.0 * _heal_rate(ally)
+	_restore(ally, amount)
+	event.emit("heal", {"unit": ally, "amount": amount})
+
+
+func _nearest_prey(unit: Unit, reach: float) -> Unit:
+	return _nearest(unit, _within(unit, enemies, reach).filter(func(foe: Unit) -> bool: return not foe.is_untouchable()))
+
+
+## How long the lantern stays out.
+func _dark_time() -> float:
+	return Trophies.AWAKE.lamp_dark if _peak("cauvuong") != null else Trophies.RULES.lamp_dark
+
+
+## The powers that run on time. before: where the lantern and the wave stood a moment ago.
+func _peaks_step(dt: float, before: Dictionary) -> void:
+	var due := _later
+	_later = []
+	for act in due:
+		act.call()
+	var near := _on_screen(enemies)
+	var keeper := _peak("cauvuong")
+	if keeper != null and before.lamp < _dark_time() and lamp >= _dark_time() and not near.is_empty():
+		# The light comes back all at once.
+		_show_peak(keeper, "cauvuong", "flash")
+		for foe in near:
+			_stun(foe, Trophies.AWAKE.flash)
+	keeper = _peak("hoalong")
+	if keeper != null and floorf(wave_time / Trophies.AWAKE.dragon_every) > floorf(before.wave / Trophies.AWAKE.dragon_every) and not near.is_empty():
+		_show_peak(keeper, "hoalong", "dragon")
+		for foe in near:
+			_scorch(foe, Trophies.AWAKE.dragon)
+	keeper = _peak("covuong")
+	if keeper != null:
+		for foe in near:
+			if foe.buff("spore") <= 0.0:
+				_show_peak(foe, "covuong", "spores")
+			foe.add_buff("spore", keeper.item("covuong") * Trophies.AWAKE.spore_times, Trophies.RULES.spore_time)
+	if _peak("thulao") != null and flowers < int(Trophies.RULES.flowers):
+		flower_wait -= dt
+		if flower_wait <= 0.0:
+			flower_wait = Trophies.AWAKE.flower_again
+			flowers += 1
+	if _peak("viemho") != null and tails < int(Trophies.RULES.fox_tails):
+		tail_wait -= dt
+		if tail_wait <= 0.0:
+			tail_wait = Trophies.AWAKE.tail_again
+			tails += 1
+	for unit in heroes:
+		unit.snap_wait = maxf(0.0, unit.snap_wait - dt)
+		unit.stone_wait = maxf(0.0, unit.stone_wait - dt)
+		if unit.cocoon_wait > 0.0:
+			unit.cocoon_wait -= dt
+			if unit.cocoon_wait <= 0.0:
+				unit.cocooned = false
+		if unit.dead:
+			continue
+		if unit.peak("truvuong") and not unit.boar:
+			unit.boar_wait -= dt
+			if unit.boar_wait <= 0.0 and not near.is_empty():
+				unit.boar_wait = Trophies.AWAKE.boar_every
+				event.emit("boar", {"unit": unit, "back": true})
+				_show_peak(near[0], "truvuong", "smash")
+				for foe in near:
+					_smite(foe, foe.max_hp * unit.item("truvuong") / 100.0 * Trophies.AWAKE.boar_share / 100.0)
+		if unit.peak("truonglao") and unit.charms < 3:
+			unit.ward_wait -= dt
+			if unit.ward_wait <= 0.0:
+				unit.ward_wait = Trophies.AWAKE.ward_every
+				unit.charms += 1
+
+
+## The qilin runs down everyone who had a hand in a hero's fall.
+func _charge_qilin() -> void:
+	var keeper := _peak("hoakylan")
+	if keeper == null:
+		return
+	_show_peak(keeper, "hoakylan", "qilin")
+	for foe in _on_screen(enemies):
+		_scorch(foe, Trophies.AWAKE.qilin)
+		if not foe.is_boss() and not foe.dead and not foe.info.has("still"):
+			foe.x = minf(foe.x + Trophies.AWAKE.qilin_push, WIDTH - 20.0)
+
+
+## A ghost that leaves throws itself at the nearest enemy and bursts.
+func _fling_ghost(master: Unit) -> void:
+	if not master.peak("sonquan") or master.dead:
+		return
+	_later.append(func() -> void:
+		var prey := _nearest_prey(master, WIDTH)
+		if prey == null:
+			return
+		_show_peak(prey, "sonquan", "ghost")
+		var struck := _around(prey, Trophies.AWAKE.ghost_range)
+		struck.append(prey)
+		for foe in struck:
+			_hit(master, foe, master.atk * Trophies.AWAKE.ghost_hit / 100.0, false, "item"))
+
+
+## An enemy that falls passes its venom on to those around it.
+func _peak_death(foe: Unit) -> void:
+	if foe.venom <= 0 or _peak("hatvuong") == null:
+		return
+	var others := _around(foe, Trophies.AWAKE.near)
+	if not others.is_empty():
+		_show_peak(foe, "hatvuong", "venom")
+	for other in others:
+		other.venom = mini(int(Trophies.AWAKE.venom_most), other.venom + foe.venom)
+
+
+## How much whole scales soak.
+func full_plate(unit: Unit) -> float:
+	return unit.max_hp * unit.item("giapvuong") * (Trophies.AWAKE.plate_times if unit.peak("giapvuong") else 1.0) / 100.0
+
+
+## Strength of bare dragon bones, in %.
+func _bones(unit: Unit) -> float:
+	return unit.item("longvuong") * (Trophies.AWAKE.bone_times if unit.peak("longvuong") else 1.0)
+
+
+## Whether the dragon bones of this hero show. Awakened, they always do.
+func is_bare(unit: Unit) -> bool:
+	return unit.item("longvuong") > 0.0 and (unit.hp < unit.max_hp * Trophies.RULES.bone_below / 100.0 or unit.peak("longvuong"))
+
+
+## Strength of a shade in % of its living self.
+func _shade_power() -> float:
+	var unit := _wearer("quyvuong")
+	return unit.item("quyvuong") * (Trophies.AWAKE.shade_times if unit.peak("quyvuong") else 1.0)
+
+
+## Whether this fallen hero fights on as a shade.
+func is_shade(unit: Unit) -> bool:
+	return phase == Phase.FIGHT and unit.dead and unit.revive > 0.0 and _wearer("quyvuong") != null
+
+
+## The abyssal lantern is out.
+func is_dark() -> bool:
+	return phase == Phase.FIGHT and lamp < _dark_time() and _live("cauvuong") > 0.0
+
+
+## Tells the drawing side that this item has just done something for this unit.
+func _show_trophy(unit: Unit, id: String) -> void:
+	event.emit("trophy", {"unit": unit, "id": id})
+
+
+func _add_prop(owner: Unit, kind: String, x: float, share: float) -> void:
+	var prop := Unit.new()
+	prop.owner = owner
+	prop.kind = kind
+	# Smaller than the bosses' own.
+	prop.size = 1.3 if kind == "chienky" else 2.0
+	prop.x = x
+	prop.home = x
+	prop.max_hp = owner.max_hp * share / 100.0
+	prop.hp = prop.max_hp
+	props.append(prop)
+
+
+## The value of an item worn by someone still standing, 0 if nobody.
+func _live(id: String) -> float:
+	var unit := _wearer(id)
+	return unit.item(id) if unit != null and not unit.dead else 0.0
+
+
+## Straight damage from an item, already worked out: nothing raises or lowers it.
+func _smite(foe: Unit, amount: float) -> void:
+	if foe.dead or foe.is_untouchable() or foe.buried:
+		return
+	var real := minf(foe.hp, amount)
+	event.emit("hit", {"unit": foe, "source": heroes[0], "amount": real, "crit": false, "tag": "item"})
+	foe.hp -= real
+	foe.flash = 1.0
+	if not foe.acts.is_empty() and foe.hp <= foe.max_hp * float(foe.acts[0].at) / 100.0:
+		foe.hp = maxf(1.0, foe.max_hp * float(foe.acts[0].at) / 100.0)
+		_turn(foe)
+	_bleed_ghost(foe)
+	if foe.hp <= 0.0:
+		_kill(foe)
+		_raise_ghost()
+
+
+## Held back damage comes due. It ignores armor, but the usual last chances still count.
+func _pay(unit: Unit, amount: float) -> void:
+	var blocked := minf(unit.shield, amount)
+	unit.shield -= blocked
+	unit.hp -= amount - blocked
+	if unit.hp <= 0.0:
+		unit.hp = 0.5
+		if not enemies.is_empty():
+			_hit(enemies[0], unit, 1.0 + unit.max_hp * 0.01, false, "debt")
+
+
+func _items_team_step(dt: float) -> void:
+	var before := {"lamp": lamp, "wave": wave_time}
+	wave_time += dt
+	egg = maxf(0.0, egg - dt)
+	lamp = fmod(lamp + dt, Trophies.RULES.lamp_every)
+	tide = fmod(tide + dt, Trophies.RULES.season * 2.0)
+	_peaks_step(dt, before)
+	# Awakened, both seasons are there at once.
+	if _live("hoahau") > 0.0 and (tide >= Trophies.RULES.season or _peak("hoahau") != null):
+		for ally in _alive(heroes):
+			_restore(ally, ally.max_hp * (Trophies.AWAKE.bloom if _peak("hoahau") != null else Trophies.RULES.bloom) / 100.0 * dt * _heal_rate(ally))
+	if _live("tatphuong") > 0.0:
+		omen -= dt
+		var near := _on_screen(enemies)
+		if omen <= 0.0 and not near.is_empty():
+			omen = Trophies.RULES.omen_every if _peak("tatphuong") == null else Trophies.AWAKE.sky_every
+			event.emit("skyfire", {})
+			var spared: float = Trophies.RULES.omen_boss if _peak("tatphuong") == null else 100.0
+			if _peak("tatphuong") != null:
+				_show_peak(_peak("tatphuong"), "tatphuong", "dragon")
+			for foe in near:
+				_smite(foe, foe.max_hp * _live("tatphuong") / 100.0 * (spared / 100.0 if foe.is_boss() else 1.0))
+	for unit in heroes:
+		unit.totem = maxf(0.0, unit.totem - dt)
+		if unit.item("giapvuong") > 0.0 and unit.plate <= 0.0 and not unit.dead:
+			unit.plate_wait -= dt
+			if unit.plate_wait <= 0.0:
+				unit.plate = full_plate(unit)
+		for i in range(unit.heats.size() - 1, -1, -1) if not unit.peak("luyenkhi") else []:
+			unit.heats[i] -= dt
+			if unit.heats[i] <= 0.0:
+				unit.heats.remove_at(i)
+		if not unit.debts.is_empty() and not unit.dead:
+			var due := 0.0
+			for debt in unit.debts:
+				due += debt.dps * minf(dt, debt.left)
+				debt.left -= dt
+			unit.debts = unit.debts.filter(func(debt: Dictionary) -> bool: return debt.left > 0.0)
+			_pay(unit, due)
+		if unit.item("nhayvuong") > 0.0 and not unit.dead and not props.any(func(prop: Unit) -> bool: return prop.owner == unit and prop.kind == "nhaycon"):
+			unit.slime_wait -= dt
+			if unit.slime_wait <= 0.0:
+				unit.slime_wait = Trophies.RULES.slime_again
+				_add_prop(unit, "nhaycon", heroes[0].home + Trophies.RULES.slime_gap, unit.item("nhayvuong"))
+				_show_trophy(unit, "nhayvuong")
+		if unit.item("tienvuong") > 0.0 and not unit.dead:
+			unit.arrow -= dt
+			if unit.arrow <= 0.0:
+				var power := unit.arrow_sum * unit.item("tienvuong") / 100.0
+				unit.arrow = Trophies.RULES.arrow_every
+				unit.arrow_sum = 0.0
+				if unit.peak("tienvuong"):
+					if power > 0.0 and not _on_screen(enemies).is_empty():
+						_show_peak(unit, "tienvuong", "rise")
+					for foe in _on_screen(enemies):
+						event.emit("arrow", {"unit": foe, "from": unit})
+						_smite(foe, power * Trophies.AWAKE.rain_times)
+					continue
+				for i in int(Trophies.RULES.arrow_chain):
+					var prey: Unit = null
+					for foe in _on_screen(enemies):
+						if not foe.is_untouchable() and (prey == null or foe.hp < prey.hp):
+							prey = foe
+					if prey == null or power <= 0.0:
+						break
+					event.emit("arrow", {"unit": prey, "from": unit})
+					_smite(prey, power)
+					if not prey.dead:
+						break
+
+
+## A hero has just used a skill.
+func _items_cast(unit: Unit) -> void:
+	if unit.item("daivu") > 0.0:
+		if unit.totem <= 0.0:
+			_show_trophy(unit, "daivu")
+			if unit.peak("daivu"):
+				_show_peak(unit, "daivu", "rise")
+		unit.totem = Trophies.RULES.totem if not unit.peak("daivu") else INF
+	if unit.item("luyenkhi") > 0.0:
+		unit.heats.append(Trophies.RULES.heat_time)
+		if unit.peak("luyenkhi") and unit.heats.size() == int(Trophies.AWAKE.heat_most):
+			_show_peak(unit, "luyenkhi", "smash")
+		if unit.heats.size() > int(Trophies.AWAKE.heat_most if unit.peak("luyenkhi") else Trophies.RULES.heat_most):
+			unit.heats.pop_front()
+	omen -= Trophies.RULES.omen_skill
+
+
+## The fox burns a tail to put a fallen teammate back on their feet.
+func _burn_tail(unit: Unit) -> bool:
+	var keeper := _wearer("viemho")
+	if keeper == null or keeper == unit or keeper.dead or tails <= 0 or not unit.is_hero():
+		return false
+	if tails == int(Trophies.RULES.fox_tails):
+		tail_wait = Trophies.AWAKE.tail_again
+	tails -= 1
+	_show_trophy(unit, "viemho")
+	if keeper.peak("viemho"):
+		_show_peak(unit, "viemho", "bloom")
+	unit.last = 0.0
+	unit.stun = 0.0
+	unit.charm = 0.0
+	unit.dots.clear()
+	unit.debts.clear()
+	unit.hp = unit.max_hp * (Trophies.AWAKE.tail_hp if keeper.peak("viemho") else keeper.item("viemho")) / 100.0
+	return true
+
+
+## New items, like a new Ultimate, count from the next stage. The Grounds of Inheritance test the one who enters, so
+## there they stay dormant like treasures.
+func _items_stage() -> void:
+	for unit in _roster:
+		unit.kit = state.hero_kit(unit.hero) if state.trial_hero < 0 else {}
+		unit.peaks.assign(state.hero_peaks(unit.hero) if state.trial_hero < 0 else [])
+		unit.deathless = false
+		unit.totem = 0.0
+		unit.heats.clear()
+		unit.molted = 0
+		unit.vines = ((state.scene_stage() if state.secret < 0 else state.secret_stage) - 1) * Data.WAVES_PER_STAGE
+	old_heat = 0.0
+	if state.is_first_stage():
+		tails = int(Trophies.RULES.fox_tails)
+	refresh_stats()
+
+
+func _items_wave() -> void:
+	props.clear()
+	flowers = int(Trophies.RULES.flowers) if _wearer("thulao") != null else 0
+	angry = false
+	old_heat += wave_time
+	wave_time = 0.0
+	_later.clear()
+	flower_wait = Trophies.AWAKE.flower_again
+	for unit in heroes:
+		unit.debts.clear()
+		unit.boar_wait = Trophies.AWAKE.boar_every
+		unit.ward_wait = Trophies.AWAKE.ward_every
+		unit.slime_wait = Trophies.RULES.slime_again
+		unit.plate = full_plate(unit)
+	for unit in heroes:
+		unit.cocooned = false
+		unit.boar = unit.item("truvuong") > 0.0
+		unit.charms = 3 if unit.item("truonglao") > 0.0 else 0
+		if unit.dead:
+			continue
+		if unit.item("nhayvuong") > 0.0:
+			_add_prop(unit, "nhaycon", heroes[0].home + Trophies.RULES.slime_gap, unit.item("nhayvuong"))
+		if unit.item("thituong") > 0.0:
+			_add_prop(unit, "chienky", heroes[0].home - 30.0, Trophies.RULES.flag_hp)
+
+
+func _items_wave_end() -> void:
+	for unit in heroes:
+		unit.debts.clear()
+		if unit.item("mocvuong") > 0.0:
+			unit.vines += 1
+			if unit.peak("mocvuong") and not unit.dead:
+				_show_peak(unit, "mocvuong", "bloom")
+			refresh_stats()
+	for prop in props:
+		if prop.kind == "nhaycon" and prop.splits == 0 and not prop.dead and not prop.owner.dead:
+			_restore(prop.owner, prop.owner.max_hp * Trophies.RULES.slime_heal / 100.0 * _heal_rate(prop.owner))
+	props.clear()
+	for unit in heroes:
+		unit.cursed = null
+
+
+func _items_step(dt: float) -> void:
+	_items_team_step(dt)
+	for prop in props:
+		if prop.kind == "nhaycon" and not prop.dead and prop.stance == "":
+			var lead: float = prop.x
+			for ally in heroes:
+				if not ally.dead:
+					lead = maxf(lead, ally.x + Trophies.RULES.slime_gap)
+			prop.x = move_toward(prop.x, minf(lead, WIDTH - 60.0), 140.0 * dt)
+	for prop: Unit in props.duplicate():
+		if not prop.dead:
+			continue
+		if prop.kind != "nhaycon" or not prop.owner.peak("nhayvuong"):
+			continue
+		_show_peak(prop, "nhayvuong", "split")
+		_scorch_near(prop, Trophies.AWAKE.slime_acid, Trophies.AWAKE.near)
+		for side: float in [-14.0, 14.0] if prop.splits < int(Trophies.AWAKE.slime_twice) else []:
+			_add_prop(prop.owner, "nhaycon", prop.x + side, prop.owner.item("nhayvuong") * pow(Trophies.AWAKE.slime_half / 100.0, prop.splits + 1))
+			props[-1].splits = prop.splits + 1
+			props[-1].size = 2.0 - 0.4 * (prop.splits + 1)
+	props = props.filter(func(u: Unit) -> bool: return not u.dead)
+	for unit in heroes:
+		if unit.boar and not unit.dead:
+			var near := _on_screen(enemies)
+			if not near.is_empty() and near.any(func(foe: Unit) -> bool: return foe.x <= Trophies.RULES.boar_at):
+				unit.boar = false
+				event.emit("boar", {"unit": unit})
+				for foe in near:
+					_smite(foe, foe.max_hp * unit.item("truvuong") / 100.0)
+					if not foe.is_boss() and not foe.dead and not foe.info.has("still"):
+						foe.x = minf(foe.x + Trophies.RULES.boar_push, WIDTH - 20.0)
+		if unit.item("oannuong") > 0.0:
+			unit.curse -= dt
+			if unit.cursed != null:
+				unit.cursed_left -= dt
+				if unit.cursed.dead:
+					var heir := _nearest_prey(unit.cursed, 360.0) if unit.peak("oannuong") and unit.stored > 0.0 and not unit.dead else null
+					unit.cursed = heir
+					if heir != null:
+						# The grief passes on with all it has gathered.
+						unit.cursed_left = maxf(unit.cursed_left, Trophies.AWAKE.curse_least)
+						_show_peak(heir, "oannuong", "curse")
+				elif unit.cursed_left <= 0.0:
+					var prey := unit.cursed
+					unit.cursed = null
+					var full := prey.hp
+					event.emit("burst", {"unit": prey})
+					_hit(unit, prey, unit.stored * unit.item("oannuong") * (Trophies.AWAKE.grief_times if unit.peak("oannuong") else 1.0) / 100.0, false, "curse")
+					var gift: float = maxf(0.0, full - maxf(0.0, prey.hp)) * Trophies.RULES.lament / 100.0
+					for ally in _alive(heroes):
+							_restore(ally, gift * _heal_rate(ally))
+			elif unit.curse <= 0.0 and not unit.dead:
+				var best: Unit = null
+				for foe in _within(unit, enemies, 360.0):
+					if best == null or foe.hp > best.hp:
+						best = foe
+				if best != null:
+					unit.cursed = best
+					unit.cursed_left = Trophies.RULES.curse_time
+					event.emit("trophy", {"unit": best, "id": "oannuong"})
+					unit.curse = Trophies.RULES.curse_every if not unit.peak("oannuong") else Trophies.RULES.curse_time + Trophies.AWAKE.grief_every
+					unit.stored = 0.0
+	for ghost in ghosts:
+		ghost.left -= dt
+		if ghost.left <= 0.0:
+			_fling_ghost(ghost.source)
+	ghosts = ghosts.filter(func(ghost: Dictionary) -> bool: return ghost.left > 0.0)
+
+
+## What items do when a hero has lost health. health: the share it had before.
+func _suffer(source: Unit, unit: Unit, lost: float, health: float, tag: String) -> void:
+	if unit.item("covuong") > 0.0 and tag == "" and not source.dead:
+		source.add_buff("spore", unit.item("covuong"), Trophies.RULES.spore_time)
+	if unit.hp <= 0.0:
+		return
+	if unit.item("donvuong") > 0.0:
+		unit.bruise += lost / unit.max_hp * 100.0
+		var full: float = Trophies.AWAKE.swell_at if unit.peak("donvuong") else Trophies.RULES.swell_at
+		if unit.bruise >= full:
+			unit.bruise -= full
+			_show_trophy(unit, "donvuong")
+			for ally in _alive(heroes):
+				var amount := ally.max_hp * unit.item("donvuong") / 100.0
+				if amount > ally.shield:
+					ally.shield = amount
+					ally.shield_left = Trophies.RULES.swell_time
+			if unit.peak("donvuong"):
+				_later.append(func() -> void:
+					_show_peak(unit, "donvuong", "spines")
+					_scorch_near(unit, Trophies.AWAKE.spines, Trophies.AWAKE.near))
+	if flowers > 0 and health >= 0.5 and unit.hp < unit.max_hp * 0.5:
+		flowers -= 1
+		_show_trophy(unit, "thulao")
+		if _wearer("thulao").peak("thulao"):
+			_show_peak(unit, "thulao", "bloom")
+			for ally in _alive(heroes):
+				_gift(ally, _wearer("thulao").item("thulao") * Trophies.AWAKE.flower_times)
+		else:
+			_restore(unit, unit.max_hp * _wearer("thulao").item("thulao") / 100.0 * _heal_rate(unit))
+
+
+## A boss gives a ghost for every tenth of its health lost.
+func _bleed_ghost(foe: Unit) -> void:
+	if not foe.is_boss() or foe.dead:
+		return
+	# A blow far past the last of its health still counts as all of its health and no more.
+	var lost := int((1.0 - maxf(0.0, foe.hp / foe.max_hp)) * 100.0 / Trophies.RULES.ghost_boss)
+	while foe.ghosted < lost:
+		foe.ghosted += 1
+		_raise_ghost()
+
+
+## Someone has fallen on the other side: a ghost joins the wearer of the tiger pendant.
+func _raise_ghost() -> void:
+	var master := _wearer("sonquan")
+	if master == null or master.dead:
+		return
+	if ghosts.size() >= int(Trophies.RULES.ghost_most):
+		_fling_ghost(ghosts.pop_front().source)
+	ghosts.append({"source": master, "left": Trophies.RULES.ghost_time})
+
+
+## Shed skin: up again at once. Returns whether it saved the hero.
+func _molt(unit: Unit) -> bool:
+	if unit.item("xavuong") <= 0.0 or unit.molted >= (int(Trophies.AWAKE.molts) if unit.peak("xavuong") else 1):
+		return false
+	unit.molted += 1
+	_show_trophy(unit, "xavuong")
+	unit.last = 0.0
+	unit.stun = 0.0
+	unit.asleep = false
+	unit.charm = 0.0
+	unit.dots.clear()
+	unit.buffs.erase("slow")
+	unit.buffs.erase("weak")
+	unit.buffs.erase("vuln")
+	unit.buffs.erase("sand")
+	unit.hp = unit.max_hp * unit.item("xavuong") / 100.0
+	if unit.peak("xavuong"):
+		# As good as new, and the old skin stays up and is taken for the real one.
+		unit.hp = unit.max_hp
+		_add_prop(unit, "xavuong", minf(unit.x + 26.0, WIDTH - 40.0), Trophies.AWAKE.skin)
+		props[-1].size = 1.2
+		props[-1].tint = Color(0.85, 0.95, 0.9)
+		_show_peak(unit, "xavuong", "shed")
+	return true
+
+
 ## Updates stats after a level up or gear change, keeping the health ratio.
 func refresh_stats() -> void:
 	for unit in _roster:
@@ -573,7 +1205,14 @@ func refresh_stats() -> void:
 		unit.crit = stats.crit
 		unit.leech = stats.leech
 		unit.interval = stats.interval
-		unit.mods = state.battle_mods(unit.hero)
+		unit.mods = state.hero_mods(unit.hero)
+		var gardener := _wearer("mocvuong")
+		if unit.item("mocvuong") > 0.0 or (gardener != null and gardener.peak("mocvuong") and unit in heroes):
+			# Awakened, the vine grows through the whole team.
+			var grown: float = 1.0 + (Trophies.AWAKE.grove if gardener.peak("mocvuong") else unit.item("mocvuong")) * gardener.vines / 100.0
+			unit.max_hp *= grown
+			unit.hp *= grown
+			unit.atk *= grown
 		unit.taken = float(Data.HEROES[unit.hero].taken) * (1.0 - unit.mod("guard") / 100.0)
 		_sync_loadout(unit)
 	for pet in pets:
@@ -644,6 +1283,9 @@ func _begin_stage() -> void:
 		_begin_trial()
 		return
 	wave = 1
+	props.clear()
+	ghosts.clear()
+	_items_stage()
 	phase = Phase.WALK
 	night_title = state.is_first_stage()
 	timer = NIGHT_TITLE_TIME if night_title else WALK_TIME
@@ -708,6 +1350,8 @@ func step(dt: float) -> void:
 				unit.x = unit.home
 		elif not unit in heroes:
 			unit.hp = minf(unit.max_hp, unit.hp + unit.max_hp * 0.06 * dt)
+	for prop in props:
+		_tick_status(prop, dt)
 	for pet in pets:
 		_tick_visual(pet, dt)
 		_tick_status(pet, dt)
@@ -853,11 +1497,7 @@ func claim_box() -> void:
 	var items := box_items.duplicate()
 	box_items.clear()
 	for item: Dictionary in items:
-		if item.has("kind"):
-			state.gain_loot(item)
-		else:
-			state.gain_gem(item)
-	state.report_scrapped()
+		state.gain_loot(item)
 	if state.place_key() == _stage_key:
 		state.on_stage_cleared()
 	elif _stage_key <= State.TOWER_KEY:
@@ -875,15 +1515,10 @@ func _spawn_wave() -> void:
 		_sync_mate()
 	_reset_mate_wave()
 	siege = 0.0
+	_items_wave()
 	for unit in heroes:
 		# Ignite Blood: enters every wave with blood already hot.
 		unit.blood = maxf(unit.blood, unit.mod("ember"))
-		var ward := unit.max_hp * unit.mod("ward") / 100.0
-		if ward > unit.shield and not unit.dead:
-			# Guardian set: holds until it is used up.
-			unit.shield = ward
-			unit.shield_left = INF
-			event.emit("shield", {"unit": unit})
 	var offset := 0.0
 	# Armored beasts and fire bulls go to the front of the line so they can roll and charge ahead of the pack.
 	var entries := state.wave_enemies(wave)
@@ -1021,11 +1656,12 @@ func _step_blood(unit: Unit, dt: float) -> void:
 func _burst_skill(unit: Unit, id: String) -> void:
 	_unseal()
 	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
+	_recharm(unit)
 	_slake(unit)
 
 
 ## Hundred Fists: when Blood Fury is full it bursts into ten punches, burning all of it.
-func _flurry(unit: Unit, again := false) -> void:
+func _flurry(unit: Unit) -> void:
 	var near := _within(unit, enemies, 110.0)
 	if near.is_empty():
 		return
@@ -1033,22 +1669,27 @@ func _flurry(unit: Unit, again := false) -> void:
 	unit.strike = absf(target.x - unit.x)
 	var fire := 1.0 + Data.BLOOD_POWER / 100.0
 	for i in Data.FLURRY_COUNT:
-		_shoot(unit, target, unit.mod("flurry") / 100.0 * fire, "fist", 0.1, 0.0).t = -i * 0.9
+		_shoot(unit, target, unit.mod("flurry") / 100.0 * fire * (1.0 + unit.item("muclao") / 100.0), "fist", 0.1, 0.0).t = -i * 0.9
 	unit.blood = 0.0
 	_burst_skill(unit, "quyen_liet")
-	if not again and _echoes(unit, Gems.ECHO_TWICE):
-		_flurry(unit, true)
 
 
 ## Mountain Crusher: every fifth basic attack.
-func _crush(unit: Unit, target: Unit, again := false) -> void:
+func _crush(unit: Unit, target: Unit) -> void:
 	event.emit("impact", {"unit": target, "from": unit, "big": false})
 	_burst_skill(unit, "quyen")
-	_hit(unit, target, unit.atk * unit.mod("heavy") / 100.0 * (1.0 + 0.6 * unit.blood / 100.0) * _spread(), _roll_crit(unit))
+	_hit(unit, target, unit.atk * unit.mod("heavy") / 100.0 * (1.0 + unit.item("muclao") / 100.0) * (1.0 + 0.6 * unit.blood / 100.0) * _spread(), _roll_crit(unit))
+	if unit.peak("muclao") and not target.dead:
+		_show_peak(target, "muclao", "ink")
+		_hit(unit, target, unit.atk * unit.mod("heavy") / 100.0 * _spread(), false, "item")
 	if not target.is_boss() and not target.dead:
 		target.x = minf(target.x + Data.FIST_PUSH, WIDTH - 20.0)
-	if not again and not target.dead and _echoes(unit, Gems.ECHO_TWICE):
-		_crush(unit, target, true)
+
+
+func _recharm(unit: Unit) -> void:
+	_items_cast(unit)
+	if unit.item("truonglao") > 0.0:
+		unit.charms = mini(3, unit.charms + 1)
 
 
 ## Thirst for Battle: each skill cast restores part of the missing health.
@@ -1073,14 +1714,21 @@ func _step_fight(dt: float) -> void:
 		if not unit.dead:
 			_act(unit, enemies, 1.0, dt)
 			_take_root(unit, dt)
+		elif is_shade(unit):
+			# A shade only makes basic attacks: it gathers no True Essence and its skills do not recharge.
+			var kept := [unit.chi, unit.waits.duplicate()]
+			_act(unit, enemies, 1.0, dt)
+			unit.chi = kept[0]
+			unit.waits.assign(kept[1])
 	for pet in pets:
 		if not pet.dead:
 			_act(pet, enemies, 1.0, dt)
-	var targets := friends()
+	var targets := marks()
 	for unit: Unit in enemies.duplicate():
 		if not unit.dead:
 			_act(unit, targets, -1.0, dt)
 	_step_mate(dt)
+	_items_step(dt)
 	_step_shots(dt)
 	_step_zones(dt)
 	_step_ults(dt)
@@ -1138,6 +1786,7 @@ func _wiped() -> void:
 
 
 func _wave_cleared() -> void:
+	_items_wave_end()
 	storm = 0.0
 	flood = 0.0
 	shots.clear()
@@ -1198,7 +1847,19 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 	var slow := minf(unit.buff("slow"), 80.0) / 100.0
 	var quick := 1.0 + (state.mate_aura("cao") if unit.is_hero() else 0.0)
 	var speed := quick * (Data.ROLL_SPEED if unit.rolling else Data.CHARGE_SPEED if unit.charging else unit.speed) * (1.0 - slow)
-	unit.cooldown -= dt * (1.0 + (unit.buff("haste") + unit.mod("zeal") * unit.blood / 100.0) / 100.0) * (1.0 - slow)
+	if not unit.is_ally() and unit.x > Data.RUN_IN_TO and unit.speed > 0.0:
+		speed = maxf(speed, (Data.RUN_IN_BOSS if unit.is_boss() else Data.RUN_IN) * (1.0 - slow))
+	var frenzy := 0.0
+	if unit.item("langvuong") > 0.0:
+		var weak := _pick_target(unit, foes)
+		if weak != null and (unit.peak("langvuong") or weak.hp < weak.max_hp * Trophies.RULES.claw_below / 100.0):
+			frenzy = unit.item("langvuong")
+	if unit.is_hero():
+		var shaman := _wearer("daivu")
+		if shaman != null and (shaman != unit or shaman.peak("daivu")) and shaman.totem > 0.0:
+			frenzy += shaman.item("daivu") * (Trophies.AWAKE.totem_times if shaman.peak("daivu") else 1.0)
+	var frenzy_flow := 1.0 + frenzy / 100.0
+	unit.cooldown -= dt * (1.0 + (unit.buff("haste") + frenzy + unit.mod("zeal") * unit.blood / 100.0) / 100.0) * (1.0 - slow)
 	if unit.stun > 0.0:
 		unit.stun -= dt
 		return
@@ -1291,6 +1952,10 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 			goal = clampf(goal, minf(unit.home, limit), limit)
 		unit.x = move_toward(unit.x, goal, speed * dt)
 		unit.moving = absf(unit.x - before) > 0.01
+	elif not unit.is_ally() and not unit.is_boss() and unit.x > Data.SHOOT_TO and unit.stun <= 0.0:
+		# Shooters keep walking in while they shoot, so the team does not have to go to the far edge for them.
+		unit.x = move_toward(unit.x, minf(unit.x, maxf(Data.SHOOT_TO, target.x + 40.0)), speed * dt)
+		unit.moving = absf(unit.x - before) > 0.01
 	if unit.rolling:
 		# Unrolls only after rolling right up to the target; while rolling it does not attack or use skills.
 		if visible_target and absf(target.x - unit.x) <= unit.reach:
@@ -1315,13 +1980,13 @@ func _act(unit: Unit, foes: Array[Unit], direction: float, dt: float) -> void:
 			return
 	elif unit.is_hero() and visible_target:
 		for slot in unit.waits.size():
-			unit.waits[slot] = maxf(0.0, unit.waits[slot] - dt * (1.0 + Tower.BLAZE_FLOW / 100.0 if law == "blaze" else 1.0))
-		if unit.cast_gap <= 0.0 and _ult_wanted(unit, foes):
+			unit.waits[slot] = maxf(0.0, unit.waits[slot] - dt * frenzy_flow * (1.0 + Tower.BLAZE_FLOW / 100.0 if law == "blaze" else 1.0))
+		if not unit.dead and unit.cast_gap <= 0.0 and _ult_wanted(unit, foes):
 			_unleash(unit)
 			return
 		# Recharged but the conditions are not met (nobody in range...): hold it and use it once it can be used.
 		for slot in unit.waits.size():
-			if unit.waits[slot] <= 0.0 and unit.cast_gap <= 0.0 and _can_cast(unit, unit.loadout[slot], foes):
+			if not unit.dead and unit.waits[slot] <= 0.0 and unit.cast_gap <= 0.0 and _can_cast(unit, unit.loadout[slot], foes):
 				_cast(unit, foes, slot)
 				return
 	if distance <= unit.reach and visible_target and unit.cooldown <= 0.0:
@@ -1457,13 +2122,16 @@ func _take_root(unit: Unit, dt: float) -> void:
 
 ## The farthest position a hero may advance to.
 func _advance_limit(unit: Unit, target: Unit) -> float:
+	if unit.melee and not target.moving and target.stance == "" and target.turning <= 0.0 and target.x < WIDTH - 12.0:
+		# It is not coming any closer, so go and get it.
+		return maxf(unit.front, target.x)
 	if unit.chasing:
 		# No shooter left in range: stay and wait rather than fall back and run up again.
 		return maxf(unit.front, unit.x)
 	# The whole line may advance along with whoever is chasing an enemy, to stay within reach of enemies.
 	var lead := 0.0
 	for ally in heroes:
-		if ally.chasing and not ally.dead:
+		if ally.melee and not ally.dead:
 			lead = maxf(lead, ally.x - ally.front)
 	# If an enemy is attacking a spirit pet or Ye Ying up ahead, advance just enough to help.
 	for ally in friends():
@@ -1483,7 +2151,7 @@ func _nearest_shooter(unit: Unit, foes: Array[Unit]) -> Unit:
 
 
 func _can_shoot(foe: Unit) -> bool:
-	return friends().any(func(ally: Unit) -> bool: return not ally.dead and absf(foe.x - ally.x) <= foe.reach)
+	return marks().any(func(ally: Unit) -> bool: return not ally.dead and absf(foe.x - ally.x) <= foe.reach)
 
 
 func _within(unit: Unit, foes: Array[Unit], distance: float) -> Array[Unit]:
@@ -1532,6 +2200,9 @@ func _can_reach(unit: Unit, foe: Unit) -> bool:
 
 
 func _attack(unit: Unit, target: Unit) -> void:
+	if unit.item("ungvuong") > 0.0:
+		unit.dives += 1
+		unit.diving = unit.dives % int(Trophies.AWAKE.dive_every if unit.peak("ungvuong") else Trophies.RULES.dive_every) == 0
 	match unit.kind:
 		"kiem":
 			_shoot(unit, target, 1.0, "sword", 0.24, 0.0).basic = true
@@ -1552,7 +2223,7 @@ func _attack(unit: Unit, target: Unit) -> void:
 			_arm(shot, unit)
 			if "quyanh" in unit.begun:
 				# The shade's claws are wide enough for two.
-				var beside := _nearest(target, _alive(friends()).filter(func(ally: Unit) -> bool: return ally != target and not ally.is_absent()))
+				var beside := _nearest(target, _alive(marks()).filter(func(ally: Unit) -> bool: return ally != target and not ally.is_absent()))
 				if beside != null:
 					_shoot(unit, beside, Data.SHADE_SECOND / 100.0, style, 0.18, 0.0)
 		_ when unit.info.has("bolt"):
@@ -1562,10 +2233,13 @@ func _attack(unit: Unit, target: Unit) -> void:
 				unit.hidden = float(unit.info.camo)
 				event.emit("camo", {"unit": unit})
 		_:
-			var damage := unit.atk * _spread()
+			var damage := unit.atk * _spread() * (1.0 + unit.item("ungvuong") / 100.0 if unit.diving else 1.0)
 			if unit.info.has("finish") and target.hp < target.max_hp * 0.4:
 				damage *= 1.0 + float(unit.info.finish) / 100.0
+			var swoop := unit.diving
 			_hit(unit, target, damage, _roll_crit(unit))
+			if swoop:
+				_gust(unit, target, damage)
 			if not unit.fused.is_empty():
 				# The giant beast's pounce hits the whole group.
 				for foe in _around(target, 80.0):
@@ -1585,6 +2259,15 @@ func _attack(unit: Unit, target: Unit) -> void:
 				_punch(unit, target)
 			if unit.is_hero():
 				_on_basic(unit, target, damage)
+
+
+## The wind of a swoop beats everyone beside the target.
+func _gust(unit: Unit, target: Unit, damage: float) -> void:
+	if not unit.peak("ungvuong"):
+		return
+	_show_peak(target, "ungvuong", "wind")
+	for foe in _around(target, Trophies.AWAKE.gust_range):
+		_hit(unit, foe, damage * Trophies.AWAKE.gust / 100.0, false, "item")
 
 
 ## An enemy's ranged attack carries its own special function.
@@ -1632,7 +2315,11 @@ func _daze(target: Unit, numb: float, ink: float) -> void:
 
 
 func _roll_crit(unit: Unit) -> bool:
-	return state.rng.randf() < unit.crit + unit.buff("crit") / 100.0
+	if unit.diving:
+		unit.diving = false
+		return true
+	var dark := _live("cauvuong") / 100.0 if unit.is_ally() and lamp < _dark_time() else 0.0
+	return state.rng.randf() < unit.crit + unit.buff("crit") / 100.0 + dark
 
 
 ## Split Light, Paired Butterflies: now and then fire one more shot at another enemy.
@@ -1646,10 +2333,13 @@ func _double_shot(unit: Unit, target: Unit, style: String, duration: float) -> v
 
 ## Passive effects that come with a basic attack that just hit.
 func _on_basic(unit: Unit, target: Unit, damage: float) -> void:
-	if unit.pressed != target:
-		unit.pressed = target
-		unit.presses = 0
-	unit.presses += 1
+	if unit.item("hatvuong") > 0.0:
+		target.venom = mini(target.venom + (int(Trophies.AWAKE.venom_each) if unit.peak("hatvuong") else 1), int(Trophies.AWAKE.venom_most if unit.peak("hatvuong") else Trophies.RULES.venom_most))
+		if target.venom == int(Trophies.AWAKE.venom_most):
+			_show_peak(target, "hatvuong", "venom")
+	if unit.peak("langvuong") and not target.dead:
+		_show_peak(target, "langvuong", "claw")
+		_hit(unit, target, damage * Trophies.AWAKE.claw / 100.0, false, "item")
 	for slot in unit.waits.size():
 		unit.waits[slot] = maxf(0.0, unit.waits[slot] - unit.mod("flow"))
 	if unit.mod("cleave") > 0.0:
@@ -1719,30 +2409,32 @@ func _cast(unit: Unit, foes: Array[Unit], slot := 0) -> void:
 		return
 	var id := unit.loadout[slot]
 	unit.waits[slot] = skill_cd(unit, slot)
-	unit.echoed[slot] = not unit.echoed[slot] and _echoes(unit, 1.0)
-	if unit.echoed[slot]:
-		unit.waits[slot] = 0.0
 	unit.cast_gap = CAST_GAP
 	_pass_leaf(unit)
 	_unseal()
 	event.emit("skill", {"unit": unit, "name": Skills.node(id).name, "id": id})
 	_cast_hero(unit, id, _within(unit, foes, Skills.node(id).range))
+	if unit.item("muclao") > 0.0:
+		var again := _within(unit, foes, Skills.node(id).range)
+		if not again.is_empty():
+			unit.redraw = unit.item("muclao") / 100.0 if not unit.peak("muclao") else 1.0
+			_show_trophy(unit, "muclao")
+			_cast_hero(unit, id, again)
+			if unit.peak("muclao"):
+				again = _within(unit, foes, Skills.node(id).range)
+				if not again.is_empty():
+					_show_peak(unit, "muclao", "ink")
+					_cast_hero(unit, id, again)
+			unit.redraw = 1.0
+	_recharm(unit)
 	_slake(unit)
-
-
-## Echoing set: whether the skill just used is ready again at once. share: how much of the chance counts.
-func _echoes(unit: Unit, share: float) -> bool:
-	if unit.mod("echo") <= 0.0 or state.rng.randf() * 100.0 >= unit.mod("echo") * share:
-		return false
-	event.emit("echo", {"unit": unit})
-	return true
 
 
 ## near: enemies within skill range, always at least one.
 func _cast_hero(unit: Unit, id: String, near: Array[Unit]) -> void:
 	var v := {}
 	for key: String in Skills.node(id).v:
-		v[key] = Skills.value(id, key, unit.ranks[id])
+		v[key] = Skills.value(id, key, unit.ranks[id]) * (unit.redraw if key in ["dmg", "heal", "life", "shield"] else 1.0)
 	var boost := 1.0 + unit.mod("skill_dmg") / 100.0
 	var power: float = v.get("dmg", 0.0) / 100.0 * boost
 	if id in ["trieu_hong", "trieu_giang"] and _alive(pets).is_empty():
@@ -2076,7 +2768,7 @@ func _end_ults() -> void:
 
 ## All of this hero's enemies currently on the field.
 func _prey(unit: Unit) -> Array[Unit]:
-	return _on_screen(enemies) if unit.is_ally() else _alive(friends())
+	return _on_screen(enemies) if unit.is_ally() else _alive(marks())
 
 
 func _step_ults(dt: float) -> void:
@@ -2221,7 +2913,7 @@ func _fuse(unit: Unit, time: float, power: float) -> void:
 	beast.fuse_left = time
 	beast.fuse_power = power
 	beast.home = 350.0
-	beast.front = 384.0
+	beast.front = 466.0
 	beast.size = 2.4
 	beast.taken = 0.75
 	beast.interval = 1.1
@@ -4232,6 +4924,9 @@ func _shoot(unit: Unit, target: Unit, power: float, style: String, duration: flo
 	shot.source = unit
 	shot.target = target
 	shot.damage = unit.atk * power * _spread() * (1.5 if unit.body > 0.0 and not unit.is_ally() else 1.0)
+	if unit.diving:
+		shot.damage *= 1.0 + unit.item("ungvuong") / 100.0
+		shot.swoop = true
 	shot.crit = _roll_crit(unit)
 	shot.style = style
 	shot.duration = duration
@@ -4270,6 +4965,8 @@ func _step_shots(dt: float) -> void:
 			continue
 		if not shot.target.dead:
 			_hit(shot.source, shot.target, shot.damage, shot.crit)
+			if shot.swoop:
+				_gust(shot.source, shot.target, shot.damage)
 			if shot.basic:
 				_on_basic(shot.source, shot.target, shot.damage)
 			if shot.venom > 0.0 and not shot.target.dead:
@@ -4287,7 +4984,7 @@ func _step_shots(dt: float) -> void:
 			var near: Array[Unit] = _around(shot.target, shot.splash)
 			if not shot.source.is_ally():
 				# Enemy lava splashes onto those standing nearby.
-				near = _alive(friends()).filter(func(ally: Unit) -> bool: return ally != shot.target and absf(ally.x - shot.target.x) <= shot.splash)
+				near = _alive(marks()).filter(func(ally: Unit) -> bool: return ally != shot.target and absf(ally.x - shot.target.x) <= shot.splash)
 			for foe in near:
 				_hit(shot.source, foe, shot.damage * 0.5 * (1.0 + shot.source.mod("splash") / 100.0), false)
 	shots = shots.filter(func(s: Shot) -> bool: return s.t < 1.0)
@@ -4298,6 +4995,9 @@ func _step_shots(dt: float) -> void:
 ## "lava" is burning ground, "breath" is dragon's fire breath.
 func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> void:
 	if target.dead or (target.buried and tag == "") or target.is_untouchable():
+		return
+	if target.kind == "chienky" and target.owner != null and target.owner.peak("thituong"):
+		# The undying banner.
 		return
 	if tag == "" and source.is_ally() and not _can_reach(source, target):
 		return
@@ -4317,9 +5017,19 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		event.emit("dodge", {"unit": target})
 		return
 	if crit:
+		if source.is_ally() and _peak("cauvuong") != null and is_dark():
+			damage *= 1.0 + Trophies.AWAKE.dark_crit / 100.0
 		damage *= 2.0 + source.mod("crit_dmg") / 100.0 + (Tower.GLOOM_CRIT / 100.0 if law == "gloom" and source.is_ally() else 0.0)
 	if law != "":
 		damage *= _law_damage(source)
+	var dealer := source.owner if source.owner != null else source
+	var haunt := 0.0
+	if not ghosts.is_empty() and source.is_ally() and not target.is_ally() and ghosts[0].source == dealer:
+		# Every ghost repeats part of what its master deals.
+		haunt = dealer.item("sonquan") / 100.0 * ghosts.size()
+		damage *= 1.0 + haunt
+	if dealer.cursed == target and tag != "curse":
+		dealer.stored += damage
 	damage *= 1.0 - source.buff("sand") / 100.0
 	if target.buff("clean") > 0.0 and tag in ["poison", "burn", "lava", "scorch"]:
 		return
@@ -4351,15 +5061,104 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		target.dreamt += damage * target.taken
 	if target.blood > 0.0:
 		damage *= 1.0 - target.mod("hide") / 100.0 * target.blood / 100.0
+	if target.is_ally():
+		damage *= 1.0 - source.buff("pinch") / 100.0
+		damage *= 1.0 - _live("hoakylan") * (2.0 if angry else 1.0) * (Trophies.AWAKE.qilin_times if _peak("hoakylan") != null else 1.0) / 100.0
+		if target.item("longvuong") > 0.0 and is_bare(target):
+			damage *= 1.0 - _bones(target) / 200.0
+	var warden := _peak("truonglao") if target.is_hero() else null
+	if warden == null:
+		warden = target
+	if warden.charms > 0:
+		# Awakened, the talismans of one cover everyone.
+		damage *= 1.0 - warden.item("truonglao") * warden.charms / 100.0
 	damage = maxf(1.0, damage * target.taken * (1.0 - guard / 100.0))
+	if target.is_hero() and tag != "debt":
+		if tag == "" and target.item("kienmoc") > 0.0:
+			var bark := minf(damage * 0.5, target.max_hp * target.item("kienmoc") * (Trophies.AWAKE.bark_times if target.peak("kienmoc") else 1.0) / 100.0)
+			damage -= bark
+			if target.peak("kienmoc"):
+				# The bark drinks what it stops.
+				_later.append(func() -> void:
+					if not target.dead:
+						_show_peak(target, "kienmoc", "bloom")
+						_restore(target, bark * _heal_rate(target)))
+		if target.item("nhamtam") > 0.0:
+			# The stone wears thin in a wave that drags on, 1% more a second. Otherwise the wearer could hold out forever
+			# against anything, high up in the tower.
+			var worn := maxf(0.0, wave_time - Trophies.AWAKE.crust_wear)
+			var most := target.max_hp * ((Trophies.AWAKE.crust if target.peak("nhamtam") else target.item("nhamtam")) + worn) / 100.0
+			if damage > most:
+				damage = most
+				if target.peak("nhamtam") and target.stone_wait <= 0.0 and not source.is_ally():
+					target.stone_wait = Trophies.AWAKE.stones_every
+					_later.append(func() -> void:
+						_show_peak(source, "nhamtam", "shards")
+						_scorch(source, Trophies.AWAKE.stones))
+		if damage > target.max_hp * Trophies.RULES.egg_hit / 100.0 and egg <= 0.0 and _live("trungmau") > 0.0:
+			egg = _live("trungmau") if _peak("trungmau") == null else Trophies.AWAKE.egg_wait
+			_show_trophy(target, "trungmau")
+			if _peak("trungmau") != null:
+				var meal := minf(Trophies.AWAKE.egg_cap, damage / target.max_hp * 100.0)
+				_later.append(func() -> void:
+					_show_peak(target, "trungmau", "bloom")
+					_gift(target, meal))
+			return
+		if target.item("huyenquy") > 0.0:
+			var part := damage * target.item("huyenquy") / 100.0
+			damage -= part
+			if target.peak("huyenquy"):
+				_show_peak(target, "huyenquy", "shed")
+			else:
+				target.debts.append({"left": Trophies.RULES.debt_time, "dps": part / Trophies.RULES.debt_time})
+		if target.plate > 0.0:
+			var scale := minf(target.plate, damage)
+			target.plate -= scale
+			damage -= scale
+			if target.plate <= 0.0:
+				target.add_buff("haste", Trophies.RULES.plate_haste, Trophies.RULES.plate_time)
+				target.plate_wait = Trophies.RULES.plate_again if not target.peak("giapvuong") else Trophies.AWAKE.plate_again
+				_show_trophy(target, "giapvuong")
+				if target.peak("giapvuong"):
+					_later.append(func() -> void:
+						_show_peak(target, "giapvuong", "shards")
+						_scorch_near(target, Trophies.AWAKE.scales, Trophies.AWAKE.near))
+	if target.charms > 0 and damage > target.max_hp * Trophies.RULES.ward_hit / 100.0:
+		target.charms -= 1
+		if target.peak("truonglao") and not source.is_ally():
+			# The torn talisman burns everyone.
+			_later.append(func() -> void:
+				_show_peak(source, "truonglao", "talisman")
+				_scorch_near(target, Trophies.AWAKE.ward_burn, WIDTH))
 	target.flash = 1.0 if tag == "" else maxf(target.flash, 0.4)
 	if not source.is_ally() and tag == "":
 		_call_chasers(source)
 	event.emit("hit", {"unit": target, "source": source, "amount": damage, "crit": crit, "tag": tag})
 	var blocked := minf(target.shield, damage)
+	if source.is_ally() and not target.is_ally():
+		var real := clampf(target.hp, 0.0, damage)
+		dealer.arrow_sum += real
+		if source.dead and source.is_hero() and tag == "" and _wearer("quyvuong") != null and _wearer("quyvuong").peak("quyvuong"):
+			# Every blow of a shade brings its owner back sooner.
+			_show_peak(source, "quyvuong", "ghost")
+			source.revive = maxf(0.05, source.revive - Trophies.AWAKE.reap)
+		if tag == "":
+			if dealer.item("giaivuong") > 0.0:
+				target.add_buff("pinch", dealer.item("giaivuong") * (Trophies.AWAKE.pinch_times if dealer.peak("giaivuong") else 1.0), Trophies.RULES.pinch_time)
+				if dealer.peak("giaivuong") and dealer.snap_wait <= 0.0:
+					dealer.snap_wait = Trophies.AWAKE.snap_every
+					_later.append(func() -> void:
+						_show_peak(target, "giaivuong", "snap")
+						_scorch(target, Trophies.AWAKE.snap))
+			if _live("suahau") > 0.0:
+				bolt_hits += 1
+				bolt_sum += real
+	var health := target.hp / target.max_hp
 	target.shield -= blocked
 	target.hp -= damage - blocked
 	target.effort += damage
+	if not target.is_ally():
+		_bleed_ghost(target)
 	if target.blooms > 0 and tag == "":
 		_peck(target)
 	if tag == "" and "tichloi" in target.begun and target.buff("drained") <= 0.0:
@@ -4376,6 +5175,42 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		target.asleep = false
 		target.stun = 0.0
 	_after_hit(source, target, damage, tag)
+	if target.is_hero():
+		_suffer(source, target, damage - blocked, health, tag)
+	elif bolt_hits >= int(Trophies.RULES.bolt_hits):
+		var sum := bolt_sum
+		bolt_hits = 0
+		bolt_sum = 0.0
+		var prey: Unit = null
+		for foe in _on_screen(enemies):
+			if not foe.is_untouchable() and (prey == null or foe.x < prey.x):
+				prey = foe
+		if prey != null:
+			event.emit("bolt", {"unit": prey})
+			if _peak("suahau") != null:
+				_later.append(_fork.bind(prey, sum * _live("suahau") / 100.0))
+		if prey != null and prey != target:
+			_smite(prey, sum * _live("suahau") / 100.0)
+		elif prey != null and target.hp > 0.0:
+			_smite(prey, sum * _live("suahau") / 100.0)
+			if target.dead:
+				return
+	if target.item("docvuong") > 0.0 and not target.cocooned and target.hp > 0.0 and target.hp < target.max_hp * Trophies.RULES.cocoon_below / 100.0:
+		target.cocooned = true
+		_show_trophy(target, "docvuong")
+		target.shield += target.max_hp * Trophies.RULES.cocoon_shield / 100.0
+		target.shield_left = maxf(target.shield_left, Trophies.RULES.cocoon_time + 0.1)
+		if target.peak("docvuong"):
+			target.cocoon_wait = Trophies.AWAKE.cocoon_again
+			_show_peak(target, "docvuong", "bats")
+			for ally in _alive(heroes):
+				_gift(ally, Trophies.AWAKE.cocoon_gift)
+	if target.hp <= 0.0 and target.peak("longvuong") and not target.deathless:
+		# Dragon bones do not know how to die, for a moment.
+		target.deathless = true
+		target.hp = 1.0
+		target.add_buff("immortal", 1.0, Trophies.AWAKE.deathless)
+		_show_peak(target, "longvuong", "bones")
 	if target.hp <= 0.0 and target.mod("undying") > 0.0 and not target.saved:
 		target.saved = true
 		target.hp = 1.0
@@ -4393,6 +5228,8 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		event.emit("regrow", {"unit": target})
 	if target.hp <= 0.0:
 		_kill(target)
+		if target.dead and not target.is_ally():
+			_raise_ghost()
 		if source.last > 0.0 and not target.is_ally():
 			_stand_up(source)
 		if source.mod("reap") > 0.0 and not target.is_ally():
@@ -4412,12 +5249,43 @@ func _hit(source: Unit, target: Unit, damage: float, crit: bool, tag := "") -> v
 		_hit(target, source, minf(damage * spikes / 100.0, target.atk * Data.SPIKES_CAP), false, "thorns")
 
 
+## The lightning leaps on to everyone else, or strikes the same one again if it is alone.
+func _fork(from: Unit, amount: float) -> void:
+	var others := _on_screen(enemies).filter(func(foe: Unit) -> bool: return foe != from and not foe.is_untouchable())
+	if others.is_empty() and not from.dead:
+		others.append(from)
+	if not others.is_empty():
+		_show_peak(others[0], "suahau", "flash")
+	for foe: Unit in others:
+		event.emit("bolt", {"unit": foe})
+		_smite(foe, amount * Trophies.AWAKE.fork_times)
+
+
+## The part of that multiplier that comes from items.
+func _item_factor(source: Unit, target: Unit) -> float:
+	var master := source.owner if source.owner != null else source
+	var result := 1.0
+	result *= 1.0 + master.item("hatvuong") * target.venom / 100.0
+	if master.item("longvuong") > 0.0 and is_bare(master):
+		result *= 1.0 + _bones(master) / 100.0
+	result *= 1.0 + target.buff("spore") / 100.0
+	if tide < Trophies.RULES.season or _peak("hoahau") != null:
+		result *= 1.0 + _live("hoahau") * (Trophies.AWAKE.season_times if _peak("hoahau") != null else 1.0) / 100.0
+	result *= 1.0 + master.item("luyenkhi") * master.heats.size() / 100.0
+	result *= 1.0 + _live("hoalong") * floorf((wave_time + (old_heat if _peak("hoalong") != null else 0.0)) / Trophies.RULES.lair_step) / 100.0
+	return result
+
+
 ## The team's damage multiplier against an enemy, from the skill tree and temporary effects.
 func _bonus(source: Unit, target: Unit) -> float:
 	var ratio := target.hp / target.max_hp
 	var result := 1.0 + _aura("aura_dmg") / 100.0
-	if source.pressed == target:
-		result *= 1.0 + minf(source.presses * Gems.PRESS_STEP, source.mod("press")) / 100.0
+	for prop in props:
+		if prop.kind == "chienky" and not prop.dead:
+			result *= 1.0 + prop.owner.item("thituong") * (Trophies.AWAKE.flag_times if prop.owner.peak("thituong") else 1.0) / 100.0
+	if source.dead and source.is_hero() and _wearer("quyvuong") != null:
+		result *= _shade_power() / 100.0
+	result *= _item_factor(source, target)
 	result *= (1.0 + source.buff("atk") / 100.0) * (1.0 - source.buff("weak") / 100.0)
 	result *= 1.0 + target.buff("vuln") / 100.0
 	if source.kind == "quyen":
@@ -4452,6 +5320,11 @@ func _after_hit(source: Unit, target: Unit, damage: float, tag: String) -> void:
 		for dot in target.dots:
 			if dot.id == tag:
 				_warm(source, damage * float(dot.heal))
+	var biter := source.owner if source.owner != null else source
+	if biter.item("docvuong") > 0.0 and not biter.dead and not target.is_ally():
+		# The bat's cloak drinks from everything its wearer deals, spirit pets included.
+		var drunk: float = damage * biter.item("docvuong") * (Trophies.AWAKE.drink_times if biter.peak("docvuong") else 1.0) / 100.0
+		_restore(biter, drunk * _heal_rate(biter))
 	if leech > 0.0 and not source.dead:
 		_restore(source, damage * leech * _heal_rate(source))
 	if source.mod("mercy") > 0.0:
@@ -4472,6 +5345,8 @@ func _call_chasers(shooter: Unit) -> void:
 func _heal(unit: Unit, amount: float, source: Unit = null) -> void:
 	if source != null:
 		amount *= 1.0 + source.mod("heal_pct") / 100.0
+		if source.dead and source.is_hero() and _wearer("quyvuong") != null:
+			amount *= _shade_power() / 100.0
 	amount *= _heal_rate(unit)
 	if "longcot" in unit.begun:
 		# Nothing heals bare bones.
@@ -4500,8 +5375,17 @@ func _kill(unit: Unit) -> void:
 	_unclamp(unit)
 	if unit.stance in ["eaten", "lured"]:
 		unit.stance = ""
+	if _molt(unit) or _burn_tail(unit):
+		return
+	if unit.is_hero():
+		if not angry and _peak("hoakylan") != null and _peak("hoakylan") != unit:
+			_later.append(_charge_qilin)
+		angry = true
+		unit.debts.clear()
 	unit.dead = true
 	unit.hp = 0.0
+	if not unit.is_ally():
+		_peak_death(unit)
 	unit.last = 0.0
 	unit.body = 0.0
 	unit.blood *= 0.5

@@ -24,6 +24,13 @@ const LAST_NIGHT := LAST_CHAPTER * SCENES_PER_CHAPTER
 const WAVES_PER_STAGE := 3
 ## How many times faster than their base speed enemies move, to cut the waiting between waves.
 const ENEMY_PACE := 1.8
+## Enemies come in at least this fast, in pixels per second, until they pass RUN_IN_TO, so that they meet the team,
+## which runs towards them, between half and 70% of the way across the screen. Bosses stride, but also faster than usual.
+const RUN_IN := 150.0
+const RUN_IN_BOSS := 85.0
+const RUN_IN_TO := 500.0
+## Enemies already in range still walk on to here.
+const SHOOT_TO := 520.0
 ## Each enemy stops a random distance beyond its base range so they don't stack on each other.
 const ENEMY_REACH_SPREAD := 16.0
 ## Number of rewards in the Treasure Box of a secret realm boss.
@@ -99,7 +106,7 @@ const OFFLINE_CAP_HOURS := 8.0
 const UNITS: Array[String] = ["K", "M", "B", "T"]
 ## Highest training rank, and the share of base ATK and HP that each rank adds.
 ## Each rank costs TRAIN_STEP times the previous one; spirit stones dropped by enemies grow 1.15 times per
-## stage, so a steady player reaches the last rank right when farming gems in scene 6-9 to fight the final
+## stage, so a steady player reaches the last rank right when farming scene 6-9 to fight the final
 ## great boss (see tests/campaign.gd).
 const MAX_TRAIN := 250
 const TRAIN_GAIN := 0.075
@@ -113,7 +120,7 @@ const PURSE_FLOOR := 20
 ## one). Training was priced for teams whose gear used to raise their income by about this much.
 const STONE_FLOW: Array[float] = [1.25, 1.4]
 ## How many times enemy HP and ATK grow per stage, per chapter. Levels and training carry the team most of the way;
-## gems, one more star per chapter, decide how much of a scene has to be farmed again (see tests/campaign.gd).
+## the levels of the item slots and the boss items decide how much of a scene has to be farmed again (see tests/campaign.gd).
 ## Pacing measured on 2026-12-31 with 5 healing teams at x1 speed: chapter 1 about 3.5 hours, chapter 2 about 9,
 ## chapters 3 to 5 about 6 to 8 each, scenes 6-1 to 6-9 about 5.5, and the last great boss about 5 more, from 1 to 13
 ## with luck. To make a chapter slower, raise its HP_STEP and ATK_STEP by the same amount.
@@ -130,7 +137,8 @@ const SOFT_XP := 1.16
 ## taken: multiplier on damage received (lower = tougher).
 ## crit: base critical hit chance (%).
 ## line: standing order in the team, smaller stands in front. Positions while travelling come from FORMATION.
-## front: the farthest position the hero may advance to while fighting.
+## front: how far the hero runs to meet enemies that are still coming. Against an enemy that stands still out of reach,
+## melee heroes go as far as it takes.
 ## melee: when shot by a ranged enemy, may go past front to close in on it.
 ## Each hero's skills are in skills.gd.
 ## Enemies stop in front of the first hero, so front + range of those behind must reach where the
@@ -140,32 +148,32 @@ const HEROES: Array[Dictionary] = [
 	{
 		"id": "thuan", "name": "HERO_THUAN_NAME", "role": "HERO_THUAN_ROLE",
 		"hp": 135.0, "atk": 9.0, "interval": 1.1, "range": 72.0, "taken": 0.6, "crit": 5.0,
-		"line": 0, "front": 320.0, "speed": 95.0, "melee": true,
+		"line": 0, "front": 430.0, "speed": 95.0, "melee": true,
 	},
 	{
 		"id": "kiem", "name": "HERO_KIEM_NAME", "role": "HERO_KIEM_ROLE",
 		"hp": 78.0, "atk": 7.0, "interval": 0.62, "range": 230.0, "taken": 1.0, "crit": 5.0,
-		"line": 4, "front": 258.0, "speed": 80.0, "melee": false,
+		"line": 4, "front": 368.0, "speed": 80.0, "melee": false,
 	},
 	{
 		"id": "phap", "name": "HERO_PHAP_NAME", "role": "HERO_PHAP_ROLE",
 		"hp": 68.0, "atk": 13.0, "interval": 1.5, "range": 272.0, "taken": 1.0, "crit": 5.0,
-		"line": 5, "front": 202.0, "speed": 80.0, "melee": false,
+		"line": 5, "front": 312.0, "speed": 80.0, "melee": false,
 	},
 	{
 		"id": "anh", "name": "HERO_ANH_NAME", "role": "HERO_ANH_ROLE",
 		"hp": 88.0, "atk": 9.0, "interval": 0.75, "range": 110.0, "taken": 0.9, "crit": 20.0,
-		"line": 2, "front": 290.0, "speed": 180.0, "melee": true,
+		"line": 2, "front": 400.0, "speed": 180.0, "melee": true,
 	},
 	{
 		"id": "trieu", "name": "HERO_TRIEU_NAME", "role": "HERO_TRIEU_ROLE",
 		"hp": 72.0, "atk": 9.0, "interval": 1.2, "range": 240.0, "taken": 1.0, "crit": 5.0,
-		"line": 3, "front": 240.0, "speed": 80.0, "melee": false,
+		"line": 3, "front": 350.0, "speed": 80.0, "melee": false,
 	},
 	{
 		"id": "quyen", "name": "HERO_QUYEN_NAME", "role": "HERO_QUYEN_ROLE",
 		"hp": 128.0, "atk": 11.0, "interval": 0.85, "range": 88.0, "taken": 0.75, "crit": 5.0,
-		"line": 1, "front": 305.0, "speed": 145.0, "melee": true,
+		"line": 1, "front": 415.0, "speed": 145.0, "melee": true,
 	},
 ]
 ## The body cultivator's Blood Fury, 0 to 100. Losing 1% HP gives BLOOD_HURT points, each normal hit that lands
@@ -199,9 +207,9 @@ const BENCH_XP := 0.5
 ## Qing Luan's spirit beasts, summoned in exactly this order. hp / atk multiply the owner's stats.
 ## stand: closes in on the enemy to this distance before stopping.
 const PETS: Dictionary = {
-	"linhtru": {"name": "PET_LINHTRU", "hp": 1.0, "atk": 0.3, "interval": 1.6, "range": 76.0, "stand": 44.0, "taken": 0.7, "home": 356.0, "front": 384.0, "speed": 110.0, "scale": 2.1, "fly": 0.0},
-	"linhlang": {"name": "PET_LINHLANG", "hp": 0.65, "atk": 0.33, "interval": 1.0, "range": 100.0, "stand": 90.0, "taken": 1.0, "home": 306.0, "front": 338.0, "speed": 140.0, "scale": 1.9, "fly": 0.0},
-	"linhbuc": {"name": "PET_LINHBUC", "hp": 0.45, "atk": 0.26, "interval": 0.8, "range": 88.0, "stand": 62.0, "taken": 1.0, "home": 330.0, "front": 360.0, "speed": 150.0, "scale": 2.0, "fly": 60.0},
+	"linhtru": {"name": "PET_LINHTRU", "hp": 1.0, "atk": 0.3, "interval": 1.6, "range": 76.0, "stand": 44.0, "taken": 0.7, "home": 356.0, "front": 466.0, "speed": 110.0, "scale": 2.1, "fly": 0.0},
+	"linhlang": {"name": "PET_LINHLANG", "hp": 0.65, "atk": 0.33, "interval": 1.0, "range": 100.0, "stand": 90.0, "taken": 1.0, "home": 306.0, "front": 436.0, "speed": 140.0, "scale": 1.9, "fly": 0.0},
+	"linhbuc": {"name": "PET_LINHBUC", "hp": 0.45, "atk": 0.26, "interval": 0.8, "range": 88.0, "stand": 62.0, "taken": 1.0, "home": 330.0, "front": 452.0, "speed": 150.0, "scale": 2.0, "fly": 60.0},
 }
 
 ## Boss skills. minion: what it calls in to help, count: how many at a time. How they fight is in battle_sim.gd, _cast_boss.
@@ -867,7 +875,7 @@ const BREATH_HIT := 18.0
 const EMBER_BURN := 14.0
 const EMBER_TIME := 6.0
 
-## The five rarities of gems, also the five grades of a pet's aptitude.
+## The five rarities of boss items, also the five grades of a pet's aptitude.
 const RARITY_NAMES: Array[String] = ["RARITY_1", "RARITY_2", "RARITY_3", "RARITY_4", "RARITY_5"]
 const RARITY_COLORS: Array[Color] = [
 	Color("eef1f4"), Color("5fd056"), Color("4a96f5"), Color("b06cf5"), Color("ffd23f"),

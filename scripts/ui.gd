@@ -24,8 +24,8 @@ const Tower := preload("res://scripts/tower.gd")
 const Relics := preload("res://scripts/relics.gd")
 const RelicArt := preload("res://scripts/relic_art.gd")
 const Companions := preload("res://scripts/companions.gd")
-const Gems := preload("res://scripts/gems.gd")
-const GemArt := preload("res://scripts/gem_art.gd")
+const Trophies := preload("res://scripts/trophies.gd")
+const TrophyArt := preload("res://scripts/trophy_art.gd")
 
 const TaskbarWindow := preload("res://scripts/taskbar_window.gd")
 const BAR_HEIGHT := TaskbarWindow.BAR_HEIGHT
@@ -44,12 +44,11 @@ enum Tab { TEAM, BAG, CAVE, MAP, SETTINGS }
 ## The pages of the Cave Abode.
 enum Cave { GARDEN, ALCHEMY, PEN }
 ## The bag's three compartments.
-enum Pocket { GEAR, GOODS, PILLS }
+enum Pocket { TROPHIES, GOODS, PILLS }
 ## Width of the text area to the right of the stele, and how long a treasure takes to become clear (seconds).
 const RELIC_WIDTH := 440.0
 const RELIC_CLEAR := 1.4
-## Size of a gem slot, and the frame of the chosen one.
-const GEM_CELL := Vector2(34, 38)
+## Frame of the chosen thing.
 const CHOSEN := Color("6fe0ff")
 ## Side of a treasure slot next to the battle, and the distance to the edge.
 const DOCK_SIDE := 30.0
@@ -77,26 +76,12 @@ static var _shared_theme: Theme
 var state: State
 var sim: Sim
 var tab := -1
-## Gem pinned in the bag, empty if none is pinned.
-var _picked: Dictionary = {}
-## Filters of the bag: a set ("" is any), a slot (0 is any), only gems that make someone stronger, and the hero it is
-## judging for (-1 is the first of the team).
-var _bag_set := ""
-var _bag_slot := 0
-var _only_better := false
-var _aim := -1
-## Merging in the bag, and the gems picked for it.
-var _fusing := false
-var _fuse: Array = []
-## Buttons that break up gems and wait for a second click: all spare ones, and the pinned one.
-var _scrap_sure := false
-var _scrap_one := false
-## Set being considered for a gem from the tower.
-var _wild_pick := ""
-## Gem shown on the right of the bag: the one under the mouse, or the pinned one.
-var _shown := -1
+## Boss items: the one being looked at, the hero it is given to, and the empty slot being filled ("" is none).
+var _trophy_pick := ""
+var _trophy_who := -1
+var _trophy_slot := ""
 var _side: VBoxContainer
-## Things that can be hovered: {node, index (in bag, or -1), and tip (lines) or gem and note}. side: it belongs to
+## Things that can be hovered: {node, index (-1), and tip (lines), skill or goods}. side: it belongs to
 ## the right of the bag.
 var _hover: Array[Dictionary] = []
 var _tip: PanelContainer
@@ -109,12 +94,6 @@ var _filling := -1
 ## Page of the benched list: a fully geared card is up to 219 pixels wide, so each page fits only three heroes.
 var _bench_page := 0
 const BENCH_SHOWN := 3
-## Hero whose ring of gems is open, -1 if not open, and the chosen slot.
-var _ring_who := -1
-var _ring_slot := 1
-## When a gem was last enhanced (milliseconds) and the sub-stat that changed (-1 is none), so they flash.
-var _forged := -1000
-var _ring_flash := -1
 ## Hero whose skill tree is open, -1 if not open.
 var _tree := -1
 ## Selected skill slot, and the slot shown in the description area (the one under the mouse or the selected one).
@@ -122,11 +101,9 @@ var _skill_pick := ""
 var _skill_shown := ""
 ## The talent slot on the skill tree: available from the start, takes no points.
 const INNATE := "innate"
-## Chapter and scene being viewed on the map, and the gem being looked for ("" is any set, 0 is any slot).
+## Chapter and scene being viewed on the map.
 var _view_chapter := 1
 var _view_scene := 1
-var _seek_set := ""
-var _seek_slot := 0
 ## The Map is open on the Stele page, the index of the treasure being viewed, the items that just became clearer
 ## ({index: old level}) and the time they started becoming clear (seconds).
 var _map_stele := false
@@ -140,10 +117,10 @@ var _map_tower := false
 var _view_floor := 1
 var _view_secret := 0
 ## Open bag compartment, and the item pinned in the materials or pills compartment.
-var _pocket := Pocket.GEAR
+var _pocket := Pocket.TROPHIES
 var _goods_pick: Dictionary = {}
 var _goods_shown: Dictionary = {}
-## Sell button waiting for a second click to confirm: "pill" or "kind", "" if none.
+## Button waiting for a second click to confirm: selling a "pill" or a "kind", "" if none.
 var _goods_confirm := ""
 ## Page of the Cave Abode being shown, and the pill type being viewed.
 var _cave := Cave.GARDEN
@@ -256,19 +233,9 @@ func _on_grab_input(event: InputEvent) -> void:
 func open_tab(index: int) -> void:
 	tab = -1 if tab == index else index
 	_confirm_reset = false
-	_picked = {}
-	_shown = -1
-	_bag_set = ""
-	_bag_slot = 0
-	_only_better = false
-	_aim = -1
-	_fusing = false
-	_fuse = []
-	_scrap_sure = false
-	_scrap_one = false
-	_wild_pick = ""
+	_trophy_pick = ""
+	_trophy_slot = ""
 	_filling = -1
-	_ring_who = -1
 	_tree = -1
 	_breaking = -1
 	_guide = -1
@@ -279,8 +246,6 @@ func open_tab(index: int) -> void:
 	_wash_note = {}
 	_view_chapter = Data.chapter(state.night)
 	_view_scene = Data.scene_of(state.night)
-	_seek_set = ""
-	_seek_slot = 0
 	_map_stele = false
 	_map_secret = state.secret >= 0
 	_map_tower = state.tower > 0
@@ -622,25 +587,20 @@ func _build_team() -> void:
 	if _tree >= 0:
 		_build_tree()
 		return
-	if _ring_who >= 0:
-		_build_ring()
-		return
 	if _filling >= 0:
 		_build_bench()
 		return
 	var head := _header(Loc.t("UI_TEAM_TITLE"), "  " + Loc.t("UI_TEAM_HINT") % [state.team.size(), Data.TEAM_MAX])
+	var levels := _label(Loc.t("UI_RANK_LEVELS") % Trophies.SLOTS.map(func(slot: String) -> int: return int(state.ranks[slot])), 11, DIM)
+	levels.name = "levels"
+	head.add_child(levels)
 	head.add_child(_dust_badge())
-	var auto := _small_button("%s: %s" % [Loc.t("UI_AUTO_RAISE"), Loc.t("UI_ON") if state.settings.auto_raise else Loc.t("UI_OFF")], "")
-	auto.name = "auto_raise"
-	auto.custom_minimum_size.y = 22
-	auto.toggle_mode = true
-	auto.button_pressed = state.settings.auto_raise
-	auto.pressed.connect(func() -> void:
-		state.set_auto_raise(not state.settings.auto_raise)
-		state.save())
-	_hover.append({"node": auto, "index": -1, "tip": [[Loc.t("UI_AUTO_RAISE"), GOLD]] + _wrap(Loc.t("UI_AUTO_RAISE_TIP"))})
-	head.add_child(auto)
-	_add_form_buttons(head, state.team, Loc.t("UI_GEM_FORM_ALL"))
+	_add_dress_buttons(head)
+	var all := _small_button(Loc.t("UI_POCKET_TROPHIES"), "")
+	all.name = "open_trophies"
+	all.custom_minimum_size.y = 22
+	all.pressed.connect(_open_trophies.bind(-1, ""))
+	head.add_child(all)
 	var row := HBoxContainer.new()
 	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 8)
@@ -649,485 +609,444 @@ func _build_team() -> void:
 		row.add_child(_hero_card(state.team[slot], slot) if slot < state.team.size() else _empty_card(slot))
 
 
-# --- Gems: shared pieces --------------------------------------------------------
-
-## A gem as a button: stone, stars along the bottom, level in the corner, frame in the color of its rarity.
-## up: green arrow in the corner. chosen: bright frame.
-func _gem_button(gem: Dictionary, size := GEM_CELL, up := false, chosen := false) -> Button:
-	var button := Button.new()
-	button.custom_minimum_size = size
-	button.focus_mode = Control.FOCUS_NONE
-	var icon := _texture_icon(GemArt.icon(gem.suit, int(gem.slot)), 28)
-	icon.size = Vector2(28, 28)
-	icon.position = Vector2((size.x - 28.0) * 0.5, 1).floor()
-	button.add_child(icon)
-	var color := Gems.rarity_color(int(gem.rarity))
-	for style: Array in [["normal", 0.72], ["hover", 0.55], ["disabled", 0.72]]:
-		var frame := _box(color.darkened(style[1]), CHOSEN if chosen else color)
-		frame.set_border_width_all(2 if chosen else 1)
-		button.add_theme_stylebox_override(style[0], frame)
-	var over := Control.new()
-	over.set_anchors_preset(Control.PRESET_FULL_RECT)
-	over.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	over.draw.connect(_draw_gem_marks.bind(over, int(gem.star), int(gem.plus), up))
-	button.add_child(over)
-	return button
-
-
-func _draw_gem_marks(over: Control, star: int, plus: int, up: bool) -> void:
-	var x := floorf((over.size.x - star * 5.0 + 1.0) * 0.5)
-	for i in star:
-		var at := Vector2(x + i * 5.0, over.size.y - 7.0)
-		over.draw_rect(Rect2(at + Vector2(1, 0), Vector2(2, 4)), GOLD)
-		over.draw_rect(Rect2(at + Vector2(0, 1), Vector2(4, 2)), GOLD)
-	if plus > 0:
-		var font := get_theme_default_font()
-		var text := "+%d" % plus
-		var at := Vector2(over.size.x - 2.0 - font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x, over.size.y - 9.0)
-		over.draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, 4, Color("100f18"))
-		over.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, GOLD)
-	if up:
-		over.draw_colored_polygon([Vector2(2, 11), Vector2(12, 11), Vector2(7, 3)], Color("0f1a10"))
-		over.draw_colored_polygon([Vector2(4, 10), Vector2(10, 10), Vector2(7, 5)], GOOD)
-
-
-## An empty slot of the ring: its number, green when the bag has a gem for it.
-func _empty_gem(slot: int, size := GEM_CELL, chosen := false) -> Button:
-	var ready := state.bag.any(func(gem: Dictionary) -> bool: return int(gem.slot) == slot and not Gems.is_wild(gem))
-	var button := _small_button(str(slot), "")
-	button.custom_minimum_size = size
-	button.add_theme_color_override("font_color", GOOD if ready else DIM)
-	for style: String in ["normal", "hover"]:
-		var frame := _box(Color("201d2a") if style == "normal" else Color("2b2738"), CHOSEN if chosen else GOOD.darkened(0.25) if ready else Color("564c62"), 5, 2.0)
-		frame.set_border_width_all(2 if chosen else 1)
-		button.add_theme_stylebox_override(style, frame)
-	return button
-
+# --- Boss items -----------------------------------------------------------------
 
 ## Dust held. Hovering says what it is for.
 func _dust_badge() -> HBoxContainer:
+	return _badge("dust", state.dust, "LOOT_DUST", "UI_DUST_TIP", Alchemy.DUST)
+
+
+func _badge(kind: String, count: int, title: String, about: String, color: Color) -> HBoxContainer:
 	var badge := HBoxContainer.new()
-	badge.name = "dust"
+	badge.name = kind
 	badge.add_theme_constant_override("separation", 3)
-	badge.add_child(_texture_icon(_dust_icon(), 14))
-	badge.add_child(_label(Data.fmt(state.dust), 12, Alchemy.DUST))
-	_hover.append({"node": badge, "index": -1, "tip": [[Loc.t("LOOT_DUST"), Alchemy.DUST]] + _wrap(Loc.t("UI_DUST_TIP"))})
+	badge.add_child(_texture_icon(Sprites.goods_icon(kind, color.to_html(false)), 14))
+	badge.add_child(_label(Data.fmt(count), 12, color))
+	_hover.append({"node": badge, "index": -1, "tip": [[Loc.t(title), color]] + _wrap(Loc.t(about))})
 	return badge
 
 
-static func _dust_icon() -> Texture2D:
-	return Sprites.goods_icon("dust", Alchemy.DUST.to_html(false))
+## An item as a button: its picture, framed in the color of its rarity. Not found yet: only its shape.
+## face: show who wears it in the corner. chosen: bright frame.
+func _trophy_button(id: String, side: float, face := false, chosen := false) -> Button:
+	var rarity := state.trophy_rarity(id)
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(side, side)
+	button.focus_mode = Control.FOCUS_NONE
+	var color := Trophies.rarity_color(rarity) if rarity >= 0 else Color("4a4756")
+	for style: Array in [["normal", 0.74], ["hover", 0.55], ["disabled", 0.74]]:
+		var frame := _box(color.darkened(style[1]), CHOSEN if chosen else color)
+		frame.set_border_width_all(2 if chosen else 1)
+		button.add_theme_stylebox_override(style[0], frame)
+	var picture := side - 6.0
+	var icon := _texture_icon(TrophyArt.icon(id, rarity < 0), int(picture))
+	icon.size = Vector2(picture, picture)
+	icon.position = Vector2(3, 3)
+	button.add_child(icon)
+	var holder := state.trophy_holder(id) if face else -1
+	if holder >= 0:
+		var mark := Panel.new()
+		mark.name = "holder"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.clip_contents = true
+		mark.add_theme_stylebox_override("panel", _box(Color("1c1a26"), Color("8a7a4a"), 8, 0.0))
+		mark.size = Vector2(16, 16)
+		mark.position = Vector2(side - 13.0, side - 13.0)
+		button.add_child(mark)
+		var head := _icon(Data.HEROES[holder].id, 20)
+		head.size = Vector2(20, 20)
+		head.position = Vector2(-2, 0)
+		mark.add_child(head)
+	return button
 
 
-## Icon, name, stars, rarity and slot of a gem.
-func _gem_head(gem: Dictionary) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-	row.add_child(_texture_icon(GemArt.icon(gem.suit, int(gem.slot)), 28))
-	var names := VBoxContainer.new()
-	names.add_theme_constant_override("separation", -3)
-	var title := HBoxContainer.new()
-	title.add_theme_constant_override("separation", 5)
-	title.add_child(_label(Gems.title(gem), 13, Gems.rarity_color(int(gem.rarity))))
-	if int(gem.plus) > 0:
-		title.add_child(_label("+%d" % int(gem.plus), 13, GOLD))
-	names.add_child(title)
-	names.add_child(_label(Loc.t("GEM_CARD") % [int(gem.star), Gems.rarity_name(int(gem.rarity)), int(gem.slot)], 10, DIM))
-	row.add_child(names)
-	return row
+## An empty slot of a hero.
+func _empty_trophy(side: float, chosen: bool) -> Button:
+	var button := Button.new()
+	button.text = "+"
+	button.custom_minimum_size = Vector2(side, side)
+	button.focus_mode = Control.FOCUS_NONE
+	button.add_theme_color_override("font_color", DIM)
+	button.add_theme_stylebox_override("normal", _box(Color("201d2a"), CHOSEN if chosen else Color("564c62")))
+	return button
 
 
-## [text, color, times raised] of the main stat, then of each sub-stat.
-static func _gem_lines(gem: Dictionary) -> Array[Array]:
-	var lines: Array[Array] = [[_stat_line(gem.main, Gems.main_value(gem)), Color.WHITE, 0]]
-	for sub: Dictionary in gem.subs:
-		lines.append([_stat_line(sub.stat, float(sub.value)), Color("bfe3a8"), int(sub.get("ups", 0))])
-	return lines
+func _trophy_tip(id: String) -> Array:
+	var rarity := state.trophy_rarity(id)
+	if rarity < 0:
+		return [[Loc.t("UI_TROPHY_NONE"), DIM], [Loc.t("UI_TROPHY_FROM") % [Loc.t(Data.ENEMIES[id].name), _places(id)], DIM]]
+	return [[Trophies.title(id), Trophies.rarity_color(rarity)], ["%s · %s" % [Loc.t(Trophies.SLOT_NAMES[Trophies.slot_of(id)]), Trophies.rarity_name(rarity)], DIM]] + _wrap(Trophies.text(id, rarity)) + (_wrap(Trophies.awakening(id), Trophies.rarity_color(rarity)) if rarity == Trophies.TOP_RARITY else [])
 
 
-## One line of _gem_lines, with a triangle for every time enhancing raised it.
-static func _gem_line(line: Array, font_size: int) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 5)
-	row.add_child(_label(line[0], font_size, line[1]))
-	if line[2] > 0:
-		var marks := Control.new()
-		marks.name = "ups_%d" % line[2]
-		marks.custom_minimum_size = Vector2(line[2] * 8 - 1, 7)
-		marks.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		marks.draw.connect(func() -> void:
-			for i: int in line[2]:
-				marks.draw_colored_polygon([Vector2(i * 8, 7), Vector2(i * 8 + 7, 7), Vector2(i * 8 + 3.5, 0)], GOLD))
-		row.add_child(marks)
-	return row
+## The scenes that drop an item, e.g. "3-1, 3-6".
+static func _places(id: String) -> String:
+	return ", ".join(Trophies.nights(id).map(func(night: int) -> String: return Data.scene_label(night)))
 
 
-static func _stat_line(stat: String, value: float, short := false) -> String:
-	return "%s +%s%%" % [_stat_name(stat, short), _trim("%.1f" % value)]
-
-
-## short: for narrow places, the two long names are cut.
-static func _stat_name(stat: String, short := false) -> String:
-	if short and stat in ["guard", "crit_dmg"]:
-		return Loc.t("UI_STAT_GUARD" if stat == "guard" else "UI_STAT_CRIT_DMG")
-	return Loc.t(Gems.STATS[stat].name)
-
-
-## Sub-stats close together, to save height. A gem without a set was never raised, so it has no triangles and its
-## lines fit two in a row, leaving room for the choice of a set.
-func _sub_grid(gem: Dictionary) -> GridContainer:
-	var wild := Gems.is_wild(gem)
-	var grid := GridContainer.new()
-	grid.columns = 2 if wild else 1
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", -3)
-	for sub: Dictionary in gem.subs:
-		var line := _gem_line([_stat_line(sub.stat, float(sub.value), wild), Color("bfe3a8"), int(sub.get("ups", 0))], 11)
-		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(line)
-	return grid
-
-
-## Scenes that drop gems like this one, e.g. "5-1, 5-5".
-static func _gem_places(gem: Dictionary) -> String:
-	if Gems.is_wild(gem):
-		return Loc.t("UI_GEM_FROM_TOWER")
-	var places: Array = Gems.scenes(int(gem.star), gem.suit, int(gem.slot))
-	if places.is_empty():
-		return Loc.t("UI_GEM_FROM_NEXT") % (int(gem.star) + 1)
-	return Loc.t("UI_GEM_FROM") % ", ".join(places.map(func(scene: int) -> String: return "%d-%d" % [int(gem.star), scene]))
-
-
-## Position of this exact gem in the bag (not one just like it), or -1.
-func _bag_index(gem: Dictionary) -> int:
-	for i in state.bag.size():
-		if is_same(state.bag[i], gem):
-			return i
-	return -1
-
-
-## Power gained or lost, e.g. "+12.3% power". From ten times stronger up, write it as a multiplier to keep it short.
-static func _gain_text(gain: float) -> String:
-	return Loc.t("UI_GEAR_GAIN") % ("%+.1f%%" % (gain * 100.0) if gain < 9.0 else "×" + Data.fmt(gain + 1.0))
-
-
-static func _gain_color(gain: float) -> Color:
-	return GOOD if gain > 0.0005 else BAD if gain < -0.0005 else DIM
-
-
-## Buttons to form up these heroes and to take it back. The answer goes to the bottom bar.
-func _add_form_buttons(row: HBoxContainer, who: Array, text: String) -> void:
-	if state.can_undo():
-		var undo := _small_button(Loc.t("UI_GEM_UNDO"), "")
-		undo.name = "form_undo"
-		undo.custom_minimum_size.y = 22
-		undo.pressed.connect(func() -> void:
-			state.undo_form()
-			notice(Loc.t("NOTICE_FORM_UNDONE"))
-			state.save())
-		row.add_child(undo)
-	var form := _small_button(text, "")
-	form.name = "form_up"
-	form.custom_minimum_size.y = 22
-	form.add_theme_color_override("font_color", GOLD)
-	form.pressed.connect(func() -> void:
-		var gain := state.form_up(who)
-		notice(Loc.t("NOTICE_FORMED") % ("%+.1f%%" % (gain * 100.0)) if gain > 0.0 else Loc.t("NOTICE_FORM_BEST"))
-		state.save())
-	_hover.append({"node": form, "index": -1, "tip": [[text, GOLD]] + _wrap(Loc.t("UI_GEM_FORM_TIP"))})
-	row.add_child(form)
-
-
-# --- The ring of six ------------------------------------------------------------
-
-func _open_ring(who: int, slot := 1) -> void:
-	_ring_who = who
-	_ring_slot = slot
-	_ring_flash = -1
+## Opens the items on one of them, or on an empty slot (id "") of this hero.
+func _open_trophies(who: int, id: String, slot := "") -> void:
+	if tab != Tab.BAG:
+		open_tab(Tab.BAG)
+	_pocket = Pocket.TROPHIES
+	if who >= 0:
+		_trophy_who = who
+	_trophy_pick = id
+	_trophy_slot = slot
 	_dirty = true
 
 
-## A hero's six gems around them, the sets they make, and the chosen gem. Clicking a gem only shows it: taking it off
-## has its own button.
-func _build_ring() -> void:
-	var gems: Array = state.heroes[_ring_who].gems
-	var head := HBoxContainer.new()
-	head.add_theme_constant_override("separation", 5)
-	_content.add_child(head)
-	head.add_child(_label(Loc.t("UI_GEM_RING"), 14, Color.WHITE))
-	for i: int in state.team + state.bench():
-		var face := _small_button("", "")
-		face.name = "face_%d" % i
-		face.custom_minimum_size = Vector2(28, 22)
-		face.toggle_mode = true
-		face.button_pressed = i == _ring_who
-		var icon := _icon(Data.HEROES[i].id, 20)
-		icon.size = Vector2(20, 20)
-		icon.position = Vector2(4, 1)
-		face.add_child(icon)
-		face.pressed.connect(_open_ring.bind(i, _ring_slot))
-		_hover.append({"node": face, "index": -1, "tip": [[Loc.t(Data.HEROES[i].name), Color.WHITE]]})
-		head.add_child(face)
-	var gap := Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	head.add_child(gap)
+## Buttons to hand out the items to the whole team and to take that back.
+func _add_dress_buttons(row: HBoxContainer) -> void:
+	if state.can_undo():
+		var undo := _small_button(Loc.t("UI_TROPHY_UNDO"), "")
+		undo.name = "dress_undo"
+		undo.custom_minimum_size.y = 22
+		undo.pressed.connect(func() -> void:
+			state.undo_dress()
+			notice(Loc.t("NOTICE_DRESS_UNDONE"))
+			state.save())
+		row.add_child(undo)
+	var dress := _small_button(Loc.t("UI_TROPHY_DRESS"), "")
+	dress.name = "dress_team"
+	dress.custom_minimum_size.y = 22
+	dress.add_theme_color_override("font_color", GOLD)
+	dress.disabled = state.trophies.is_empty()
+	dress.pressed.connect(func() -> void:
+		notice(Loc.t("NOTICE_DRESSED") if state.dress_team() else Loc.t("NOTICE_DRESS_SAME"))
+		state.save())
+	_hover.append({"node": dress, "index": -1, "tip": [[Loc.t("UI_TROPHY_DRESS"), GOLD]] + _wrap(Loc.t("UI_TROPHY_DRESS_TIP"))})
+	row.add_child(dress)
+
+
+## The team's items and slot levels on the left, everything there is to find in the middle, the chosen item on the right.
+## Clicking an item only shows it; wearing it has its own button.
+func _build_trophies() -> void:
+	if not _trophy_who in state.team:
+		_trophy_who = state.team[0]
+	if _trophy_pick == "" and _trophy_slot == "":
+		var worn: Array = state.heroes[_trophy_who].worn.values().filter(func(id: String) -> bool: return id != "")
+		_trophy_pick = worn[0] if not worn.is_empty() else Trophies.all()[0]
+	var head := _pocket_row(_content)
+	if state.essence > 0:
+		head.add_child(_badge("essence", state.essence, "LOOT_ESSENCE", "UI_ESSENCE_TIP", Alchemy.ESSENCE))
 	head.add_child(_dust_badge())
-	_add_form_buttons(head, [_ring_who], Loc.t("UI_GEM_FORM"))
-	var back := _small_button(Loc.t("UI_BACK"), "")
-	back.name = "ring_back"
-	back.custom_minimum_size.y = 22
-	back.pressed.connect(_open_ring.bind(-1))
-	head.add_child(back)
+	_add_dress_buttons(head)
+	var columns := HBoxContainer.new()
+	columns.add_theme_constant_override("separation", 9)
+	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_content.add_child(columns)
 
-	var row := HBoxContainer.new()
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	row.add_theme_constant_override("separation", 8)
-	_content.add_child(row)
-	row.add_child(_ring_field(gems))
+	var left := VBoxContainer.new()
+	left.custom_minimum_size.x = 156
+	left.add_theme_constant_override("separation", 3)
+	columns.add_child(left)
+	for who in state.team:
+		left.add_child(_worn_row(who))
+	var gap := Control.new()
+	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left.add_child(gap)
+	for slot in Trophies.SLOTS:
+		left.add_child(_rank_button(slot))
+	left.add_child(_auto_rank_button())
 
-	var middle := PanelContainer.new()
-	middle.custom_minimum_size.x = 218
-	middle.add_theme_stylebox_override("panel", _box(Color("272433"), Color("4a4258"), 6, 8.0))
-	row.add_child(middle)
-	var about := VBoxContainer.new()
-	about.add_theme_constant_override("separation", 3)
-	middle.add_child(about)
-	for entry in Gems.sets_of(gems).slice(0, 4):
-		about.add_child(_set_row(entry))
-	if gems.all(func(gem: Dictionary) -> bool: return gem.is_empty()):
-		about.add_child(_paragraph(Loc.t("UI_GEM_NO_SET"), 11))
-	about.add_child(_ring_stats())
+	var book := VBoxContainer.new()
+	book.name = "book"
+	book.add_theme_constant_override("separation", 2)
+	columns.add_child(book)
+	for chapter in range(1, Data.LAST_CHAPTER + 1):
+		book.add_child(_chapter_row(chapter))
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", _box(Color("272433"), Color("4a4258"), 6, 8.0))
-	row.add_child(card)
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 1)
-	card.add_child(box)
-	_fill_ring_gem(box, gems[_ring_slot - 1])
+	columns.add_child(card)
+	_side = VBoxContainer.new()
+	_side.name = "trophy_side"
+	_side.add_theme_constant_override("separation", 3)
+	card.add_child(_side)
+	if _trophy_slot != "":
+		_side.add_child(_label(Loc.t("UI_TROPHY_FOR") % [Loc.t(Trophies.SLOT_NAMES[_trophy_slot]), Loc.t(Data.HEROES[_trophy_who].name)], 14, Color.WHITE))
+		_side.add_child(_paragraph(Loc.t("UI_TROPHY_FOR_HELP")))
+	else:
+		_fill_trophy(_trophy_pick)
 
 
-## The ring itself: gems of one set are joined, with a full line once the set is complete.
-func _ring_field(gems: Array) -> Control:
-	var field := PanelContainer.new()
-	field.custom_minimum_size = Vector2(208, 0)
-	field.add_theme_stylebox_override("panel", _box(Color("272433"), Color("4a4258"), 6, 0.0))
-	var ring := Control.new()
-	ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	field.add_child(ring)
-	var spots: Array[Vector2] = []
-	for i in Gems.SLOTS:
-		var angle := i * PI / 3.0
-		spots.append(Vector2(103 + 76.0 * sin(angle), 115 - 87.0 * cos(angle)).round())
-	ring.draw.connect(func() -> void:
-		for entry in Gems.sets_of(gems):
-			var all := PackedVector2Array()
-			for i in Gems.SLOTS:
-				if gems[i].get("suit", "") == entry.suit:
-					all.append(spots[i])
-			var color := GemArt.color(entry.suit)
-			var need := int(Gems.SETS[entry.suit].need)
-			# Each complete set is a figure of its own, so two pairs do not look like one set of four.
-			for start in range(0, all.size(), need):
-				var points := all.slice(start, start + need)
-				if points.size() < 2:
-					continue
-				var full := points.size() == need
-				if full and need > 2:
-					ring.draw_colored_polygon(points, Color(color, 0.13))
-				points.append(points[0])
-				for i in points.size() - 1:
-					if full:
-						ring.draw_line(points[i], points[i + 1], color, 2.5, true)
-					else:
-						ring.draw_dashed_line(points[i], points[i + 1], Color(color, 0.7), 1.0, 4.0))
-	var hero := _icon(Data.HEROES[_ring_who].id, 44)
-	hero.position = Vector2(81, 84)
-	hero.size = Vector2(44, 44)
-	ring.add_child(hero)
-	var title := _label(Loc.t(Data.HEROES[_ring_who].name), 11, INK)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	ring.add_child(title)
-	title.size = Vector2(110, 14)
-	title.position = Vector2(48, 128)
-	for i in Gems.SLOTS:
-		var gem: Dictionary = gems[i]
-		var button := _empty_gem(i + 1, GEM_CELL, _ring_slot == i + 1) if gem.is_empty() else _gem_button(gem, GEM_CELL, false, _ring_slot == i + 1)
-		button.name = "ring_%d" % (i + 1)
-		button.size = GEM_CELL
-		button.position = spots[i] - (GEM_CELL * 0.5).round()
-		button.pressed.connect(_open_ring.bind(_ring_who, i + 1))
-		ring.add_child(button)
-	return field
-
-
-## What a set does, for hovering over its sign.
-static func _suit_tip(kind: String) -> Array:
-	var need := int(Gems.SETS[kind].need)
-	var tip: Array = [["%s · %d" % [Gems.suit_name(kind), need], GemArt.color(kind).lightened(0.3)]] + _wrap(Gems.suit_text(kind))
-	return tip + _wrap(Loc.t("UI_GEM_STACKS"), DIM) if need * 2 <= Gems.SLOTS else tip
-
-
-## One set the hero has gems of: how many, and what it does when complete. A set worn several times says so and shows
-## the sum.
-func _set_row(entry: Dictionary) -> HBoxContainer:
-	var need := int(Gems.SETS[entry.suit].need)
-	var full: bool = entry.times > 0
+## One team member and what they wear. Clicking the face makes them the one items are given to.
+func _worn_row(who: int) -> PanelContainer:
+	var chosen := who == _trophy_who
+	var frame := PanelContainer.new()
+	frame.add_theme_stylebox_override("panel", _box(Color("2c2838") if chosen else Color.TRANSPARENT, Color("8a7440") if chosen else Color.TRANSPARENT, 6, 3.0))
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 7)
-	var icon := _texture_icon(GemArt.icon(entry.suit), 28)
-	icon.modulate.a = 1.0 if full else 0.45
-	row.add_child(icon)
-	var words := VBoxContainer.new()
-	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", -3)
-	var title := HBoxContainer.new()
-	title.add_theme_constant_override("separation", 5)
-	title.add_child(_label(Gems.suit_name(entry.suit), 12, INK if full else DIM))
-	title.add_child(_label("%d/%d" % [need if full else entry.count, need], 12, GOOD if full else DIM))
-	if entry.times > 1:
-		title.add_child(_label("×%d" % entry.times, 12, GOLD))
-	words.add_child(title)
-	var text := _paragraph(Gems.suit_text(entry.suit, maxi(1, entry.times)), 10, Color("b9c6bf") if full else DIM)
-	text.max_lines_visible = 3
-	words.add_child(text)
-	row.add_child(words)
+	row.add_theme_constant_override("separation", 4)
+	frame.add_child(row)
+	var face := Button.new()
+	face.name = "who_%d" % who
+	face.flat = true
+	face.focus_mode = Control.FOCUS_NONE
+	face.custom_minimum_size = Vector2(28, 34)
+	var head := _icon(Data.HEROES[who].id, 26)
+	head.size = Vector2(26, 26)
+	head.position = Vector2(1, 4)
+	face.add_child(head)
+	face.pressed.connect(func() -> void:
+		_trophy_who = who
+		_dirty = true)
+	_hover.append({"node": face, "index": -1, "tip": [[Loc.t(Data.HEROES[who].name), Color.WHITE]]})
+	row.add_child(face)
+	for slot in Trophies.SLOTS:
+		var id: String = state.heroes[who].worn[slot]
+		var button := _trophy_button(id, 34, false, _trophy_slot == "" and id == _trophy_pick) if id != "" else _empty_trophy(34, chosen and slot == _trophy_slot)
+		button.name = "worn_%d_%s" % [who, slot]
+		button.pressed.connect(_open_trophies.bind(who, id, "" if id != "" else slot))
+		_hover.append({"node": button, "index": -1, "tip": _trophy_tip(id) if id != "" else [[Loc.t("UI_TROPHY_EMPTY") % Loc.t(Trophies.SLOT_NAMES[slot]).to_lower(), Color.WHITE]]})
+		row.add_child(button)
+	return frame
+
+
+## The items of the six bosses of a chapter.
+func _chapter_row(chapter: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	var title := _label(Loc.t("UI_CHAPTER_SHORT") % chapter, 10, DIM)
+	title.custom_minimum_size.x = 38
+	row.add_child(title)
+	for id: String in Trophies.all().filter(func(one: String) -> bool: return Trophies.chapter_of(one) == chapter):
+		var button := _trophy_button(id, 34, true, _trophy_slot == "" and id == _trophy_pick)
+		button.name = "trophy_" + id
+		if _trophy_slot != "" and (Trophies.slot_of(id) != _trophy_slot or state.trophy_rarity(id) < 0):
+			button.modulate.a = 0.3
+		button.pressed.connect(_open_trophies.bind(-1, id))
+		_hover.append({"node": button, "index": -1, "tip": _trophy_tip(id)})
+		row.add_child(button)
 	return row
 
 
-func _ring_stats() -> GridContainer:
-	var stats := state.hero_stats(_ring_who)
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", -3)
-	for line: Array in [
-		["UI_STAT_ATK", _num(stats.atk)], ["UI_STAT_HP", _num(stats.hp)],
-		["UI_STAT_CRIT", "%d%%" % roundi(stats.crit * 100.0)], ["UI_STAT_CRIT_DMG", "+%d%%" % roundi(stats.crit_dmg * 100.0)],
-		["UI_STAT_SPEED", "%.2f" % (1.0 / stats.interval)], ["UI_STAT_LEECH", _trim("%.1f" % (stats.leech * 100.0)) + "%"],
-		["UI_STAT_GUARD", "%d%%" % roundi(stats.guard * 100.0)], ["UI_COMPARE_POWER", _num(state.hero_power(_ring_who))],
-	]:
-		grid.add_child(_label(Loc.t(line[0]), 10, DIM))
-		var value := _label(line[1], 11, INK)
-		value.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		grid.add_child(value)
-	return grid
-
-
-## The gem in the chosen slot: stats, level bar, enhance, change, where to farm, take off.
-func _fill_ring_gem(box: VBoxContainer, gem: Dictionary) -> void:
-	var find := _small_button(Loc.t("UI_GEM_FIND"), "")
-	find.name = "ring_find"
-	find.pressed.connect(_find_gem.bind(gem.get("suit", ""), _ring_slot))
-	var change := _small_button(Loc.t("UI_GEM_CHANGE"), "")
-	change.name = "ring_change"
-	change.pressed.connect(_aim_bag.bind(_ring_who, _ring_slot))
-	var acts := HBoxContainer.new()
-	acts.add_theme_constant_override("separation", 4)
-	if gem.is_empty():
-		box.add_child(_label(Loc.t("UI_GEM_SLOT_EMPTY") % _ring_slot, 13, INK))
-		var text := _paragraph(Loc.t("UI_GEM_SLOT_MAINS") % ", ".join(Gems.MAINS[_ring_slot - 1].map(func(stat: String) -> String: return _stat_name(stat))), 11)
-		text.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		box.add_child(text)
-	else:
-		box.add_child(_gem_head(gem))
-		var lines := _gem_lines(gem)
-		for i in lines.size():
-			var line := _gem_line(lines[i], 12 if i == 0 else 11)
-			line.custom_minimum_size.y = 16
-			if i > 0 and i - 1 == _ring_flash:
-				_live.append(func() -> void: line.modulate = Color.WHITE.lerp(Color(2.2, 1.9, 1.0), clampf(1.0 - (Time.get_ticks_msec() - _forged) / 700.0, 0.0, 1.0)))
-			box.add_child(line)
-		_add_raise(box, gem)
-		var off := _small_button(Loc.t("UI_GEAR_FULL") if not state.can_unequip(_ring_who, _ring_slot) else Loc.t("UI_GEM_OFF"), "")
-		off.name = "ring_off"
-		off.disabled = not state.can_unequip(_ring_who, _ring_slot)
-		off.pressed.connect(func() -> void:
-			state.unequip(_ring_who, _ring_slot)
-			state.save())
-		acts.add_child(change)
-		acts.add_child(find)
-		acts.add_child(off)
-	if gem.is_empty():
-		acts.add_child(change)
-		acts.add_child(find)
-	box.add_child(acts)
-	for button: Button in acts.get_children():
-		_squeeze(button)
-		button.custom_minimum_size.y = 22
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-
-func _add_raise(box: VBoxContainer, gem: Dictionary) -> void:
-	var plus := int(gem.plus)
-	var top := plus >= Gems.MAX_PLUS
-	var pips := Control.new()
-	pips.name = "raise_pips"
-	pips.custom_minimum_size.y = 14
-	pips.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
-	pips.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pips.draw.connect(_draw_pips.bind(pips, plus))
-	_live.append(pips.queue_redraw)
-	box.add_child(pips)
-	var next := Loc.t("UI_GEM_TOP") if top else Loc.t("UI_GEM_NEXT_NEW" if gem.subs.size() < Gems.MAX_SUBS else "UI_GEM_NEXT_UP") % Gems.next_stop(gem)
-	box.add_child(_label(next, 10, DIM))
-	var cost := Gems.raise_cost(gem, plus + 1)
+## Raises one of the three slots. Shows its level and the price of the next.
+func _rank_button(slot: String) -> Button:
+	var level := int(state.ranks[slot])
+	var cap := state.at_rank_cap(slot)
 	var button := _small_button("", "")
-	button.name = "raise"
-	button.custom_minimum_size.y = 26
-	button.disabled = not state.can_raise(gem)
-	button.text = Loc.t("UI_GEM_TOP") if top else Loc.t("UI_GEM_RAISE") % [plus + 1, cost] if state.dust >= cost else Loc.t("UI_GEM_SHORT") % (cost - state.dust)
-	if not button.disabled:
-		button.add_theme_color_override("font_color", GOLD)
-		button.add_theme_stylebox_override("normal", _box(Color("3a3020"), Color("c9a25a")))
+	button.name = "rank_" + slot
+	button.custom_minimum_size.y = 21
+	button.disabled = not state.can_rank(slot)
 	button.pressed.connect(func() -> void:
-		var sub := state.raise(_ring_who, _ring_slot)
-		if sub > -2:
-			_forged = Time.get_ticks_msec()
-			_ring_flash = sub)
-	box.add_child(button)
+		state.rank_up(slot)
+		state.save())
+	var row := HBoxContainer.new()
+	row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	row.offset_left = 7.0
+	row.offset_right = -7.0
+	row.add_theme_constant_override("separation", 4)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(row)
+	var title := _label("%s %d" % [Loc.t(Trophies.SLOT_NAMES[slot]), level], 11, INK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(title)
+	if cap:
+		row.add_child(_label(Loc.t("UI_RANK_CAP"), 10, DIM))
+	else:
+		row.add_child(_texture_icon(Sprites.goods_icon("dust", Alchemy.DUST.to_html(false)), 12))
+		row.add_child(_label(str(state.rank_cost(slot)), 11, Alchemy.DUST if state.can_rank(slot) else BAD))
+	_hover.append({"node": button, "index": -1, "tip": [
+		[Loc.t("UI_RANK_NOW") % [Loc.t(Trophies.SLOT_NAMES[slot]), level, Trophies.rank_text(slot, level)], Color.WHITE],
+		[Loc.t("UI_RANK_NEXT") % Trophies.rank_text(slot, 1), GOOD], [Loc.t("UI_RANK_ABOUT") % state.scenes_cleared(), DIM]]})
+	return button
 
 
-## Levels: owned ones are yellow, the next one blinks, those that bring a sub-stat are taller.
-func _draw_pips(field: Control, plus: int) -> void:
-	var gap := 2.0
-	var width := (field.size.x - gap * (Gems.MAX_PLUS - 1)) / Gems.MAX_PLUS
-	var now := Time.get_ticks_msec()
-	for i in Gems.MAX_PLUS:
-		var tall := (i + 1) % Gems.SUB_EVERY == 0
-		var rect := Rect2(i * (width + gap), 1 if tall else 3, width, 12 if tall else 8)
-		if i < plus:
-			field.draw_rect(rect, Color("e8b84a").lerp(Color.WHITE, clampf(1.0 - (now - _forged) / 450.0, 0.0, 1.0) if i == plus - 1 else 0.0))
-			field.draw_rect(Rect2(rect.position, Vector2(width, 3)), Color(1, 1, 1, 0.3))
-			continue
-		field.draw_rect(rect, Color("5a4720", 0.5 + 0.5 * sin(now / 260.0)) if i == plus else Color("14121c"))
-		field.draw_rect(rect, GOLD if i == plus else Color("8a7a4a") if tall else Color("4a4258"), false, 1.0)
+func _auto_rank_button() -> Button:
+	var auto := _small_button("%s: %s" % [Loc.t("UI_AUTO_RAISE"), Loc.t("UI_ON") if state.settings.auto_raise else Loc.t("UI_OFF")], "")
+	auto.name = "auto_rank"
+	auto.custom_minimum_size.y = 20
+	auto.toggle_mode = true
+	auto.button_pressed = state.settings.auto_raise
+	auto.pressed.connect(func() -> void:
+		state.set_auto_rank(not state.settings.auto_raise)
+		state.save())
+	_hover.append({"node": auto, "index": -1, "tip": [[Loc.t("UI_AUTO_RAISE"), GOLD]] + _wrap(Loc.t("UI_AUTO_RAISE_TIP"))})
+	return auto
 
 
-## The map with the search set to this gem, on a scene already open that drops it.
-func _find_gem(kind: String, slot: int) -> void:
-	if tab != Tab.MAP:
-		open_tab(Tab.MAP)
+## Everything about an item, and the button to give it to the chosen hero.
+func _fill_trophy(id: String) -> void:
+	var rarity := state.trophy_rarity(id)
+	var color := Trophies.rarity_color(rarity) if rarity >= 0 else DIM
+	var slot := Trophies.slot_of(id)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	head.add_child(_texture_icon(TrophyArt.icon(id, rarity < 0), 36))
+	var names := VBoxContainer.new()
+	names.add_theme_constant_override("separation", -2)
+	names.add_child(_label(Trophies.title(id) if rarity >= 0 else Loc.t("UI_TROPHY_NONE"), 14, color))
+	names.add_child(_label("%s · %s" % [Loc.t(Trophies.SLOT_NAMES[slot]), Trophies.rarity_name(rarity)] if rarity >= 0 else Loc.t(Trophies.SLOT_NAMES[slot]), 11, DIM))
+	head.add_child(names)
+	_side.add_child(head)
+	var about := _paragraph(Trophies.text(id, rarity) if rarity >= 0 else Loc.t("UI_TROPHY_FIRST") % Loc.t(Data.ENEMIES[id].name), 11, INK if rarity >= 0 else DIM)
+	about.name = "trophy_text"
+	_side.add_child(about)
+	if rarity == Trophies.TOP_RARITY:
+		# Nothing is left to collect; what the item has become takes the place of its progress.
+		var awake := _paragraph(Trophies.awakening(id), 11, color)
+		awake.name = "trophy_awake"
+		awake.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_side.add_child(awake)
+	else:
+		about.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	if rarity >= 0 and rarity < Trophies.TOP_RARITY:
+		_side.add_child(_strength_row(id, rarity))
+		_side.add_child(_copies_row(id))
+	var from := HBoxContainer.new()
+	from.add_theme_constant_override("separation", 6)
+	from.add_child(_texture_icon(Sprites.frames(id)[0], 20))
+	var place := _label("%s · %s" % [Loc.t(Data.ENEMIES[id].name), _places(id)], 10, DIM)
+	place.clip_text = true
+	place.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	from.add_child(place)
+	_side.add_child(from)
+	var acts := HBoxContainer.new()
+	acts.add_theme_constant_override("separation", 5)
+	_side.add_child(acts)
+	if rarity >= 0:
+		acts.add_child(_wear_button(id))
+		if state.essence > 0 and state.trophy_room(id):
+			var use := _small_button(Loc.t("UI_ESSENCE_USE"), "")
+			use.name = "use_essence"
+			use.custom_minimum_size.y = 24
+			use.add_theme_color_override("font_color", Alchemy.ESSENCE)
+			use.pressed.connect(func() -> void:
+				state.use_essence(id)
+				state.save())
+			_hover.append({"node": use, "index": -1, "tip": [[Loc.t("LOOT_ESSENCE"), Alchemy.ESSENCE]] + _wrap(Loc.t("UI_ESSENCE_TIP"))})
+			acts.add_child(use)
+	var map := _small_button(Loc.t("UI_TROPHY_MAP"), "")
+	map.name = "trophy_map"
+	map.custom_minimum_size.y = 24
+	map.pressed.connect(_show_on_map.bind(id))
+	acts.add_child(map)
+
+
+## The strength at all five rarities, the present one lit.
+func _strength_row(id: String, rarity: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.name = "strengths"
+	row.add_theme_constant_override("separation", 3)
+	for i in Trophies.TOP_RARITY + 1:
+		var tint := Trophies.rarity_color(i)
+		var cell := PanelContainer.new()
+		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cell.add_theme_stylebox_override("panel", _box(tint.darkened(0.7) if i == rarity else Color("1d1a26"), tint if i == rarity else Color("3a3548"), 4, 1.0))
+		var text := _label(Trophies.amount(id, i), 11, tint if i == rarity else tint.darkened(0.35))
+		text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cell.add_child(text)
+		row.add_child(cell)
+	return row
+
+
+## How many copies are found, and what the next rarity still needs.
+func _copies_row(id: String) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 1)
+	var next := state.next_rarity(id)
+	var copies := int(state.trophies.get(id, 0))
+	var bar := ProgressBar.new()
+	bar.show_percentage = false
+	bar.custom_minimum_size.y = 6
+	bar.max_value = 1.0
+	bar.step = 0.0
+	bar.value = 1.0 if next.is_empty() else float(copies) / int(next.need)
+	bar.add_theme_stylebox_override("fill", _box(Trophies.rarity_color(int(next.get("rarity", Trophies.TOP_RARITY))), Color.TRANSPARENT, 2, 0.0))
+	box.add_child(bar)
+	var row := HBoxContainer.new()
+	box.add_child(row)
+	var text := _label(Loc.t("UI_TROPHY_TOP") if next.is_empty() else Loc.t("UI_TROPHY_COPIES") % [copies, next.need, Trophies.rarity_name(next.rarity)], 10, DIM)
+	text.name = "copies"
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(text)
+	if int(next.get("chapter", 0)) > 0:
+		row.add_child(_label(Loc.t("UI_TROPHY_OPENS") % next.chapter, 10, GOLD if copies >= int(next.need) else DIM))
+	return box
+
+
+func _wear_button(id: String) -> Button:
+	var holder := state.trophy_holder(id)
+	var mine := holder == _trophy_who
+	var hero := Loc.t(Data.HEROES[_trophy_who].name)
+	var text := Loc.t("UI_TROPHY_OFF") % hero
+	if not mine:
+		text = Loc.t("UI_TROPHY_WEAR") % hero
+		if holder >= 0:
+			text = Loc.t("UI_TROPHY_TAKE" if state.heroes[_trophy_who].worn[Trophies.slot_of(id)] == "" else "UI_TROPHY_SWAP") % Loc.t(Data.HEROES[holder].name)
+	var button := _small_button(text, "")
+	button.name = "wear"
+	button.custom_minimum_size.y = 24
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not mine:
+		button.add_theme_color_override("font_color", GOLD)
+	button.pressed.connect(func() -> void:
+		if mine:
+			state.take_off(_trophy_who, Trophies.slot_of(id))
+		else:
+			state.wear_trophy(_trophy_who, id)
+		state.save())
+	_hover.append({"node": button, "index": -1, "tip": [[Loc.t("UI_TROPHY_LATER"), DIM]]})
+	return button
+
+
+## The map, on the farthest open scene whose boss drops this item.
+func _show_on_map(id: String) -> void:
+	open_tab(Tab.MAP)
 	_map_secret = false
 	_map_tower = false
 	_map_stele = false
-	_seek_set = kind
-	_seek_slot = slot
-	_view_chapter = state.top_chapter()
-	var places: Array = Gems.scenes(_view_chapter, kind, slot).filter(func(scene: int) -> bool: return state.is_open(_night_of(scene)))
-	if places.is_empty() and _view_chapter > 1:
-		_view_chapter -= 1
-		places = Gems.scenes(_view_chapter, kind, slot)
-	# The scene that drops the fewest other kinds, the latest one among equals.
-	places.sort_custom(func(a: int, b: int) -> bool:
-		var one := Gems.boxes_for(_view_chapter, a, "son", 1)
-		var two := Gems.boxes_for(_view_chapter, b, "son", 1)
-		return one < two if one != two else a > b)
-	_view_scene = places[0] if not places.is_empty() else 1
+	var places := Trophies.nights(id)
+	var open := places.filter(func(night: int) -> bool: return state.is_open(night))
+	var night: int = open[-1] if not open.is_empty() else places[0]
+	_view_chapter = Data.chapter(night)
+	_view_scene = Data.scene_of(night)
 	_dirty = true
+
+
+## The three items on a hero card, each with what it does in a few words. Clicking one opens it.
+func _gear_rows(index: int) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	for slot in Trophies.SLOTS:
+		var id: String = state.heroes[index].worn[slot]
+		var rarity := state.trophy_rarity(id) if id != "" else -1
+		var color := Trophies.rarity_color(rarity) if id != "" else Color("564c62")
+		var button := Button.new()
+		button.name = "gear_%d_%s" % [index, slot]
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size.y = 19
+		button.add_theme_stylebox_override("normal", _box(color.darkened(0.8), color.darkened(0.45), 4, 0.0))
+		button.add_theme_stylebox_override("hover", _box(color.darkened(0.65), color, 4, 0.0))
+		button.pressed.connect(_open_trophies.bind(index if index in state.team else -1, id, slot if id == "" and index in state.team else ""))
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 3.0
+		row.offset_right = -5.0
+		row.add_theme_constant_override("separation", 5)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		button.add_child(row)
+		if id == "":
+			row.add_child(_label("+ " + Loc.t("UI_TROPHY_EMPTY") % Loc.t(Trophies.SLOT_NAMES[slot]).to_lower(), 10, DIM))
+			_hover.append({"node": button, "index": -1, "tip": [[Loc.t("UI_TROPHY_OPEN"), DIM]]})
+		else:
+			row.add_child(_texture_icon(TrophyArt.icon(id), 16))
+			var name_text := Trophies.title(id)
+			var effect := _label(Trophies.short(id, rarity), 10, INK)
+			# Names and effects differ a lot in length: a long pair gets smaller letters instead of being cut.
+			var room := 175.0 - effect.get_theme_font("font").get_string_size(effect.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			var letters := 11
+			while letters > 9 and effect.get_theme_font("font").get_string_size(name_text, HORIZONTAL_ALIGNMENT_LEFT, -1, letters).x > room:
+				letters -= 1
+			var title := _label(name_text, letters, color.lightened(0.15))
+			title.clip_text = true
+			title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(title)
+			row.add_child(effect)
+			_hover.append({"node": button, "index": -1, "tip": _trophy_tip(id)})
+		box.add_child(button)
+	return box
 
 
 func _night_of(scene: int) -> int:
@@ -1293,7 +1212,7 @@ func _hero_card(index: int, slot: int) -> Control:
 	skills.add_child(open)
 	box.add_child(skills)
 
-	box.add_child(_gem_row(index))
+	box.add_child(_gear_rows(index))
 
 	if slot < 0:
 		var pick := Button.new()
@@ -1337,48 +1256,6 @@ func _hero_card(index: int, slot: int) -> Control:
 		_glow(rise)
 		row.add_child(rise)
 	return card
-
-
-## The six gems on a hero card. Under each a bar in the color of the set it completes, and below them the names of
-## the complete sets. Clicking a gem opens the ring, so a misclick loses nothing.
-func _gem_row(index: int) -> VBoxContainer:
-	var gems: Array = state.heroes[index].gems
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 0)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 3)
-	box.add_child(row)
-	var next := state.next_raise([index])
-	var ready := not next.is_empty() and Gems.raise_cost(next, Gems.next_stop(next)) <= state.dust
-	var cell := Vector2(32, 38)
-	for i in Gems.SLOTS:
-		var gem: Dictionary = gems[i]
-		var button := _empty_gem(i + 1, cell) if gem.is_empty() else _gem_button(gem, cell, ready and is_same(gem, next))
-		button.name = "gem_%d_%d" % [index, i + 1]
-		button.pressed.connect(_open_ring.bind(index, i + 1))
-		if gem.is_empty():
-			_hover.append({"node": button, "index": -1, "tip": [[Loc.t("UI_GEM_SLOT_EMPTY") % (i + 1), Color.WHITE], [Loc.t("UI_GEM_OPEN_RING"), DIM]]})
-		else:
-			_hover.append({"node": button, "gem": gem, "index": -1, "note": Loc.t("UI_GEM_OPEN_RING")})
-		row.add_child(button)
-	var working := Gems.working(gems)
-	var bars := Control.new()
-	bars.custom_minimum_size.y = 5
-	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	bars.draw.connect(func() -> void:
-		for i in Gems.SLOTS:
-			bars.draw_rect(Rect2(i * (cell.x + 3.0), 1, cell.x, 3), GemArt.color(gems[i].suit) if working[i] else Color("3a3548")))
-	box.add_child(bars)
-	var names := HBoxContainer.new()
-	names.add_theme_constant_override("separation", 7)
-	names.clip_contents = true
-	for entry in Gems.sets_of(gems):
-		if entry.times > 0:
-			names.add_child(_label("%s %d%s" % [Gems.suit_name(entry.suit), int(Gems.SETS[entry.suit].need), " ×%d" % entry.times if entry.times > 1 else ""], 10, GemArt.color(entry.suit).lightened(0.35)))
-	if names.get_child_count() == 0:
-		names.add_child(_label(Loc.t("UI_GEM_NO_SET_SHORT"), 10, DIM))
-	box.add_child(names)
-	return box
 
 
 # --- Skill tree ---------------------------------------------------------------
@@ -2020,537 +1897,11 @@ func _fill_skill_side() -> void:
 
 # --- Bag ------------------------------------------------------------------------
 
-## The bag, showing only gems for one slot of one hero, best first.
-func _aim_bag(who: int, slot: int) -> void:
-	if tab != Tab.BAG:
-		open_tab(Tab.BAG)
-	_pocket = Pocket.GEAR
-	_aim = who
-	_bag_slot = slot
-	_bag_set = ""
-	_fusing = false
-	_picked = {}
-	_dirty = true
-
-
-## Who the bag is judging gems for: the hero aimed at, or the first of the team.
-func _judge() -> int:
-	return _aim if _aim >= 0 else state.team[0]
-
-
 func _build_bag() -> void:
-	if _pocket != Pocket.GEAR:
+	if _pocket == Pocket.TROPHIES:
+		_build_trophies()
+	else:
 		_build_goods()
-		return
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 8)
-	columns.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_content.add_child(columns)
-	var left := VBoxContainer.new()
-	left.custom_minimum_size.x = 452
-	left.add_theme_constant_override("separation", 5)
-	columns.add_child(left)
-
-	var head := _pocket_row(left)
-	var count := _label("%d/%d" % [state.bag.size(), Gems.BAG_SIZE], 11, BAD if state.bag.size() >= Gems.BAG_SIZE else DIM)
-	head.add_child(count)
-	head.move_child(count, 3)
-	if _aim >= 0:
-		var aim := _small_button("%s · %s ×" % [Loc.t("UI_GEM_SLOT") % _bag_slot if _bag_slot > 0 else Loc.t("UI_GEM_ANY_SLOT"), Loc.t(Data.HEROES[_aim].name)], "")
-		aim.name = "bag_aim"
-		aim.add_theme_color_override("font_color", GOLD)
-		aim.pressed.connect(func() -> void:
-			_aim = -1
-			_bag_slot = 0
-			_dirty = true)
-		_hover.append({"node": aim, "index": -1, "tip": [[Loc.t("UI_GEM_AIM_TIP"), INK]]})
-		head.add_child(aim)
-	var fuse := _small_button(Loc.t("UI_GEM_FUSE"), "")
-	fuse.name = "fuse"
-	fuse.toggle_mode = true
-	fuse.button_pressed = _fusing
-	fuse.pressed.connect(func() -> void:
-		_fusing = not _fusing
-		_fuse = []
-		_dirty = true)
-	head.add_child(fuse)
-	var better := _small_button(Loc.t("UI_GEM_BETTER"), "")
-	better.name = "bag_better"
-	better.toggle_mode = true
-	better.button_pressed = _only_better
-	better.pressed.connect(func() -> void:
-		_only_better = not _only_better
-		_dirty = true)
-	_hover.append({"node": better, "index": -1, "tip": [[Loc.t("UI_GEM_BETTER"), GOLD]] + _wrap(Loc.t("UI_GEM_BETTER_TIP") % Loc.t(Data.HEROES[_judge()].name))})
-	head.add_child(better)
-	for button: Button in head.get_children().filter(func(node: Node) -> bool: return node is Button):
-		_squeeze(button)
-
-	left.add_child(_gem_filters())
-	# A gem that has just been merged away by itself drops out of the selection.
-	_fuse = _fuse.filter(func(gem: Dictionary) -> bool: return _bag_index(gem) >= 0)
-	var gains := {}
-	var shown := state.bag.filter(func(gem: Dictionary) -> bool:
-		return (_bag_set == "" or gem.suit == _bag_set) and (_bag_slot == 0 or int(gem.slot) == _bag_slot) \
-			and (not _fusing or _fuse_fits(gem)))
-	if _aim >= 0 or _only_better:
-		for gem: Dictionary in shown:
-			gains[_bag_index(gem)] = -INF if Gems.is_wild(gem) else state.fair_gain(_judge(), gem)
-	if _only_better:
-		shown = shown.filter(func(gem: Dictionary) -> bool: return gains[_bag_index(gem)] > 0.0005)
-	shown.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var one: float = gains.get(_bag_index(a), Gems.rank(a))
-		var two: float = gains.get(_bag_index(b), Gems.rank(b))
-		return one > two if one != two else _bag_index(a) < _bag_index(b))
-	var list := _scroll_list("gems")
-	left.add_child(list)
-	var grid := GridContainer.new()
-	grid.name = "gem_grid"
-	grid.columns = 12
-	grid.add_theme_constant_override("h_separation", 2)
-	grid.add_theme_constant_override("v_separation", 3)
-	list.add_child(grid)
-	for gem: Dictionary in shown:
-		var index := _bag_index(gem)
-		var chosen := _in_fuse(gem) if _fusing else is_same(gem, _picked)
-		var button := _gem_button(gem, GEM_CELL, gains.get(index, 0.0) > 0.0005, chosen)
-		button.name = "gem_%d" % index
-		if _scrap_sure and state.is_spare(gem) or _fusing and _fuse.size() == Gems.MERGE_COUNT and not chosen:
-			button.modulate.a = 0.35
-		button.pressed.connect(_pick_gem.bind(gem))
-		_hover.append({"node": button, "gem": gem, "index": -1 if _fusing else index, "note": ""})
-		grid.add_child(button)
-	if shown.is_empty():
-		var none := _paragraph(Loc.t("UI_BAG_EMPTY") if state.bag.is_empty() else Loc.t("UI_GEM_NONE"))
-		none.custom_minimum_size.x = 420
-		grid.columns = 1
-		grid.add_child(none)
-	left.add_child(_scrap_row())
-
-	var card := PanelContainer.new()
-	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel", _box(Color("272433"), Color("4a4258"), 6, 8.0))
-	columns.add_child(card)
-	_side = VBoxContainer.new()
-	_side.add_theme_constant_override("separation", 1)
-	card.add_child(_side)
-	# Keep the viewed gem when the panel is rebuilt; the next frame updates it to the mouse.
-	_shown = _shown if _shown < state.bag.size() and _shown >= 0 else _bag_index(_picked)
-	_fill_side()
-
-
-func _in_fuse(gem: Dictionary) -> bool:
-	return _fuse.any(func(other: Dictionary) -> bool: return is_same(other, gem))
-
-
-func _fuse_fits(gem: Dictionary) -> bool:
-	return Gems.fits_merge(gem, gem if _fuse.is_empty() else _fuse[0])
-
-
-func _pick_gem(gem: Dictionary) -> void:
-	_dirty = true
-	_scrap_one = false
-	if not _fusing:
-		_picked = gem
-		_wild_pick = ""
-	elif _in_fuse(gem):
-		_fuse = _fuse.filter(func(other: Dictionary) -> bool: return not is_same(other, gem))
-	elif _fuse.size() < Gems.MERGE_COUNT:
-		_fuse.append(gem)
-
-
-## Two rows of choices in one: which set, which slot.
-func _gem_filters() -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 1)
-	for kind: String in [""] + Gems.SETS.keys():
-		row.add_child(_set_filter("bag_set_", kind, _bag_set, func() -> void: _bag_set = "" if _bag_set == kind else kind))
-	var gap := Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(gap)
-	for slot in Gems.SLOTS + 1:
-		row.add_child(_slot_filter("bag_slot_", slot, _bag_slot, func() -> void: _bag_slot = 0 if _bag_slot == slot else slot))
-	return row
-
-
-func _set_filter(id: String, kind: String, now: String, act: Callable) -> Button:
-	var button := _small_button(Loc.t("UI_GEM_ANY_SET") if kind == "" else "", "")
-	button.name = id + kind
-	_squeeze(button)
-	button.custom_minimum_size = Vector2(24, 24)
-	button.toggle_mode = true
-	button.button_pressed = kind == now
-	if kind != "":
-		var icon := _texture_icon(GemArt.icon(kind), 14)
-		icon.size = Vector2(14, 14)
-		icon.position = Vector2(5, 5)
-		button.add_child(icon)
-		_hover.append({"node": button, "index": -1, "tip": _suit_tip(kind)})
-	button.pressed.connect(func() -> void:
-		act.call()
-		_dirty = true)
-	return button
-
-
-func _slot_filter(id: String, slot: int, now: int, act: Callable) -> Button:
-	var button := _small_button(str(slot) if slot > 0 else Loc.t("UI_GEM_ANY_SLOT"), "")
-	button.name = "%s%d" % [id, slot]
-	_squeeze(button)
-	button.custom_minimum_size = Vector2(20, 24)
-	button.toggle_mode = true
-	button.button_pressed = slot == now
-	button.pressed.connect(func() -> void:
-		act.call()
-		_dirty = true)
-	return button
-
-
-## The rule for spare gems: how many stars, which rarity, whether it works by itself, and a button that breaks up what
-## the bag holds now. The button asks twice.
-func _scrap_row() -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.name = "scrap_row"
-	row.add_theme_constant_override("separation", 3)
-	var star := int(state.settings.scrap_star)
-	var rarity := int(state.settings.scrap_rarity)
-	var tip: Array[Array] = [[Loc.t("UI_GEM_SCRAP"), GOLD]]
-	tip.append_array(_wrap(Loc.t("UI_GEM_SCRAP_RULE")) + _wrap(Loc.t("UI_GEM_SCRAP_KEEP"), DIM))
-	var title := _label(Loc.t("UI_GEM_SCRAP"), 11, DIM)
-	title.mouse_filter = Control.MOUSE_FILTER_PASS
-	_hover.append({"node": title, "index": -1, "tip": tip})
-	row.add_child(title)
-	var stars := _small_button(Loc.t("UI_GEM_SCRAP_ANY") if star >= State.SCRAP_ALL else Loc.t("UI_GEM_SCRAP_STAR") % star, "")
-	stars.name = "scrap_star"
-	stars.pressed.connect(state.turn_scrap_star)
-	var kinds := _small_button(Loc.t("UI_GEM_SCRAP_RARITY") % Gems.rarity_name(rarity), "")
-	kinds.name = "scrap_rarity"
-	kinds.add_theme_color_override("font_color", Gems.rarity_color(rarity))
-	kinds.pressed.connect(state.turn_scrap_rarity)
-	var auto := _small_button("%s: %s" % [Loc.t("UI_GEM_SCRAP_AUTO"), Loc.t("UI_ON") if state.settings.auto_scrap else Loc.t("UI_OFF")], "")
-	auto.name = "scrap_auto"
-	auto.toggle_mode = true
-	auto.button_pressed = state.settings.auto_scrap
-	auto.pressed.connect(func() -> void:
-		state.settings.auto_scrap = not state.settings.auto_scrap
-		_dirty = true)
-	var spare := state.spare_gems()
-	var all := _small_button(Loc.t("UI_GEM_SURE") if _scrap_sure else Loc.t("UI_GEM_SCRAP_NOW") % spare.size(), "")
-	all.name = "scrap_all"
-	all.disabled = spare.is_empty()
-	all.pressed.connect(func() -> void:
-		if _scrap_sure:
-			state.scrap(state.spare_gems())
-			state.save()
-		_scrap_sure = not _scrap_sure
-		_dirty = true)
-	if spare.is_empty():
-		_scrap_sure = false
-	if _scrap_sure:
-		all.add_theme_color_override("font_color", BAD)
-	var gap := Control.new()
-	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	for node: Control in [stars, kinds, auto, gap, all]:
-		row.add_child(node)
-		if node is Button:
-			_squeeze(node)
-			node.custom_minimum_size.y = 20
-	for button: Button in [stars, kinds, auto]:
-		_hover.append({"node": button, "index": -1, "tip": tip})
-		button.pressed.connect(func() -> void:
-			_scrap_sure = false
-			state.save())
-	return row
-
-
-## Right side of the bag: the gem being viewed, or the three being merged.
-func _fill_side() -> void:
-	_hover = _hover.filter(func(entry: Dictionary) -> bool: return not entry.get("side", false))
-	var before := _hover.size()
-	_clear(_side)
-	if _fusing:
-		_fill_fuse()
-	elif _shown < 0:
-		var hint := _paragraph(Loc.t("UI_BAG_HELP") if not state.bag.is_empty() else Loc.t("UI_BAG_EMPTY"), 12)
-		hint.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		_side.add_child(hint)
-	elif Gems.is_wild(state.bag[_shown]):
-		_fill_wild(state.bag[_shown])
-	else:
-		_fill_gem(state.bag[_shown])
-	for entry in _hover.slice(before):
-		entry.side = true
-
-
-## Everything about a gem. Returns the last row, where it drops, which has room for a button.
-func _add_gem_text(gem: Dictionary) -> HBoxContainer:
-	_side.add_child(_gem_head(gem))
-	var main: Array = _gem_lines(gem)[0]
-	_side.add_child(_label(main[0], 12, main[1]))
-	_side.add_child(_sub_grid(gem))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
-	_side.add_child(row)
-	var places := _label(_gem_places(gem), 10, DIM)
-	places.clip_text = true
-	places.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(places)
-	return row
-
-
-func _fill_gem(gem: Dictionary) -> void:
-	var pinned := is_same(gem, _picked)
-	var row := _add_gem_text(gem)
-	if pinned:
-		var gone := _small_button(Loc.t("UI_GEM_SURE") if _scrap_one else Loc.t("UI_GEM_SCRAP_ONE") % Gems.scrap_value(gem), "")
-		gone.name = "scrap_one"
-		_squeeze(gone)
-		if _scrap_one:
-			gone.add_theme_color_override("font_color", BAD)
-		gone.pressed.connect(func() -> void:
-			if _scrap_one:
-				state.scrap([gem])
-				state.save()
-			_scrap_one = not _scrap_one
-			_dirty = true)
-		_hover.append({"node": gone, "index": -1, "tip": [[Loc.t("UI_GEM_SCRAP_ONE_TIP"), INK]]})
-		row.add_child(gone)
-	var rows := VBoxContainer.new()
-	rows.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
-	rows.add_theme_constant_override("separation", 2)
-	_side.add_child(rows)
-	var who: Array = state.team if _aim < 0 or _aim in state.team else ([_aim] + state.team).slice(0, 3)
-	for i: int in who:
-		rows.add_child(_fit_row(i, gem, pinned))
-
-
-## How a gem would suit one hero, compared at the level of the one worn, and the sets it breaks or completes.
-func _fit_row(index: int, gem: Dictionary, pinned: bool) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.custom_minimum_size.y = 32
-	row.add_theme_constant_override("separation", 6)
-	row.add_child(_icon(Data.HEROES[index].id, 24))
-	var words := VBoxContainer.new()
-	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation", -4)
-	var gain := state.fair_gain(index, gem)
-	var plus := state.fair_plus(index, gem)
-	var power := _label((_gain_text(gain) if absf(gain) > 0.0005 else Loc.t("UI_GEAR_SAME")) + (" " + Loc.t("UI_GEM_AT") % plus if plus > int(gem.plus) else ""), 11, _gain_color(gain))
-	power.clip_text = true
-	words.add_child(power)
-	var change := state.set_change(index, gem)
-	var names := func(kinds: Array) -> String: return ", ".join(kinds.map(Gems.suit_name))
-	var note := _label(
-		Loc.t("UI_GEM_BREAKS") % names.call(change.lost) if not change.lost.is_empty()
-		else Loc.t("UI_GEM_COMPLETES") % names.call(change.won) if not change.won.is_empty()
-		else Loc.t("UI_GEM_FILLS") if state.heroes[index].gems[gem.slot - 1].is_empty() else Loc.t("UI_GEM_SETS_SAME"),
-		10, BAD if not change.lost.is_empty() else GOOD if not change.won.is_empty() else DIM)
-	note.clip_text = true
-	words.add_child(note)
-	row.add_child(words)
-	if pinned:
-		var wear := _small_button(Loc.t("UI_WEAR"), "")
-		wear.name = "wear_%d" % index
-		wear.custom_minimum_size.y = 24
-		wear.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		_squeeze(wear)
-		wear.pressed.connect(func() -> void:
-			# The gem taken off takes this one's place and is selected, so one more click swaps back.
-			var old: Dictionary = state.heroes[index].gems[gem.slot - 1]
-			state.equip_from_bag(index, _bag_index(gem))
-			_picked = old
-			state.save())
-		row.add_child(wear)
-	return row
-
-
-## A gem from the tower: everything is known but the set, which the player chooses once and for all.
-func _fill_wild(gem: Dictionary) -> void:
-	if not is_same(gem, _picked):
-		_wild_pick = ""
-	_add_gem_text(gem)
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 4)
-	grid.add_theme_constant_override("v_separation", 3)
-	_side.add_child(grid)
-	for kind: String in Gems.SETS:
-		var button := _small_button("", "")
-		button.name = "wild_%s" % kind
-		button.custom_minimum_size = Vector2(48, 30)
-		button.toggle_mode = true
-		button.button_pressed = _wild_pick == kind
-		var icon := _texture_icon(GemArt.icon(kind, int(gem.slot)), 28)
-		icon.size = Vector2(28, 28)
-		icon.position = Vector2(10, 1)
-		button.add_child(icon)
-		button.pressed.connect(func() -> void:
-			_picked = gem
-			_wild_pick = kind
-			_dirty = true)
-		_hover.append({"node": button, "index": -1, "tip": _suit_tip(kind)})
-		grid.add_child(button)
-	var about := _paragraph(Loc.t("UI_GEM_WILD") if _wild_pick == "" else "%s: %s" % [Gems.suit_name(_wild_pick), Gems.suit_text(_wild_pick)], 11)
-	about.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	about.max_lines_visible = 3
-	_side.add_child(about)
-	var seal := _small_button(Loc.t("UI_GEM_WILD_NONE") if _wild_pick == "" else Loc.t("UI_GEM_WILD_SEAL") % Gems.suit_name(_wild_pick), "")
-	seal.name = "wild_seal"
-	seal.custom_minimum_size.y = 24
-	seal.disabled = _wild_pick == ""
-	_squeeze(seal)
-	seal.pressed.connect(func() -> void:
-		state.choose_set(gem, _wild_pick)
-		_wild_pick = ""
-		state.save())
-	_side.add_child(seal)
-
-
-## Merging: the three gems, what the new one keeps, and the switches that do it by themselves.
-func _fill_fuse() -> void:
-	var full := _fuse.size() == Gems.MERGE_COUNT
-	_side.add_child(_label(Loc.t("UI_GEM_FUSE_TITLE"), 12, Color.WHITE))
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 4)
-	_side.add_child(row)
-	for i in Gems.MERGE_COUNT:
-		if i >= _fuse.size():
-			row.add_child(_blank_gem())
-			continue
-		var button := _gem_button(_fuse[i])
-		button.name = "fuse_%d" % i
-		button.pressed.connect(_pick_gem.bind(_fuse[i]))
-		row.add_child(button)
-	row.add_child(_label("→", 16, GOLD))
-	if full:
-		var kind: String = _fuse[0].suit if Gems.shared(_fuse, "suit") else ""
-		var result := _gem_button({"suit": kind, "slot": _fuse[0].slot if Gems.shared(_fuse, "slot") else 0, "star": _fuse[0].star, "rarity": int(_fuse[0].rarity) + 1, "plus": 0})
-		result.disabled = true
-		row.add_child(result)
-	else:
-		row.add_child(_blank_gem())
-	var keeps := GridContainer.new()
-	keeps.columns = 2
-	keeps.add_theme_constant_override("h_separation", 6)
-	keeps.add_theme_constant_override("v_separation", -3)
-	_side.add_child(keeps)
-	for line: Array in [["UI_GEM_WORD_SET", "suit", Gems.suit_name], ["UI_GEM_WORD_SLOT", "slot", func(slot: Variant) -> String: return str(int(slot))], ["UI_GEM_WORD_MAIN", "main", func(stat: String) -> String: return _stat_name(stat, true)]]:
-		keeps.add_child(_label(Loc.t(line[0]), 10, DIM))
-		var names: Array = []
-		for gem in _fuse:
-			var word: String = line[2].call(gem[line[1]])
-			if not word in names:
-				names.append(word)
-		var text := _paragraph(Loc.t("UI_GEM_KEEP_RULE") if names.is_empty() else Loc.t("UI_GEM_KEEPS") % names[0] if names.size() == 1 else Loc.t("UI_GEM_RANDOM") % " / ".join(names), 10, DIM if names.is_empty() else GOOD if names.size() == 1 else GOLD)
-		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		keeps.add_child(text)
-	var back := 0
-	for gem in _fuse:
-		back += Gems.refund(gem)
-	if full:
-		_side.add_child(_label(Loc.t("UI_GEM_FUSE_GIVES") % [Gems.rarity_name(int(_fuse[0].rarity) + 1), int(_fuse[0].rarity) + 1], 11, Gems.rarity_color(int(_fuse[0].rarity) + 1)))
-	if back > 0:
-		_side.add_child(_label(Loc.t("UI_GEM_REFUND") % back, 11, Alchemy.DUST))
-	var autos := HBoxContainer.new()
-	autos.size_flags_vertical = Control.SIZE_EXPAND | Control.SIZE_SHRINK_END
-	autos.add_theme_constant_override("separation", 4)
-	autos.add_child(_label(Loc.t("UI_GEM_AUTO_FUSE"), 11, DIM))
-	for rarity in state.settings.auto_merge.size():
-		autos.add_child(_auto_merge_button(rarity))
-	_side.add_child(autos)
-	var acts := HBoxContainer.new()
-	acts.add_theme_constant_override("separation", 4)
-	_side.add_child(acts)
-	var help := _small_button(Loc.t("UI_GEM_SUGGEST"), "")
-	help.name = "fuse_suggest"
-	help.pressed.connect(func() -> void:
-		_fuse = state.suggest_merge()
-		_bag_set = ""
-		_bag_slot = 0
-		if _fuse.is_empty():
-			notice(Loc.t("NOTICE_NO_MERGE"))
-		_dirty = true)
-	var go := _small_button(Loc.t("UI_GEM_FUSE") if full else Loc.t("UI_GEM_FUSE_SHORT") % (Gems.MERGE_COUNT - _fuse.size()), "")
-	go.name = "fuse_go"
-	go.disabled = not full
-	go.add_theme_color_override("font_color", GOLD)
-	go.pressed.connect(func() -> void:
-		var made := state.merge(_fuse)
-		_fuse = []
-		if not made.is_empty():
-			_fusing = false
-			_picked = made
-			_shown = -1
-			state.save()
-		_dirty = true)
-	for button: Button in [help, go]:
-		_squeeze(button)
-		button.custom_minimum_size.y = 24
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		acts.add_child(button)
-
-
-func _blank_gem() -> Button:
-	var button := _small_button("?", "")
-	button.custom_minimum_size = GEM_CELL
-	button.disabled = true
-	return button
-
-
-## Rarity icon; click to toggle auto-merge. When on, a light runs around its border.
-func _auto_merge_button(rarity: int) -> Button:
-	var on: bool = state.settings.auto_merge[rarity]
-	var color := Gems.rarity_color(rarity)
-	var button := Button.new()
-	button.name = "auto_merge_%d" % rarity
-	button.custom_minimum_size = Vector2(24, 24)
-	button.focus_mode = Control.FOCUS_NONE
-	button.add_theme_stylebox_override("normal", _box(color.darkened(0.6 if on else 0.78), color.darkened(0.5), 3))
-	button.add_theme_stylebox_override("hover", _box(color.darkened(0.45), color.darkened(0.2), 3))
-	button.draw.connect(_draw_auto_merge.bind(button, color, on))
-	if on:
-		_live.append(button.queue_redraw)
-	button.pressed.connect(func() -> void:
-		state.set_auto_merge(rarity, not state.settings.auto_merge[rarity])
-		state.save())
-	_hover.append({"node": button, "index": -1, "tip": [
-		[Loc.t("UI_AUTO_MERGE") % [Gems.rarity_name(rarity), Loc.t("UI_AUTO_MERGE_ON") if on else Loc.t("UI_AUTO_MERGE_OFF")], color.lightened(0.15)]]
-		+ _wrap(Loc.t("UI_AUTO_MERGE_RULE") % [Gems.rarity_name(rarity), Gems.rarity_name(rarity + 1)])
-		+ _wrap(Loc.t("UI_AUTO_MERGE_KEEP"), DIM)
-		+ [[Loc.t("UI_AUTO_MERGE_CLICK") % (Loc.t("UI_WORD_OFF") if on else Loc.t("UI_WORD_ON")), DIM]]})
-	return button
-
-
-func _draw_auto_merge(button: Button, color: Color, on: bool) -> void:
-	var middle := (button.size * 0.5).floor()
-	var gem := color if on else color.darkened(0.3)
-	# The gem: row by row, narrow at both ends.
-	var rows: Array[int] = [2, 4, 5, 5, 4, 3, 2, 1]
-	for i in rows.size():
-		var y := middle.y - rows.size() + i * 2.0
-		button.draw_rect(Rect2(middle.x - rows[i] - 1, y, rows[i] * 2 + 2, 2), Color("141824"))
-		button.draw_rect(Rect2(middle.x - rows[i], y, rows[i], 2), gem.lightened(0.35))
-		button.draw_rect(Rect2(middle.x, y, rows[i], 2), gem.darkened(0.15))
-	if not on:
-		return
-	# Two light streaks chasing each other around the border, tails fading.
-	var side := button.size - Vector2(2, 2)
-	var total := (side.x + side.y) * 2.0
-	var head := fmod(Time.get_ticks_msec() / 1000.0 * 60.0, total)
-	var tail := total * 0.36
-	for start: float in [0.0, total * 0.5]:
-		var step := tail
-		while step >= 0.0:
-			var at := fposmod(head + start - step, total)
-			var pos := Vector2(at, 0)
-			if at >= side.x * 2.0 + side.y:
-				pos = Vector2(0, total - at)
-			elif at >= side.x + side.y:
-				pos = Vector2(side.x * 2.0 + side.y - at, side.y)
-			elif at >= side.x:
-				pos = Vector2(side.x, at - side.x)
-			var glow := 1.0 - step / tail
-			button.draw_rect(Rect2(pos.round(), Vector2(2, 2)), color.lerp(Color.WHITE, glow * 0.8).lightened(0.2) * Color(1, 1, 1, glow))
-			step -= 1.0
 
 
 ## Compact numbers that still show small differences: 4.5, 128, 1.24K, 12.3K, 128K.
@@ -2584,18 +1935,12 @@ func _update_hover() -> void:
 			if entry.node.get_global_rect().has_point(at):
 				hit = entry
 				break
-	if _panel.visible and tab == Tab.BAG and _pocket != Pocket.GEAR:
+	if _panel.visible and tab == Tab.BAG and _pocket != Pocket.TROPHIES:
 		var goods: Dictionary = hit.get("goods", _goods_pick)
 		if not (goods.is_empty() and _goods_shown.is_empty()) and not _same_goods(goods, _goods_shown):
 			_goods_shown = goods
 			_goods_confirm = ""
 			_fill_goods_side()
-			return
-	if _panel.visible and tab == Tab.BAG and _pocket == Pocket.GEAR:
-		var want: int = hit.index if hit.get("index", -1) >= 0 else _bag_index(_picked)
-		if want != _shown:
-			_shown = want
-			_fill_side()
 			return
 	if _panel.visible and tab == Tab.TEAM and _tree >= 0:
 		var seen: String = hit.get("skill", _skill_pick)
@@ -2614,15 +1959,8 @@ func _show_tip(entry: Dictionary) -> void:
 	_clear(_tip)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 1)
-	if entry.has("tip"):
-		for line: Array in entry.tip:
-			box.add_child(_label(line[0], 13 if line == entry.tip[0] else 11, line[1]))
-	else:
-		box.add_child(_gem_head(entry.gem))
-		for line in _gem_lines(entry.gem):
-			box.add_child(_gem_line(line, 12))
-		if entry.note != "":
-			box.add_child(_label(entry.note, 10, DIM))
+	for line: Array in entry.tip:
+		box.add_child(_label(line[0], 13 if line == entry.tip[0] else 11, line[1]))
 	_tip.add_child(box)
 	_tip.visible = true
 	_tip.size = Vector2.ZERO
@@ -2652,22 +1990,19 @@ func _pocket_row(parent: Control) -> HBoxContainer:
 	row.add_theme_constant_override("separation", 3)
 	row.custom_minimum_size.y = 24
 	parent.add_child(row)
-	var notes: Array[String] = [Loc.t("UI_BAG_COUNT") % [state.bag.size(), Gems.BAG_SIZE], Loc.t("UI_GOODS_ABOUT"), Loc.t("UI_PILLS_ABOUT")]
+	var notes: Array[String] = [Loc.t("UI_TROPHIES_COUNT") % [state.trophies.size(), Trophies.all().size()], Loc.t("UI_GOODS_ABOUT"), Loc.t("UI_PILLS_ABOUT")]
 	for i in 3:
-		var button := _small_button([Loc.t("UI_POCKET_GEAR"), Loc.t("UI_POCKET_GOODS"), Loc.t("UI_POCKET_PILLS")][i], "")
+		var button := _small_button([Loc.t("UI_POCKET_TROPHIES"), Loc.t("UI_POCKET_GOODS"), Loc.t("UI_POCKET_PILLS")][i], "")
 		button.name = "pocket_%d" % i
 		button.toggle_mode = true
 		button.button_pressed = _pocket == i
 		button.pressed.connect(func() -> void:
-			_picked = {}
-			_shown = -1
-			_fusing = false
 			_pocket = i as Pocket
 			_goods_pick = {}
 			_goods_shown = {}
 			_dirty = true)
 		_squeeze(button)
-		_hover.append({"node": button, "index": -1, "tip": [[[Loc.t("UI_POCKET_GEAR"), Loc.t("UI_POCKET_GOODS"), Loc.t("UI_POCKET_PILLS")][i], Color.WHITE], [notes[i], DIM]]})
+		_hover.append({"node": button, "index": -1, "tip": [[[Loc.t("UI_POCKET_TROPHIES"), Loc.t("UI_POCKET_GOODS"), Loc.t("UI_POCKET_PILLS")][i], Color.WHITE], [notes[i], DIM]]})
 		row.add_child(button)
 	var gap := Control.new()
 	gap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3199,11 +2534,7 @@ func _fill_recipe(side: VBoxContainer) -> void:
 		side.add_child(_go_button(Loc.t("UI_GO_TO") % Loc.t(Alchemy.SECRETS[_pill].name), _open_secret_map.bind(_pill)))
 		return
 	for part in 2:
-		var herb := _pill * 2 + part
-		var need := Alchemy.herb_need(herb)
-		var best := state.best_years(herb)
-		var text := Loc.t("UI_BEST_HERB") % best if best > 0 else Loc.t("UI_COMPARE_NONE")
-		side.add_child(_need_row({"kind": "herb", "id": herb, "years": need}, Loc.t("UI_NEED_HERB") % [Loc.t(Alchemy.HERBS[herb].name), need], text, best >= need))
+		side.add_child(_herb_row(_pill * 2 + part))
 	side.add_child(_need_row({"kind": "core", "id": _pill}, "%s ×%d" % [Loc.t(Alchemy.CORE_NAMES[_pill]), info.cores], Loc.t("UI_OWN") % state.cores[_pill], state.cores[_pill] >= int(info.cores)))
 	var chance := state.brew_chance(_pill)
 	var parts: Array[String] = [Loc.t("UI_CHANCE_BASE") % chance.base]
@@ -3213,13 +2544,25 @@ func _fill_recipe(side: VBoxContainer) -> void:
 		parts.append(Loc.t("UI_CHANCE_LUCK") % chance.luck)
 	side.add_child(_label(Loc.t("UI_CHANCE") % chance.total, 12, GOLD))
 	side.add_child(_label(" · ".join(parts), 10, DIM))
+	_add_brew(side, _pill, state.can_brew(_pill))
+
+
+func _herb_row(herb: int) -> Control:
+	var need := Alchemy.herb_need(herb)
+	var best := state.best_years(herb)
+	var text := Loc.t("UI_BEST_HERB") % best if best > 0 else Loc.t("UI_COMPARE_NONE")
+	return _need_row({"kind": "herb", "id": herb, "years": need}, Loc.t("UI_NEED_HERB") % [Loc.t(Alchemy.HERBS[herb].name), need], text, best >= need)
+
+
+## The button that lights the furnace for this pill of the open page.
+func _add_brew(side: VBoxContainer, pill: int, ready: bool) -> void:
 	var brew := Button.new()
 	brew.name = "brew"
 	brew.text = Loc.t("UI_BREW")
 	brew.add_theme_font_size_override("font_size", 13)
-	brew.disabled = not state.can_brew(_pill) or _brewing >= 0
+	brew.disabled = not ready or _brewing >= 0
 	brew.pressed.connect(func() -> void:
-		_brewing = _pill
+		_brewing = pill
 		_brew_time = 0.0
 		_brew_result = ""
 		_dirty = true)
@@ -3278,8 +2621,9 @@ func _draw_furnace(field: Control) -> void:
 		var color := GOOD if _brew_ok else BAD
 		if _brew_ok:
 			var lift := sin(now * 3.0) * 3.0
-			field.draw_circle(middle + Vector2(0, -58 + lift), 22.0, Color(Color(Alchemy.PILLS[_pill].color), 0.2))
-			field.draw_texture_rect(Sprites.goods_icon("pill", Alchemy.PILLS[_pill].color), Rect2(middle + Vector2(-16, -74 + lift), Vector2(32, 32)), false)
+			var made := Alchemy.describe({"kind": "pill", "id": _pill})
+			field.draw_circle(middle + Vector2(0, -58 + lift), 22.0, Color(made.color, 0.2))
+			field.draw_texture_rect(Sprites.goods_icon(made.icon, made.tint), Rect2(middle + Vector2(-16, -74 + lift), Vector2(32, 32)), false)
 		var font := get_theme_default_font()
 		var size := font.get_string_size(_brew_result, HORIZONTAL_ALIGNMENT_LEFT, -1, 16)
 		field.draw_string_outline(font, Vector2(middle.x - size.x * 0.5, 172), _brew_result, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 5, Color("141824"))
@@ -3719,7 +3063,7 @@ func _pet_xp_bar(pet: Dictionary) -> Control:
 	return bar
 
 
-## Green arrow on a pet that can be fed a level right now, like the one on a gem to enhance.
+## Green arrow on a pet that can be fed a level right now, above it.
 func _draw_feed_mark(control: Control, index: int, at: Vector2) -> void:
 	if index >= 0 and index < state.companions.size() and state.can_feed(index):
 		control.draw_colored_polygon([at + Vector2(0, 8), at + Vector2(10, 8), at + Vector2(5, 0)], Color("0f1a10"))
@@ -4139,7 +3483,6 @@ func _build_map() -> void:
 	next.pressed.connect(_change_chapter.bind(1))
 	row.add_child(next)
 
-	_content.add_child(_seek_row())
 	var middle := HBoxContainer.new()
 	middle.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	middle.add_theme_constant_override("separation", 8)
@@ -4151,7 +3494,7 @@ func _build_map() -> void:
 	for i in Data.SCENES_PER_CHAPTER:
 		# The top row goes left to right, the bottom row loops back.
 		var column := i if i < 5 else 9 - i
-		points.append(Vector2(56 + column * 106, (43 if i < 5 else 126) + (-6 if column % 2 == 0 else 6)))
+		points.append(Vector2(56 + column * 106, (56 if i < 5 else 148) + (-6 if column % 2 == 0 else 6)))
 	field.draw.connect(_draw_map.bind(field, points, first, day))
 	for i in Data.SCENES_PER_CHAPTER:
 		_add_scene(field, i + 1, points[i])
@@ -4162,43 +3505,13 @@ func _build_map() -> void:
 	foot.add_child(_toggle(Loc.t("UI_AUTO_ADVANCE"), "auto_advance", Loc.t("UI_AUTO_ADVANCE_ON"), Loc.t("UI_AUTO_ADVANCE_OFF")))
 
 
-## Looking for a gem: scenes that do not drop the chosen set and slot go dim.
-func _seek_row() -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.name = "seek_row"
-	row.add_theme_constant_override("separation", 2)
-	row.add_child(_label(Loc.t("UI_GEM_SEEK") + " ", 11, DIM))
-	for kind: String in Gems.SETS:
-		row.add_child(_set_filter("seek_set_", kind, _seek_set, func() -> void: _seek_set = "" if _seek_set == kind else kind))
-	row.add_child(_label("   " + Loc.t("UI_GEM_WORD_SLOT") + " ", 11, DIM))
-	for slot in range(1, Gems.SLOTS + 1):
-		row.add_child(_slot_filter("seek_slot_", slot, _seek_slot, func() -> void: _seek_slot = 0 if _seek_slot == slot else slot))
-	if _seeking():
-		var clear := _small_button(Loc.t("UI_GEM_SEEK_CLEAR"), "")
-		clear.name = "seek_clear"
-		clear.custom_minimum_size.y = 24
-		_squeeze(clear)
-		clear.pressed.connect(func() -> void:
-			_seek_set = ""
-			_seek_slot = 0
-			_dirty = true)
-		row.add_child(clear)
-	return row
-
-
-func _seeking() -> bool:
-	return _seek_set != "" or _seek_slot > 0
-
-
-## A scene on the map: what gems it drops, its button and its name. Clicking only shows it; going there has its own
-## button.
+## A scene on the map: the item its boss drops, its button and its name. Clicking only shows it; going there has its
+## own button.
 func _add_scene(field: Control, scene: int, at: Vector2) -> void:
 	var night := _night_of(scene)
 	var giant := Data.is_finale(night)
 	var open := state.is_open(night)
 	var here := state.night == night and state.on_road()
-	var hit := Gems.gives(_view_chapter, scene, _seek_set, _seek_slot)
-	var fade := 1.0 if hit else 0.3
 	var button := Button.new()
 	button.name = "scene_%d" % night
 	button.text = Data.scene_label(night)
@@ -4207,7 +3520,6 @@ func _add_scene(field: Control, scene: int, at: Vector2) -> void:
 	button.focus_mode = Control.FOCUS_NONE
 	button.size = Vector2(56, 26) if giant else Vector2(46, 24)
 	button.position = at - (button.size * 0.5).floor()
-	button.modulate.a = fade
 	button.add_theme_font_size_override("font_size", 14 if giant else 12)
 	if not open:
 		button.add_theme_color_override("font_color", Color("647680"))
@@ -4232,86 +3544,63 @@ func _add_scene(field: Control, scene: int, at: Vector2) -> void:
 	title.add_theme_color_override("font_outline_color", Color("141824"))
 	title.add_theme_constant_override("outline_size", 4)
 	title.name = "title_%d" % night
-	title.modulate.a = fade
 	field.add_child(title)
 	# Add to the panel before setting the size, or the label measures with the default font size and shifts right.
 	title.size = Vector2(130, 14)
 	title.position = at + Vector2(title.size.x * -0.5, 13 if giant else 12)
 
-	var info := Gems.drops(_view_chapter, scene)
-	var icons: Array = info.sets if info.sets.size() < Gems.SETS.size() else []
-	var text := Loc.t("UI_GEM_ANY_BOTH") if icons.is_empty() else "1-%d" % Gems.SLOTS if info.slots.size() == Gems.SLOTS else " ".join(info.slots.map(func(slot: int) -> String: return str(slot)))
-	var tag := Control.new()
-	tag.name = "drops_%d" % night
-	tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tag.modulate.a = fade
-	var font := get_theme_default_font()
-	var wide := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x + icons.size() * 14.0 + 10.0 + (2.0 if not icons.is_empty() else 0.0)
-	tag.size = Vector2(wide, 16)
-	tag.position = (at + Vector2(-wide * 0.5, -button.size.y * 0.5 - 18.0)).round()
-	var seeking := _seeking() and hit
-	tag.draw.connect(func() -> void:
-		tag.draw_style_box(_box(Color("4a3a1c") if seeking else Color("141824", 0.86), GOLD if seeking else Color.TRANSPARENT, 7), Rect2(Vector2.ZERO, tag.size))
-		for i in icons.size():
-			tag.draw_texture(GemArt.icon(icons[i]), Vector2(4 + i * 14, 1))
-		tag.draw_string(font, Vector2(wide - 5.0 - font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x, 12), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("ffe9a0")))
-	field.add_child(tag)
+	var id := Data.boss_kind(night)
+	var item := _trophy_button(id, 26)
+	item.name = "drops_%d" % night
+	item.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	field.add_child(item)
+	item.size = Vector2(26, 26)
+	item.position = (at + Vector2(-13.0, -button.size.y * 0.5 - 28.0)).round()
 
 
-## The chosen scene: sets, slots and stars it drops, how long a search takes there, and the button to go.
+## The chosen scene: its boss, the item that boss drops and how far it has come, and the button to go.
 func _scene_card() -> PanelContainer:
 	var night := _night_of(_view_scene)
-	var info := Gems.drops(_view_chapter, _view_scene)
+	var id := Data.boss_kind(night)
+	var rarity := state.trophy_rarity(id)
 	var card := PanelContainer.new()
 	card.name = "scene_card"
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.add_theme_stylebox_override("panel", _box(Color("272433"), Color("4a4258"), 6, 7.0))
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 1)
+	box.add_theme_constant_override("separation", 3)
 	card.add_child(box)
 	var place := Data.night_name(night)
 	var font := get_theme_default_font()
 	box.add_child(_label(place, 11 if font.get_string_size(place, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x < 130.0 else 10, Color.WHITE))
-	var sets := GridContainer.new()
-	# The scenes that drop in every slot drop many sets too: only their signs fit.
-	var all: bool = info.slots.size() == Gems.SLOTS
-	sets.columns = 4 if all else 1
-	sets.add_theme_constant_override("h_separation", 6)
-	sets.add_theme_constant_override("v_separation", 3 if all else -2)
-	for kind: String in info.sets:
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 5)
-		var icon := _texture_icon(GemArt.icon(kind), 14)
-		line.add_child(icon)
-		if not all:
-			line.add_child(_label(Gems.suit_name(kind), 11, GemArt.color(kind).lightened(0.4)))
-		line.mouse_filter = Control.MOUSE_FILTER_PASS
-		_hover.append({"node": line, "index": -1, "tip": _suit_tip(kind)})
-		sets.add_child(line)
-	box.add_child(sets)
-	var slots := Control.new()
-	slots.name = "scene_slots"
-	slots.custom_minimum_size.y = 18
-	slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	slots.draw.connect(func() -> void:
-		for i in Gems.SLOTS:
-			var on: bool = i + 1 in info.slots
-			slots.draw_rect(Rect2(i * 21, 2, 18, 14), Color("5a4720") if on else Color("1d1a26"))
-			slots.draw_string(font, Vector2(i * 21 + 6, 13), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color("ffe9a0") if on else Color("5f6b74")))
-	box.add_child(slots)
-	box.add_child(_label(" · ".join(info.stars.map(func(star: Array) -> String: return Loc.t("UI_GEM_STAR_RATE") % star)), 11, GOLD))
-	var note := Loc.t("UI_GEM_DROP_GREAT") if Data.is_finale(night) else Loc.t("UI_GEM_DROP")
-	var color := DIM
-	if _seeking():
-		var hit := Gems.gives(_view_chapter, _view_scene, _seek_set, _seek_slot)
-		note = Loc.t("UI_GEM_BOXES") % _trim("%.1f" % Gems.boxes_for(_view_chapter, _view_scene, _seek_set, _seek_slot)) if hit else Loc.t("UI_GEM_NOT_HERE")
-		color = GOOD if hit else BAD
-	var words := _paragraph(note, 10, color)
-	words.name = "scene_note"
-	words.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(words)
+	var foe := _paragraph(Loc.t(Data.ENEMIES[id].name), 10, Color("ffb08a") if Data.is_finale(night) else DIM)
+	box.add_child(foe)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	box.add_child(row)
+	var item := _trophy_button(id, 36)
+	item.name = "map_item"
+	item.pressed.connect(_open_trophies.bind(-1, id))
+	_hover.append({"node": item, "index": -1, "tip": _trophy_tip(id)})
+	row.add_child(item)
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.add_theme_constant_override("separation", 0)
+	row.add_child(words)
+	var title := _paragraph(Trophies.title(id) if rarity >= 0 else Loc.t("UI_TROPHY_NONE"), 11, Trophies.rarity_color(rarity) if rarity >= 0 else DIM)
+	words.add_child(title)
+	var next := state.next_rarity(id)
+	var note := Loc.t("UI_TROPHY_SURE")
+	if rarity >= 0:
+		note = Loc.t("UI_TROPHY_TOP") if next.is_empty() else Loc.t("UI_TROPHY_COPIES") % [int(state.trophies[id]), next.need, Trophies.rarity_name(next.rarity)]
+	if int(next.get("chapter", 0)) > 0 and not state.trophy_room(id):
+		note = Loc.t("UI_TROPHY_FULL") % next.chapter
+	var about := _paragraph(note, 10)
+	about.name = "scene_note"
+	about.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(about)
 	var here := state.night == night and state.on_road()
-	var go := _small_button(Loc.t("UI_GEM_HERE") if here else Loc.t("UI_GEM_GO") if state.is_open(night) else Loc.t("UI_GEM_LOCKED"), "")
+	var go := _small_button(Loc.t("UI_MAP_HERE") if here else Loc.t("UI_MAP_GO") if state.is_open(night) else Loc.t("UI_MAP_LOCKED"), "")
 	go.name = "map_go"
 	go.custom_minimum_size.y = 24
 	go.disabled = here or not state.is_open(night)
@@ -4899,14 +4188,8 @@ func _build_tower() -> void:
 	var opened := boss <= state.tower_best
 	chest.add_child(_label(Loc.t("UI_TOWER_BOX") % boss, 11, INK))
 	for loot in state.tower_goods(boss):
-		var icon: TextureRect
-		var about: Dictionary
-		if loot.kind == "heaven":
-			icon = _texture_icon(GemArt.icon(""), 28)
-			about = {"name": Loc.t("UI_TOWER_HEAVEN"), "foot": Loc.t("UI_GEM_CHOOSE_SET"), "color": Data.RARITY_COLORS[-1]}
-		else:
-			icon = _goods_picture(loot, 28)
-			about = Alchemy.describe(loot)
+		var icon := _goods_picture(loot, 28)
+		var about := Alchemy.describe(loot)
 		icon.modulate.a = 0.35 if opened else 1.0
 		chest.add_child(icon)
 		_hover.append({"node": icon, "index": -1, "tip": [[about.name, about.color], [about.foot, DIM]]})
@@ -5012,7 +4295,7 @@ func _build_settings() -> void:
 	var speeds := HBoxContainer.new()
 	speeds.add_theme_constant_override("separation", 4)
 	speeds.add_child(_label(Loc.t("UI_SET_SPEED") + "  ", 12, INK))
-	for value: int in [1, 2]:
+	for value in State.SPEEDS:
 		var button := _small_button("x%d" % value, "")
 		button.toggle_mode = true
 		button.button_pressed = int(state.settings.speed) == value

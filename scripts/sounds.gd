@@ -116,7 +116,7 @@ const EVENTS := {
 	"invoke": ["relic", -1.0, 0.8, Rank.BOSS],
 	# Unique skills and functions.
 	"river": ["river", -3.0, 1.0, Rank.SKILL], "bolt": ["thunder", -4.0, 1.05, Rank.SKILL], "burst": ["blast", -6.0, 1.2, Rank.SKILL],
-	"shield": ["shield", -8.0, 1.1, Rank.MINOR], "echo": ["relic", -12.0, 1.5, Rank.MINOR], "heal": ["heal", -11.0, 1.0, Rank.MINOR], "mend": ["heal", -12.0, 1.2, Rank.MINOR],
+	"shield": ["shield", -8.0, 1.1, Rank.MINOR], "heal": ["heal", -11.0, 1.0, Rank.MINOR], "mend": ["heal", -12.0, 1.2, Rank.MINOR],
 	"summon": ["summon", -8.0, 1.1, Rank.MINOR], "relic": ["relic", -9.0, 1.1, Rank.MINOR], "blink": ["shadow", -7.0, 1.2, Rank.MINOR],
 	"dodge": ["dodge", -11.0, 1.0, Rank.HIT], "lure": ["snap", -6.0, 1.2, Rank.MINOR], "hook": ["snap", -4.0, 1.0, Rank.SKILL],
 	"grip": ["snap", -3.0, 0.8, Rank.SKILL], "burrow": ["hit_stone", -9.0, 0.9, Rank.MINOR], "emerge": ["hit_stone", -7.0, 1.0, Rank.MINOR],
@@ -143,6 +143,9 @@ const EVENTS := {
 	"souldive": ["roar_dragon", -2.0, 1.35, Rank.BOSS], "soulhit": ["hit_fire", -3.0, 1.3, Rank.SKILL],
 	"ascend": ["rebirth", 2.0, 0.6, Rank.BOSS],
 	"deflate": ["die_water", -4.0, 0.8, Rank.SKILL], "frenzy": ["roar_bird", -13.0, 1.4, Rank.MINOR],
+	# Boss items.
+	"trophy": ["relic", -12.0, 1.4, Rank.MINOR], "peak": ["relic", -5.0, 1.15, Rank.SKILL], "boar": ["quake", -4.0, 1.25, Rank.SKILL], "skyfire": ["blast", -4.0, 0.9, Rank.SKILL],
+	"arrow": ["pierce", -6.0, 1.1, Rank.SKILL],
 	# Our team.
 	"wipe": ["wipe", -2.0, 1.0, Rank.BOSS], "breakthrough": ["realm_up", -2.0, 1.0, Rank.BOSS],
 	"learned": ["realm_up", -2.0, 1.0, Rank.BOSS], "inherit": ["rebirth", -1.0, 0.85, Rank.BOSS],

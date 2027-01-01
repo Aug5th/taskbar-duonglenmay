@@ -14,6 +14,7 @@ const ICONS: Dictionary = {
 	"scroll": ["............", ".nn......nn.", ".nywwwwwwyn.", ".nywddddwyn.", ".nywwaawwyn.", ".nywalaawyn.", ".nywaaadwyn.", ".nywwddwwyn.", ".nywddddwyn.", ".nywwwwwwyn.", ".nn......nn.", "............"],
 	"page": ["............", "..wwwwwwa...", "..wddddwaa..", "..wwwwwwwa..", "..wdadddw...", "..waaawww...", "..wdadddww..", "..wwwwwwwa..", "..wdddwwa...", "..wwwwwa....", "...wa.wa....", "............"],
 	"pill": ["............", "............", "....aaaa....", "...alwaaa...", "..alwwaaaa..", "..alwaaaaa..", "..aaaayaad..", "..aaaayaad..", "...aaaaad...", "....dddd....", "............", "............"],
+	"essence": ["............", ".....a......", "....aa......", "....ala..a..", "...allaaa...", "..aalwllaa..", "..alwwwlla..", ".aalwwwwlaa.", ".aallwwllad.", "..aalllaad..", "...daaaad...", "....dddd...."],
 	"furnace": ["....nnnn....", ".....yy.....", "...yyyyyy...", "..aallaaaa..", "yy.aaaaaa.yy", "y.alaaaaad.y", "yyalaaaaadyy", "..aaddddaad.", "..aadyyydad.", "...aadddad..", "..yy....yy..", ".yy......yy."],
 	"sprout": ["............", "............", "............", "............", "............", ".GG.....GG..", ".GGG...GGG..", "..GGg.gGG...", "....ggg.....", ".....g......", ".....g......", ".....g......"],
 	"young": ["............", "............", ".....G......", "....GGG.....", "....gGg.....", ".GG..g..GG..", ".GGGggGGGG..", "...ggGg.....", ".GG..g..GG..", "..GGgggGG...", ".....g......", ".....g......"],
